@@ -12,13 +12,35 @@ It is the solver of the [OSI4IOT](https://github.com/osi4iot/osi4iot) platform, 
 
 | Package | What it has |
 |---|---|
-| [`fem`](fem) | the model (JSON), its validation, the elements, materials and analyses, the results, and the structure of a 3D scene (`FromScene`) |
+| [`fem`](fem) | the model (JSON), its validation, the elements, materials and analyses, the results, the structure of a 3D scene (`FromScene`), and the files of the postprocess of GiD (`WriteGiD`) |
 | [`results`](results) | sets of FEM results as Parquet files with a `manifest.json` (format 3): written from the results of `fem` (`ToViewer`), from the files of GiD (`.post.msh` and `.post.res`, also several meshes of bars, shells and solids in one model) or checked when another program wrote them; their content (load cases, modes, histories, sequences, spectra, combinations) and the variables of the states computed together, with the values between them interpolated |
 
 The format of the sets is described in Spanish in
 [`docs/formato_resultados_fem.md`](https://github.com/osi4iot/osi4iot/blob/master/docs/formato_resultados_fem.md) of OSI4IOT.
 
-More will come: the writer of the files of GiD.
+## GiD
+
+`fem.WriteGiD(model, result, msh, res)` writes the mesh and the results of an analysis as the text files of the
+postprocess of [GiD](https://www.gidsimulation.com), `<project>.post.msh` and `<project>.post.res`, which GiD opens with
+Files ▸ Open in its postprocess (and `results.ProcessGiDFiles` reads back):
+
+- the mesh: one mesh of each type of element, named as it (`FRAME3D`, `SHELL3D`, `HEXA8`…), with the nodes and the
+  elements numbered from 1 in the order of the model, and the number of the material of each element (the materials in
+  the order of their names); the rigid links are left out, and 2D models are in the plane z = 0;
+- the steps: a static analysis is the step 1 of `Static` (or of the name of its combination); the snapshots of a
+  transient analysis, a step at each of their times; each mode an analysis `Mode_1`, `Mode_2`… whose step is its
+  frequency (Hz), and each buckling shape `Buckling_1`… whose step is its factor;
+- on the nodes: `Displacements`, `Rotations`, `Reactions` and `M_Reactions` (at the nodes that have them), `Temperature`
+  or `Potential`, the stresses and strains of the continuum averaged at the nodes (`Solids//Stresses` and
+  `Solids//Strains` in 3D, `Stresses` and `Strains` as plane deformation matrices in 2D) and the other values of the
+  nodes by their names (`Plastic_Strain`…); of the modes, `Mode` and `Mode_Rotations`;
+- on the bars, the forces along them at `Stations` + 1 points equally spaced, ends included (`Beams//Axial_Force`,
+  `Beams//Y'_Shear`, `Beams//Z'_Shear`, `Beams//Torsion`, `Beams//Y'_Moments`, `Beams//Z'_Moments`); at the jump of a
+  point load, the side of the nearer end;
+- on the shells, at their corners and in the local axes of each element: `Shells//Axial_Force` and `Shells//Moments` (per
+  unit length), `Shells//Shear`, and the stresses of their faces, `Shells//Stresses_Top` and `Shells//Stresses_Bottom`.
+
+`femgo run -gid` writes them beside the other results.
 
 ## Command line: `femgo`
 
@@ -28,6 +50,7 @@ go install github.com/osi4iot/fem_go_lib/cmd/femgo@latest
 femgo check model.json          # validate the model and estimate its size, without solving it (-json for programs)
 femgo run model.json            # solve it and write its results in model_results/
 femgo run -o out -force -timeout 30m -max-memory 8192 -viewer options.json model.json
+femgo run -gid model.json       # also model.post.msh and model.post.res, for the postprocess of GiD
 ```
 
 `run` writes, in the folder of the results:
@@ -38,6 +61,7 @@ femgo run -o out -force -timeout 30m -max-memory 8192 -viewer options.json model
 | `model.glb` | the mesh the results are drawn on |
 | `results.zip` | the three together: the 3D Model panel of OSI4IOT loads it as it is |
 | `result.json` | the whole result of the analysis: summary, reactions, modes, extremes, warnings |
+| `<model>.post.msh`, `<model>.post.res` | with `-gid`: the mesh and the results for the postprocess of GiD (see GiD above) |
 
 `-viewer` takes the options of the export to the viewer (`fem/FORMAT.md` §11: the force diagrams, the animation…).
 A folder that is not empty is replaced only with `-force`, and only when `femgo` wrote it. The exit status is 0 when

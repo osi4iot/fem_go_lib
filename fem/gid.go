@@ -1,0 +1,512 @@
+package fem
+
+import (
+	"bufio"
+	"fmt"
+	"io"
+	"math"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// The text files of the postprocess of GiD (https://gidsimulation.atlassian.net/wiki/spaces/GCM/pages/2385543532):
+// <project>.post.msh, the mesh, and <project>.post.res, the results. GiD opens them with Files ▸ Open in its postprocess;
+// results.ProcessGiDFiles reads them back.
+//
+// The mesh: a mesh of each type of element (named as it), its nodes numbered from 1 in the order of the model and its
+// elements too, with the number of their material (in the order of the names of the materials, from 1). The rigid links
+// are left out. 2D models are written in the plane z = 0.
+//
+// The results: of a static analysis, one step of the analysis "Static" (with the name of the combination, if there is
+// one); of the snapshots of a transient analysis, a step at each of their times; of each mode an analysis Mode_1,
+// Mode_2… of one step, its frequency (Hz), and of each buckling shape Buckling_1… of one step, its factor. On the nodes the displacements, the rotations, the reactions (and their moments), the
+// temperature or the potential, and the stresses, the strains and the other values of the continuum averaged at the
+// nodes (as in Result.Nodes). On the bars their forces along them, at Stations + 1 points equally spaced, ends included
+// (the jumps of a point load are taken on the side of the end); on the shells their forces and moments per unit length
+// and the stresses of their faces, at their corners, in the local axes of each element. The names are those that
+// results.ProcessGiDFiles knows: Displacements, Rotations, Reactions, M_Reactions, Beams//Axial_Force…, Shells//…,
+// Solids//Stresses.
+
+// WriteGiD writes the mesh of m in msh and the results r of its analysis in res.
+func WriteGiD(m *Model, r *Result, msh, res io.Writer) error {
+	g := &gidWriter{m: m, r: r}
+	if err := g.check(); err != nil {
+		return err
+	}
+	bm := bufio.NewWriter(msh)
+	g.mesh(bm)
+	if err := bm.Flush(); err != nil {
+		return err
+	}
+	br := bufio.NewWriter(res)
+	g.results(br)
+	return br.Flush()
+}
+
+type gidWriter struct {
+	m        *Model
+	r        *Result
+	bars     bool // there are bars with forces
+	shells   bool
+	stations int
+}
+
+// gidState is what is written of one step.
+type gidState struct {
+	analysis  string
+	step      float64
+	nodes     map[string][]float64
+	reactions map[string]map[string]float64
+	elements  *ElementResults
+	shells    *ShellResults
+	mode      bool // the nodes are a shape: written as "Mode"
+}
+
+// gidTypes: the element of GiD of each element of the library, whose nodes are in the same order.
+var gidTypes = map[string]string{
+	"BAR02": "Linear", "BAR03": "Linear", "TRUSS2D": "Linear", "FRAME2D": "Linear", "TRUSS3D": "Linear", "FRAME3D": "Linear",
+	"SHELL3D": "Triangle", "TR03": "Triangle", "TR06": "Triangle", "QU04": "Quadrilateral", "QU08": "Quadrilateral", "QU09": "Quadrilateral",
+	"TETRA4": "Tetrahedra", "TETRA10": "Tetrahedra", "HEXA8": "Hexahedra", "WEDGE6": "Prism", "PYRA5": "Pyramid",
+}
+
+func (g *gidWriter) check() error {
+	if g.r == nil {
+		return fmt.Errorf("there are no results to write")
+	}
+	n := len(g.m.Nodes)
+	for _, s := range g.states() {
+		for name, v := range s.nodes {
+			if len(v) != n {
+				return fmt.Errorf("the result %s has %d values and the model %d nodes: the results are not those of this model", name, len(v), n)
+			}
+		}
+		if e := s.elements; e != nil {
+			for _, list := range [][][]float64{e.X, e.N} {
+				if list != nil && len(list) != len(g.m.elems) {
+					return fmt.Errorf("the results have %d elements and the model %d: they are not those of this model", len(list), len(g.m.elems))
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func (g *gidWriter) mesh(w *bufio.Writer) {
+	materials := map[string]int{}
+	var names []string
+	for _, el := range g.m.elems {
+		if _, ok := materials[el.matName]; !ok && !el.hidden() {
+			materials[el.matName] = 0
+			names = append(names, el.matName)
+		}
+	}
+	sort.Strings(names)
+	for i, name := range names {
+		materials[name] = i + 1
+	}
+	var types []string
+	for _, el := range g.m.elems {
+		if !el.hidden() && !slices.Contains(types, el.typ.name) {
+			types = append(types, el.typ.name)
+		}
+	}
+	for t, name := range types {
+		per := elemTypes[name].nodes
+		fmt.Fprintf(w, "MESH %q dimension 3 ElemType %s Nnode %d\n", name, gidTypes[name], per)
+		w.WriteString("Coordinates\n")
+		if t == 0 { // all the nodes, in the first mesh
+			for i, p := range g.m.Nodes {
+				fmt.Fprintf(w, "%d %s %s %s\n", i+1, gidNumber(p[0]), gidNumber(p[1]), gidNumber(p[2]))
+			}
+		}
+		w.WriteString("End Coordinates\nElements\n")
+		for k, el := range g.m.elems {
+			if el.hidden() || el.typ.name != name {
+				continue
+			}
+			w.WriteString(strconv.Itoa(k + 1))
+			for _, node := range el.nodes {
+				w.WriteString(" " + strconv.Itoa(node+1))
+			}
+			fmt.Fprintf(w, " %d\n", materials[el.matName])
+		}
+		w.WriteString("End Elements\n")
+	}
+}
+
+// states are the steps of the results.
+func (g *gidWriter) states() []gidState {
+	r := g.r
+	switch {
+	case len(r.Modes) > 0:
+		var out []gidState
+		for k, mode := range r.Modes {
+			out = append(out, gidState{analysis: fmt.Sprintf("Mode_%d", k+1), step: mode.F, nodes: mode.Shape, mode: true})
+		}
+		return out
+	case len(r.Buckling) > 0:
+		var out []gidState
+		for k, mode := range r.Buckling {
+			out = append(out, gidState{analysis: fmt.Sprintf("Buckling_%d", k+1), step: mode.Factor, nodes: mode.Shape, mode: true})
+		}
+		return out
+	case len(r.Snapshots) > 0:
+		analysis := gidLabel(r.Analysis)
+		var out []gidState
+		for _, s := range r.Snapshots {
+			out = append(out, gidState{analysis: analysis, step: s.Time, nodes: s.Nodes, reactions: s.Reactions, elements: s.Elements, shells: s.Shells})
+		}
+		return out
+	}
+	analysis := "Static"
+	if r.Combination != nil {
+		analysis = *r.Combination
+	} else if r.Analysis != "" && r.Analysis != "static" {
+		analysis = gidLabel(r.Analysis)
+	}
+	return []gidState{{analysis: analysis, step: 1, nodes: r.Nodes, reactions: r.Reactions, elements: r.Elements, shells: r.Shells}}
+}
+
+func (g *gidWriter) results(w *bufio.Writer) {
+	states := g.states()
+	g.stations = max(2, g.m.Stations+1)
+	for _, s := range states {
+		if e := s.elements; e != nil && (e.N != nil || e.Mz != nil) {
+			g.bars = true
+		}
+		if s.shells != nil && s.shells.Nx != nil {
+			g.shells = true
+		}
+	}
+	w.WriteString("GiD Post Results File 1.0\n")
+	if g.bars {
+		fmt.Fprintf(w, "GaussPoints \"Bars\" ElemType Linear\nNumber Of Gauss Points: %d\nNodes included\nNatural Coordinates: Internal\nEnd GaussPoints\n", g.stations)
+	}
+	if g.shells {
+		w.WriteString("GaussPoints \"Shells\" ElemType Triangle\nNumber Of Gauss Points: 3\nNatural Coordinates: Given\n0 0\n1 0\n0 1\nEnd GaussPoints\n")
+	}
+	for _, s := range states {
+		g.state(w, s)
+	}
+}
+
+func (g *gidWriter) state(w *bufio.Writer, s gidState) {
+	header := func(name, kind, location string, components ...string) {
+		fmt.Fprintf(w, "Result %q %q %s %s %s\n", name, s.analysis, gidNumber(s.step), kind, location)
+		if len(components) > 0 {
+			quoted := make([]string, len(components))
+			for i, c := range components {
+				quoted[i] = strconv.Quote(c)
+			}
+			w.WriteString("ComponentNames " + strings.Join(quoted, ", ") + "\n")
+		}
+		w.WriteString("Values\n")
+	}
+	end := func() { w.WriteString("End Values\n") }
+	n := len(g.m.Nodes)
+	// three components on the nodes, those without values at 0
+	vector := func(name string, of [3]string, components ...string) bool {
+		var cols [3][]float64
+		some := false
+		for c, key := range of {
+			cols[c] = s.nodes[key]
+			some = some || cols[c] != nil
+		}
+		if !some {
+			return false
+		}
+		header(name, "Vector", "OnNodes", components...)
+		for i := range n {
+			w.WriteString(strconv.Itoa(i + 1))
+			for c := range 3 {
+				v := 0.0
+				if cols[c] != nil {
+					v = cols[c][i]
+				}
+				w.WriteString(" " + gidNumber(v))
+			}
+			w.WriteByte('\n')
+		}
+		end()
+		return true
+	}
+	used := map[string]bool{}
+	if s.mode {
+		vector("Mode", [3]string{"ux", "uy", "uz"}, "X-Mode", "Y-Mode", "Z-Mode")
+		vector("Mode_Rotations", [3]string{"rx", "ry", "rz"}, "X-Rotation", "Y-Rotation", "Z-Rotation")
+		return
+	}
+	for _, k := range dofNames {
+		used[k] = true
+	}
+	vector("Displacements", [3]string{"ux", "uy", "uz"}, "X-Displ", "Y-Displ", "Z-Displ")
+	vector("Rotations", [3]string{"rx", "ry", "rz"}, "X-Rotation", "Y-Rotation", "Z-Rotation")
+	g.reactions(w, s, header, end)
+	for _, k := range [][2]string{{"T", "Temperature"}, {"V", "Potential"}} {
+		if v := s.nodes[k[0]]; v != nil {
+			used[k[0]] = true
+			g.scalar(w, header, end, k[1], v)
+		}
+	}
+	// the stresses and the strains of the continuum, as a tensor GiD knows
+	tensors := [][]string{{"sxx", "syy", "szz", "sxy", "syz", "sxz"}, {"exx", "eyy", "ezz", "gxy", "gyz", "gxz"}}
+	plane := [][]string{{"sxx", "syy", "sxy", "szz"}, {"exx", "eyy", "gxy", "ezz"}}
+	for t, name := range []string{"Stresses", "Strains"} {
+		full, flat := tensors[t], plane[t]
+		switch {
+		case all(s.nodes, full):
+			g.tensor(w, header, end, "Solids//"+name, "Matrix", s.nodes, full, []string{"Sxx", "Syy", "Szz", "Sxy", "Syz", "Sxz"})
+			mark(used, full)
+		case all(s.nodes, flat[:3]):
+			cols := flat
+			if s.nodes[flat[3]] == nil {
+				cols = append(slices.Clone(flat[:3]), "")
+			}
+			g.tensor(w, header, end, name, "PlainDeformationMatrix", s.nodes, cols, []string{"Sxx", "Syy", "Sxy", "Szz"})
+			mark(used, flat)
+		default:
+			continue
+		}
+		if t == 0 {
+			used["vonMises"] = true // GiD calculates it from the tensor
+		}
+	}
+	var rest []string
+	for k := range s.nodes {
+		if !used[k] {
+			rest = append(rest, k)
+		}
+	}
+	sort.Strings(rest)
+	for _, k := range rest {
+		g.scalar(w, header, end, gidName(k), s.nodes[k])
+	}
+	g.barForces(w, s, header, end)
+	g.shellForces(w, s, header, end)
+}
+
+func all(nodes map[string][]float64, keys []string) bool {
+	for _, k := range keys {
+		if nodes[k] == nil {
+			return false
+		}
+	}
+	return true
+}
+
+func mark(used map[string]bool, keys []string) {
+	for _, k := range keys {
+		used[k] = true
+	}
+}
+
+type gidHeader func(name, kind, location string, components ...string)
+
+func (g *gidWriter) scalar(w *bufio.Writer, header gidHeader, end func(), name string, v []float64) {
+	header(name, "Scalar", "OnNodes")
+	for i, x := range v {
+		fmt.Fprintf(w, "%d %s\n", i+1, gidNumber(x))
+	}
+	end()
+}
+
+// tensor writes some values of the nodes as a tensor; a column without a name is 0.
+func (g *gidWriter) tensor(w *bufio.Writer, header gidHeader, end func(), name, kind string, nodes map[string][]float64, cols, components []string) {
+	header(name, kind, "OnNodes", components...)
+	for i := range g.m.Nodes {
+		w.WriteString(strconv.Itoa(i + 1))
+		for _, c := range cols {
+			v := 0.0
+			if c != "" {
+				v = nodes[c][i]
+			}
+			w.WriteString(" " + gidNumber(v))
+		}
+		w.WriteByte('\n')
+	}
+	end()
+}
+
+// reactions are written at the nodes that have them.
+func (g *gidWriter) reactions(w *bufio.Writer, s gidState, header gidHeader, end func()) {
+	for _, set := range [][3]string{{"fx", "fy", "fz"}, {"mx", "my", "mz"}} {
+		at := map[int][3]float64{}
+		for c, key := range set {
+			for node, v := range s.reactions[key] {
+				i, err := strconv.Atoi(node)
+				if err != nil {
+					continue
+				}
+				row := at[i]
+				row[c] = v
+				at[i] = row
+			}
+		}
+		if len(at) == 0 {
+			continue
+		}
+		name, prefix := "Reactions", "R"
+		if set[0] == "mx" {
+			name, prefix = "M_Reactions", "M"
+		}
+		header(name, "Vector", "OnNodes", "X-"+prefix, "Y-"+prefix, "Z-"+prefix)
+		nodes := make([]int, 0, len(at))
+		for i := range at {
+			nodes = append(nodes, i)
+		}
+		sort.Ints(nodes)
+		for _, i := range nodes {
+			v := at[i]
+			fmt.Fprintf(w, "%d %s %s %s\n", i+1, gidNumber(v[0]), gidNumber(v[1]), gidNumber(v[2]))
+		}
+		end()
+	}
+}
+
+// barForces writes the forces along the bars at their points.
+func (g *gidWriter) barForces(w *bufio.Writer, s gidState, header gidHeader, end func()) {
+	e := s.elements
+	if e == nil || e.X == nil {
+		return
+	}
+	for _, f := range []struct {
+		name   string
+		values [][]float64
+	}{{"Beams//Axial_Force", e.N}, {"Beams//Y'_Shear", e.Vy}, {"Beams//Z'_Shear", e.Vz}, {"Beams//Torsion", e.T},
+		{"Beams//Y'_Moments", e.My}, {"Beams//Z'_Moments", e.Mz}} {
+		if f.values == nil {
+			continue
+		}
+		header(f.name, "Scalar", `OnGaussPoints "Bars"`)
+		for k, values := range f.values {
+			if len(values) == 0 || len(e.X[k]) != len(values) || g.m.elems[k].hidden() {
+				continue
+			}
+			for i, v := range gidResample(e.X[k], values, g.stations) {
+				if i == 0 {
+					w.WriteString(strconv.Itoa(k + 1))
+				}
+				w.WriteString(" " + gidNumber(v) + "\n")
+			}
+		}
+		end()
+	}
+}
+
+// gidResample gives the values at count points equally spaced from the first x to the last. At a jump (two values at
+// one x) the one towards the nearer end.
+func gidResample(x, v []float64, count int) []float64 {
+	out := make([]float64, count)
+	a, b := x[0], x[len(x)-1]
+	for i := range out {
+		t := a + (b-a)*float64(i)/float64(count-1)
+		toEnd := i > (count-1)/2 // the side of the end: the last of the values at t
+		j := sort.Search(len(x), func(j int) bool {
+			if toEnd {
+				return x[j] > t
+			}
+			return x[j] >= t
+		})
+		switch {
+		case j == 0:
+			out[i] = v[0]
+		case j == len(x):
+			out[i] = v[len(v)-1]
+		case toEnd && x[j-1] == t:
+			out[i] = v[j-1]
+		case !toEnd && x[j] == t:
+			out[i] = v[j]
+		default:
+			x0, x1 := x[j-1], x[j]
+			out[i] = v[j-1] + (v[j]-v[j-1])*(t-x0)/(x1-x0)
+		}
+	}
+	return out
+}
+
+// shellForces writes the forces, moments and stresses of the shells at their corners.
+func (g *gidWriter) shellForces(w *bufio.Writer, s gidState, header gidHeader, end func()) {
+	sh := s.shells
+	if sh == nil || sh.Nx == nil {
+		return
+	}
+	// the matrices: xx, yy, zz, xy, yz, xz
+	matrix := func(name string, xx, yy, xy [][]float64) {
+		if xx == nil || yy == nil || xy == nil {
+			return
+		}
+		header(name, "Matrix", `OnGaussPoints "Shells"`, "Sxx", "Syy", "Szz", "Sxy", "Syz", "Sxz")
+		for k := range xx {
+			if len(xx[k]) < 3 {
+				continue
+			}
+			for c := range 3 {
+				if c == 0 {
+					w.WriteString(strconv.Itoa(k + 1))
+				}
+				fmt.Fprintf(w, " %s %s 0 %s 0 0\n", gidNumber(xx[k][c]), gidNumber(yy[k][c]), gidNumber(xy[k][c]))
+			}
+		}
+		end()
+	}
+	matrix("Shells//Axial_Force", sh.Nx, sh.Ny, sh.Nxy)
+	matrix("Shells//Moments", sh.Mx, sh.My, sh.Mxy)
+	if sh.Qx != nil && sh.Qy != nil {
+		header("Shells//Shear", "Vector", `OnGaussPoints "Shells"`, "Qx'", "Qy'", "Q0")
+		for k := range sh.Qx {
+			if sh.Qx[k] == nil || sh.Qy[k] == nil {
+				continue
+			}
+			for c := range 3 {
+				if c == 0 {
+					w.WriteString(strconv.Itoa(k + 1))
+				}
+				fmt.Fprintf(w, " %s %s 0\n", gidNumber(*sh.Qx[k]), gidNumber(*sh.Qy[k]))
+			}
+		}
+		end()
+	}
+	for _, face := range []struct {
+		name string
+		s    *ShellStress
+	}{{"Shells//Stresses_Top", sh.Top}, {"Shells//Stresses_Bottom", sh.Bottom}} {
+		if face.s != nil {
+			matrix(face.name, face.s.Sxx, face.s.Syy, face.s.Sxy)
+		}
+	}
+}
+
+// gidLabel is the name of an analysis as GiD shows it.
+func gidLabel(s string) string {
+	if s == "" {
+		return "Analysis"
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+// gidName is the name of a value of the nodes: plasticStrain → Plastic_Strain.
+func gidName(key string) string {
+	var b strings.Builder
+	for i, c := range key {
+		switch {
+		case i == 0:
+			b.WriteString(strings.ToUpper(string(c)))
+		case c >= 'A' && c <= 'Z':
+			b.WriteByte('_')
+			b.WriteRune(c)
+		default:
+			b.WriteRune(c)
+		}
+	}
+	return b.String()
+}
+
+// gidNumber writes a number exactly enough for GiD (as float64, shortest form); NaN and ±Inf as 0.
+func gidNumber(v float64) string {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return "0"
+	}
+	return strconv.FormatFloat(v, 'g', -1, 64)
+}

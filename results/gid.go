@@ -167,7 +167,8 @@ func gidKeyword(line []byte) string {
 	return strings.ToLower(string(line[:end]))
 }
 
-// gidWords splits a line in words; those in quotes or braces are one.
+// gidWords splits a line in words, between spaces or commas (ComponentNames "Sx", "Sy"); those in quotes or braces are
+// one.
 func gidWords(line []byte) []string {
 	s := string(line)
 	if !utf8.ValidString(s) { // older files are in Latin-1
@@ -178,7 +179,8 @@ func gidWords(line []byte) []string {
 		s = string(runes)
 	}
 	var words []string
-	for s = strings.TrimSpace(s); s != ""; s = strings.TrimSpace(s) {
+	const between = " \t\r\n,"
+	for s = strings.TrimLeft(s, between); s != ""; s = strings.TrimLeft(s, between) {
 		closing := map[byte]string{'"': `"`, '{': "}"}[s[0]]
 		if closing != "" {
 			if word, rest, ok := strings.Cut(s[1:], closing); ok {
@@ -186,7 +188,7 @@ func gidWords(line []byte) []string {
 				continue
 			}
 		}
-		end := strings.IndexAny(s, " \t")
+		end := strings.IndexAny(s, between)
 		if end < 0 {
 			end = len(s)
 		}

@@ -225,13 +225,14 @@ func runCommand(args []string, stdout, stderr io.Writer) error {
 	var c common
 	var out, viewer string
 	var timeout time.Duration
-	var force bool
+	var force, gid bool
 	f := newFlags("run", "model.json", stderr)
 	c.flags(f)
 	f.StringVar(&out, "o", "", "the folder of the results (by default <model>_results, beside the model)")
 	f.BoolVar(&force, "force", false, "replace the results that femgo wrote before in that folder")
 	f.StringVar(&viewer, "viewer", "", "a JSON file with the options of the export to the viewer (fem/FORMAT.md §11: diagrams, animation…)")
 	f.DurationVar(&timeout, "timeout", 0, "stop the calculation after this time (as 30m or 2h; 0: no limit)")
+	f.BoolVar(&gid, "gid", false, "write also the mesh and the results for the postprocess of GiD (<model>.post.msh and <model>.post.res)")
 	path, err := oneFile(f, args)
 	if err != nil {
 		return err
@@ -274,12 +275,42 @@ func runCommand(args []string, stdout, stderr io.Writer) error {
 	}
 	fmt.Fprintf(stdout, "Solved in %.1f s. Results in %s: %s, %s/, %s, %s and %s.\n", time.Since(begin).Seconds(), out,
 		results.FemManifest, set, modelFile, zipFile, resultFile)
+	if gid {
+		names, err := writeGiD(out, strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)), m, export.Result)
+		if err != nil {
+			return fmt.Errorf("the files of GiD could not be written: %w", err)
+		}
+		fmt.Fprintf(stdout, "For GiD: %s and %s.\n", names[0], names[1])
+	}
 	if export.Result != nil {
 		for _, w := range export.Result.Warnings {
 			fmt.Fprintln(stdout, "Warning:", w)
 		}
 	}
 	return nil
+}
+
+// writeGiD leaves in dir the mesh and the results of the model for the postprocess of GiD.
+func writeGiD(dir, name string, m *fem.Model, r *fem.Result) ([2]string, error) {
+	names := [2]string{name + ".post.msh", name + ".post.res"}
+	var files [2]*os.File
+	for i, n := range names {
+		f, err := os.Create(filepath.Join(dir, n))
+		if err != nil {
+			return names, err
+		}
+		defer f.Close()
+		files[i] = f
+	}
+	if err := fem.WriteGiD(m, r, files[0], files[1]); err != nil {
+		return names, err
+	}
+	for _, f := range files {
+		if err := f.Close(); err != nil {
+			return names, err
+		}
+	}
+	return names, nil
 }
 
 // prepareFolder makes the folder of the results. One that is not empty is used only with force, and only when femgo
