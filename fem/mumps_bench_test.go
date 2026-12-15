@@ -23,6 +23,8 @@ func TestMumpsCompare(t *testing.T) {
 	if os.Getenv("MUMPS_COMPARE") == "" {
 		t.Skip("MUMPS_COMPARE=1 go test -tags mumps -run TestMumpsCompare -v ./fem")
 	}
+	defer func(w float64) { MumpsMinWork = w }(MumpsMinWork)
+	MumpsMinWork = math.Inf(1) // the skyline's own factorisation
 	brick := func(n int, elem ...string) string {
 		typ := "HEXA8"
 		if len(elem) > 0 {

@@ -66,6 +66,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = checkCommand(args[1:], stdout, stderr)
 	case "version":
 		fmt.Fprintln(stdout, "femgo", version())
+		fmt.Fprintln(stdout, "solvers:", fem.DirectSolvers())
 		return 0
 	case "-h", "-help", "--help", "help":
 		fmt.Fprint(stdout, usage)

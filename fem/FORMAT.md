@@ -969,9 +969,9 @@ And, in all of them, `structure`: what was analysed (`elements`, how many of eac
 | Skyline (complex) | p | direct harmonic |
 | Dense | n² | small models, reduced problems (gonum) |
 
-plus the result, the modes (n·m) and the working vectors, and compares them with the budget of the call: the smaller of `maxMemoryMB` (default 512 in a Function node, 1024 in an agent tool) and a quarter of the memory still free under the container's cgroup limit. All the concurrent calls of a replica share one budget. The same estimate gives the order of the operations (½·Σh², with h the column heights), to reject what cannot end within the time limit. The error gives DOFs, profile, estimate and budget.
+plus the result, the modes (n·m) and the working vectors, and compares them with the budget of the call: the smaller of `maxMemoryMB` (default 512 in a Function node, 1024 in an agent tool) and a quarter of the memory still free under the container's cgroup limit. All the concurrent calls of a replica share one budget. The same estimate gives the order of the operations (½·Σh², with h the column heights), to reject what cannot end within the time limit (not when MUMPS factorises it, below). The error gives DOFs, profile, estimate and budget.
 
-**Solver.** An own **skyline LDLᵀ** (symmetric, by columns); gonum for the dense algebra (reduced eigenproblem, reference solutions of the tests).
+**Solver.** An own **skyline LDLᵀ** (symmetric, by columns); gonum for the dense algebra (reduced eigenproblem, reference solutions of the tests). Built with `-tags mumps` (README), the real symmetric matrices whose factorisation by the skyline would take `MumpsMinWork` operations or more (10⁸) are factorised by MUMPS (L·D·Lᵀ with pivoting, the same count of negative pivots), and `solver` is `MUMPS` in the static and modal results.
 
 - **Numbering:** Reverse Cuthill–McKee on the node graph; the numbering with the smaller profile, that or the original one, is kept.
 - **No pivoting**, which is safe for positive definite matrices (static, Newmark, thermal, K + σ·M). A pivot below a tolerance relative to its diagonal is reported as a free motion (static), with its DOF and node. For indefinite K − σ·M, a tiny pivot means σ is on an eigenvalue: σ is moved slightly and the factorisation repeated.

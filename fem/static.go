@@ -535,8 +535,9 @@ func (s *system) number(ctx context.Context, opt Options) error {
 		return err
 	}
 	s.release = release
-	// What cannot end in time, however fast the machine, is not begun.
-	if deadline, ok := ctx.Deadline(); ok && work(first) > 2e10*time.Until(deadline).Seconds() {
+	// What cannot end in time, however fast the machine, is not begun (by the
+	// skyline: MUMPS takes far fewer operations).
+	if deadline, ok := ctx.Deadline(); ok && solverFor(first) == "skyline" && work(first) > 2e10*time.Until(deadline).Seconds() {
 		return &SolveError{fmt.Sprintf("the model is too large for the time limit (%d equations, profile %d)", len(first), s.profile)}
 	}
 	s.k = newSkyline[float64](first)
@@ -843,7 +844,7 @@ type Summary struct {
 
 func (s *system) result() *Result {
 	m := s.m
-	r := &Result{Problem: m.Problem, Analysis: m.Analysis, ElemType: m.elemType, FreeDOFs: s.k.n, Solver: "skyline",
+	r := &Result{Problem: m.Problem, Analysis: m.Analysis, ElemType: m.elemType, FreeDOFs: s.k.n, Solver: solverFor(s.k.first),
 		Profile: s.profile, Nodes: map[string][]float64{}, Reactions: map[string]map[string]float64{},
 		Warnings: append([]string{}, m.warnings...)}
 	for _, e := range s.eq {
@@ -890,7 +891,9 @@ func (s *system) nodalResults(r *Result) {
 		react[d] = -s.nodal[d]
 	}
 	// The internal forces also count for the scale of the equilibrium error: a
-	// self-equilibrated state has no external ones.
+	// self-equilibrated state has no external ones. So do their terms, k·u one by
+	// one: a free expansion has no forces at all, and its reactions are the
+	// rounding of terms that cancel (which the solver leaves 0 or not).
 	var worst, scale float64
 	scale = s.extraScale
 	for d, f := range s.extra {
@@ -902,6 +905,11 @@ func (s *system) nodalResults(r *Result) {
 		for i, d := range p.dofs {
 			if s.per == 1 || d%6 < 3 {
 				scale = math.Max(scale, math.Max(math.Abs(res[i]), math.Abs(p.f[i])))
+				terms := 0.0
+				for j, e := range p.dofs {
+					terms += math.Abs(p.k[i*p.n+j] * s.u[e])
+				}
+				scale = math.Max(scale, 1e-6*terms)
 			}
 			react[d] += res[i]
 			forces[d] += p.f[i]

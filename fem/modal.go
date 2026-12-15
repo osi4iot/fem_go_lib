@@ -230,6 +230,7 @@ func startVectors(k, m *skyline[float64], size int, rnd *rand.Rand, found []eige
 // the vectors already multiplied by M.
 func subspace(ctx context.Context, fact, k, m *skyline[float64], y [][]float64, shift float64, want int) ([]eigenpair, error) {
 	var old []float64
+	mc := compress(m)
 	for it := range 300 {
 		if ctx.Err() != nil {
 			return nil, interrupted(ctx.Err())
@@ -238,7 +239,9 @@ func subspace(ctx context.Context, fact, k, m *skyline[float64], y [][]float64, 
 		x := make([][]float64, q)
 		for i := range x {
 			x[i] = append([]float64(nil), y[i]...)
-			fact.solve(x[i])
+		}
+		fact.solveAll(x)
+		for i := range x {
 			// Unit size in the energy of K, so that the reduced matrix is well scaled.
 			if e := dot(x[i], y[i]); e > 0 {
 				f := 1 / math.Sqrt(e)
@@ -253,7 +256,7 @@ func subspace(ctx context.Context, fact, k, m *skyline[float64], y [][]float64, 
 		mx := make([][]float64, q)
 		kr, mr := mat.NewSymDense(q, nil), mat.NewSymDense(q, nil)
 		for i := range x {
-			mx[i] = m.mul(x[i])
+			mx[i] = mc.mul(x[i])
 		}
 		for i := range x {
 			for j := i; j < q; j++ {
@@ -336,7 +339,7 @@ func subspace(ctx context.Context, fact, k, m *skyline[float64], y [][]float64, 
 		// the energy of the mode.
 		for i := range pairs {
 			p := &pairs[i]
-			p.lambda = dot(p.phi, k.mul(p.phi)) / dot(p.phi, m.mul(p.phi))
+			p.lambda = dot(p.phi, k.mul(p.phi)) / dot(p.phi, mc.mul(p.phi))
 		}
 		sort.SliceStable(pairs, func(a, b int) bool { return pairs[a].lambda < pairs[b].lambda })
 		return pairs, nil
@@ -418,7 +421,7 @@ func (s *system) modalAnalysis(ctx context.Context) (*Result, error) {
 }
 
 func (s *system) emptyResult() *Result {
-	r := &Result{Problem: s.m.Problem, Analysis: s.m.Analysis, ElemType: s.m.elemType, FreeDOFs: s.k.n, Solver: "skyline",
+	r := &Result{Problem: s.m.Problem, Analysis: s.m.Analysis, ElemType: s.m.elemType, FreeDOFs: s.k.n, Solver: solverFor(s.k.first),
 		Profile: s.profile, Summary: &Summary{}, Warnings: append([]string{}, s.m.warnings...)}
 	for _, e := range s.eq {
 		if e != -2 {
