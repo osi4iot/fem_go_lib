@@ -487,6 +487,8 @@ func (s *system) thermalTransient(ctx context.Context) (*Result, error) {
 	beginSeries(res.History)
 	lo, hi := math.Inf(1), math.Inf(-1)
 	next := 0
+	pr := progressOf(ctx)
+	pr.logf("%d time steps of %.4g s", d.steps, d.dt)
 	for i := 0; i <= d.steps; i++ {
 		if ctx.Err() != nil {
 			return nil, interrupted(ctx.Err())
@@ -499,6 +501,9 @@ func (s *system) thermalTransient(ctx context.Context) (*Result, error) {
 		}
 		for _, v := range r.temp {
 			lo, hi = math.Min(lo, v), math.Max(hi, v)
+		}
+		if i > 0 {
+			pr.stepCount("time step", i, d.steps, fmt.Sprintf("t = %.4g s, temperatures %.4g to %.4g", t, lo, hi))
 		}
 		kept := i%d.every == 0 || i == d.steps
 		track(res.History, r.values(res.History), i == 0, t, kept)

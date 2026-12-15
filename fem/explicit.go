@@ -371,6 +371,8 @@ func (s *system) explicit(ctx context.Context) (*Result, error) {
 	reached := d.steps
 	tNow := 0.0
 	total := 0
+	pr := progressOf(ctx)
+	pr.logf("%d time steps of %.4g s, explicit: substeps of %.3g s (stable %.3g s)", d.steps, d.dt, h, stable)
 steps:
 	for i := 1; i <= d.steps; i++ {
 		if i > 1 && p.deforms() { // the stable step in the shape now
@@ -469,8 +471,10 @@ steps:
 			return nil, &SolveError{fmt.Sprintf("the explicit integration fails at t = %.4g: the displacements grow without limit; check the loads, the supports and the density", tNow)}
 		}
 		record(i, float64(i)*d.dt)
+		pr.stepCount("time step", i, d.steps, fmt.Sprintf("t = %.4g s, %d substeps of %.3g s", float64(i)*d.dt, sub, h))
 		if !soft.IsZero() && time.Now().After(soft) && i < d.steps {
 			reached, conv.TimedOut = i, true
+			pr.logf("stopped by the time limit at t = %.4g s", float64(i)*d.dt)
 			// the last instant reached, as the one at the end: the results and the viewer show it
 			if n := len(r.result.Snapshots); len(d.times) > 0 && (n == 0 || r.result.Snapshots[n-1].Time < (float64(i)-0.5)*d.dt) {
 				shot(float64(i) * d.dt)

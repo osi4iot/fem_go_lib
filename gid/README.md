@@ -42,8 +42,10 @@ folder `exec`; else with the one in the PATH or in the bin folder of Go.
 3. Mesh: each line of bars as one element (femgo divides the frames inside: Divisions); shells with linear triangles.
 4. Calculate. GiD writes `<project>.dat` (the mesh and the groups), `<project>-tree.xml` (the tree) and
    `<project>.femgo-path` (the program), and runs `femgo gid <folder>/<project>`, which writes `<project>.json` (the
-   model of fem, which `femgo run` also takes), `<project>.post.msh` and `<project>.post.res`. Its messages are in
-   `<project>.log` and its errors in `<project>.err` (Calculate ▸ View process info).
+   model of fem, which `femgo run` also takes), `<project>.post.msh` and `<project>.post.res`. How the calculation goes
+   (the load steps and the time steps, with the iterations of Newton) and its summary (convergence, loads and
+   reactions, largest values, modes) are written to `<project>.log` while it runs, and its errors to `<project>.err`
+   (Calculate ▸ View process info).
 5. Postprocess: the displacements, reactions, forces of the bars along them, forces and stresses of the shells and
    stresses of the continuum; the snapshots of a transient as its steps, each mode and buckling shape as an analysis.
 

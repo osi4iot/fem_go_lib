@@ -525,6 +525,8 @@ func (v *viewerMesh) displace(mode int, d vec3) {
 func ExportViewer(ctx context.Context, m *Model, opt Options, options any) (_ *ViewerExport, err error) {
 	opt.Budget = opt.Budget.scoped()
 	defer caught(&err, opt.Budget)
+	ctx, done := startProgress(ctx, m, opt)
+	defer func() { done(err) }()
 	if m.mem != nil {
 		return exportMembraneViewer(ctx, m, opt, options)
 	}

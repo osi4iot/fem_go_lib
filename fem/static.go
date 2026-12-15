@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"reflect"
 	"slices"
@@ -22,6 +23,9 @@ type Options struct {
 	KeepForViewer bool
 	// MaxValues bounds the numbers of a result (5 000 000 by default)
 	MaxValues int
+	// Log, if not nil, is told how the calculation goes, a line at a time: the equations and the solver, the load
+	// steps of a nonlinear analysis with their iterations and residuals, the steps cut, the time steps (progress.go)
+	Log io.Writer
 	// estimate: number only fills it, and stops before taking any memory (EstimateModel)
 	estimate *Estimate
 }
@@ -107,6 +111,8 @@ type system struct {
 func Solve(ctx context.Context, m *Model, opt Options) (_ *Result, err error) {
 	opt.Budget = opt.Budget.scoped()
 	defer caught(&err, opt.Budget)
+	ctx, done := startProgress(ctx, m, opt)
+	defer func() { done(err) }()
 	if m.mem != nil {
 		r, err := solveMembrane(ctx, m)
 		if err == nil {
@@ -212,6 +218,7 @@ func runSolve(ctx context.Context, m *Model, opt Options) (s *system, r *Result,
 			r = s.result()
 		}
 	case "modal":
+		progressOf(ctx).logf("modes: %d asked", m.dyn.modes)
 		r, err = s.modalAnalysis(ctx)
 	case "spectrum":
 		r, err = s.spectrumAnalysis(ctx)
@@ -242,6 +249,7 @@ func runSolve(ctx context.Context, m *Model, opt Options) (s *system, r *Result,
 		r.Summary.Structure = m.Structure()
 	}
 	r.TimeMs = float64(time.Since(begin).Microseconds()) / 1000
+	progressOf(ctx).logf("solved in %.1f s", r.TimeMs/1000)
 	return s, r, nil
 }
 
@@ -569,6 +577,7 @@ func (s *system) number(ctx context.Context, opt Options) error {
 		return err
 	}
 	s.release = release
+	progressOf(ctx).logf("%d equations, profile %d: about %.0f MB; factorised by %s", len(first), s.profile, float64(values)*8/(1<<20), solver)
 	// What cannot end in time, however fast the machine, is not begun (by the
 	// skyline: MUMPS takes far fewer operations).
 	if deadline, ok := ctx.Deadline(); ok && solver == "skyline" && work(first) > 2e10*time.Until(deadline).Seconds() {

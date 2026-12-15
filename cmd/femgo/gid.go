@@ -21,7 +21,7 @@ import (
 // <project>.post.res (the results for the postprocess of GiD) and, if the tree asks for it, <project>_results (the
 // set of results of OSI4IOT).
 func gidCommand(args []string, stdout, stderr io.Writer) error {
-	var c common
+	c := common{log: stdout}
 	var modelOnly bool
 	f := newFlags("gid", "<project folder>/<project name>", stderr)
 	c.flags(f)
@@ -93,8 +93,13 @@ func gidCommand(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("the files of GiD could not be written: %w", err)
 	}
 	fmt.Fprintf(stdout, "Solved in %.1f s (%d equations, %s). Results: %s.post.res\n", time.Since(begin).Seconds(), r.FreeDOFs, r.Solver, filepath.Base(base))
-	for _, w := range r.Warnings {
-		fmt.Fprintln(stdout, "Warning:", w)
+	if c.quiet {
+		for _, w := range r.Warnings {
+			fmt.Fprintln(stdout, "Warning:", w)
+		}
+	} else {
+		// the nodes and elements as the postprocess numbers them
+		report(stdout, r, 1)
 	}
 	return nil
 }

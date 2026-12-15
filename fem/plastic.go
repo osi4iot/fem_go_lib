@@ -718,6 +718,7 @@ func (s *system) plasticStatic(ctx context.Context, opt Options) (*Result, error
 	}
 	conv := &Convergence{}
 	s.con = newContactRun(m, len(s.u))
+	ns.stepInfo = func() string { return fmt.Sprintf(", %s %.4g", m.monitorName(), m.monitoredOf(p.u)) }
 	ns.after = func(lam float64) *branchStart {
 		p.evaluate(lam)
 		s.commitPlastic(lam, m.monitoredOf(p.u))

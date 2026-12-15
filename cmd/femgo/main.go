@@ -121,15 +121,22 @@ func version() string {
 // common are the options of both commands.
 type common struct {
 	maxMemoryMB, maxValues int
+	quiet                  bool
+	log                    io.Writer // the progress of the calculation, unless quiet
 }
 
 func (c *common) flags(f *flag.FlagSet) {
 	f.IntVar(&c.maxMemoryMB, "max-memory", 4096, "the most memory, in MB, that the matrices of the model may take")
 	f.IntVar(&c.maxValues, "max-values", 50_000_000, "the most numbers that the result may have")
+	f.BoolVar(&c.quiet, "quiet", false, "do not write the progress of the calculation nor its summary")
 }
 
 func (c *common) options() fem.Options {
-	return fem.Options{MaxMemoryMB: c.maxMemoryMB, MaxValues: c.maxValues}
+	o := fem.Options{MaxMemoryMB: c.maxMemoryMB, MaxValues: c.maxValues}
+	if !c.quiet {
+		o.Log = c.log
+	}
+	return o
 }
 
 func newFlags(name, args string, stderr io.Writer) *flag.FlagSet {
@@ -233,7 +240,7 @@ func checkCommand(args []string, stdout, stderr io.Writer) error {
 }
 
 func runCommand(args []string, stdout, stderr io.Writer) error {
-	var c common
+	c := common{log: stdout}
 	var out, viewer string
 	var timeout time.Duration
 	var force, gid bool
@@ -293,10 +300,14 @@ func runCommand(args []string, stdout, stderr io.Writer) error {
 		}
 		fmt.Fprintf(stdout, "For GiD: %s and %s.\n", names[0], names[1])
 	}
-	if export.Result != nil {
-		for _, w := range export.Result.Warnings {
-			fmt.Fprintln(stdout, "Warning:", w)
+	if c.quiet {
+		if export.Result != nil {
+			for _, w := range export.Result.Warnings {
+				fmt.Fprintln(stdout, "Warning:", w)
+			}
 		}
+	} else {
+		report(stdout, export.Result, 0)
 	}
 	return nil
 }

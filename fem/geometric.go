@@ -1059,6 +1059,13 @@ func (s *system) geometric(ctx context.Context, opt Options) (*Result, error) {
 		path = append(path, PathPoint{Load: lambda, Value: p.monitored(), Unstable: st.last, Contact: s.pairForces()})
 		keep(lambda)
 	}
+	ns.stepInfo = func() string {
+		info := fmt.Sprintf(", %s %.4g", m.monitorName(), p.monitored())
+		if st.last > 0 {
+			info += fmt.Sprintf(", unstable (%d negative pivots)", st.last)
+		}
+		return info
+	}
 	w := &pathWatch{m: m, monitored: p.monitored, ref: s.loadAlong()}
 	if plastic || m.geo.push != nil {
 		ns.past, ns.stop = m.geo.push != nil || m.geo.collapse, w.stop

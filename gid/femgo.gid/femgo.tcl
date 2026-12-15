@@ -111,9 +111,14 @@ proc femgo::WriteCalculationFile { filename } {
     close $f
 
     # the program
+    set program [femgo::Program]
+    if { $::tcl_platform(platform) eq "windows" } {
+        # the short name (8.3) has no accents nor spaces, which cmd might read in another code page
+        catch { set program [file nativename [file attributes $program -shortname]] }
+    }
     set f [open [file join $folder "$name.femgo-path"] w]
     fconfigure $f -encoding utf-8 -translation lf
-    puts -nonewline $f [femgo::Program]
+    puts -nonewline $f $program
     close $f
 }
 

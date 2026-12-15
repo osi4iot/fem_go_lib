@@ -600,6 +600,7 @@ func runCombinations(ctx context.Context, m *Model, opt Options) (*system, *Resu
 	var owner *system // the system whose factorised stiffness the others reuse
 	lowest := math.Inf(1)
 	for i, c := range m.combos {
+		progressOf(ctx).logf("combination %d/%d, %s: %s", i+1, len(m.combos), c.name, c.expression())
 		restore := m.combine(c)
 		s, r, err := runOne(ctx, m, opt)
 		restore()

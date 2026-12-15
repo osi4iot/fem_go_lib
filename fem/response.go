@@ -769,6 +769,8 @@ func (r *response) integrate(ctx context.Context, st stepper, ray *Rayleigh, bef
 	s, d := r.s, &r.s.m.dyn
 	beginSeries(r.series)
 	next := 0
+	pr := progressOf(ctx)
+	pr.logf("%d time steps of %.4g s", d.steps, d.dt)
 	for i := 0; i <= d.steps; i++ {
 		if ctx.Err() != nil {
 			return nil, interrupted(ctx.Err())
@@ -780,6 +782,7 @@ func (r *response) integrate(ctx context.Context, st stepper, ray *Rayleigh, bef
 				before(t, kept)
 			}
 			st.step(t)
+			pr.stepCount("time step", i, d.steps, fmt.Sprintf("t = %.4g s", t))
 		}
 		u, v, a := st.state()
 		u, v, a = globalCopy(s.skew, u), globalCopy(s.skew, v), globalCopy(s.skew, a)

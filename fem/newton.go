@@ -131,6 +131,8 @@ type nlSolver struct {
 	// prescribed values: without it they move alone, the rest of the structure left behind
 	predictor bool
 	onStep    func(lambda float64) // told of each load step reached (ramp)
+	// stepInfo, if not nil, adds to the line of the progress of a load step what the analysis watches (", u = …")
+	stepInfo func() string
 	// after, if not nil, is told of each step reached, the problem in equilibrium at lambda, before onStep; it may
 	// move the problem and give where the arc length goes on from (a branch), else it leaves it as it was
 	after func(lambda float64) *branchStart
@@ -208,7 +210,9 @@ func (ns *nlSolver) ramp(ctx context.Context, p nlProblem, conv *Convergence) er
 	if ns.maxLoad > 0 {
 		step = math.Min(1, ns.maxLoad)
 	}
+	pr := progressOf(ctx)
 	for lambda < 1 {
+		itStep := conv.Iterations
 		try := math.Min(1, lambda+step)
 		start := p.save()
 		if ns.predictor {
@@ -226,6 +230,7 @@ func (ns *nlSolver) ramp(ctx context.Context, p nlProblem, conv *Convergence) er
 			if ns.onStep != nil {
 				ns.onStep(lambda)
 			}
+			ns.logStep(pr, lambda, conv.Iterations-itStep, conv)
 			if step *= 2; ns.maxLoad > 0 {
 				step = math.Min(step, ns.maxLoad)
 			}
@@ -239,12 +244,15 @@ func (ns *nlSolver) ramp(ctx context.Context, p nlProblem, conv *Convergence) er
 		}
 		if conv.TimedOut {
 			conv.Load = lambda
+			pr.logf("stopped by the time limit at load %.4g", lambda)
 			return errNoConvergence
 		}
 		if step /= 4; step < 1e-3 {
 			conv.Load = lambda
+			pr.logf("no equilibrium past load %.4g: Newton does not converge with the least step", lambda)
 			return errNoConvergence
 		}
+		pr.logf("load %.4g: Newton does not converge (residual %.2e); the step is cut to %.3g", try, conv.Residual, step)
 	}
 	conv.Load = 1
 	return nil
@@ -715,4 +723,17 @@ func solveSmall(a [][]float64, b []float64) []float64 {
 		x[r] = s / a[r][r]
 	}
 	return x
+}
+
+// logStep writes a load step reached: the load factor, the iterations of Newton it took and the residual, and what
+// the analysis adds (stepInfo).
+func (ns *nlSolver) logStep(pr *progress, lambda float64, iterations int, conv *Convergence) {
+	if pr == nil {
+		return
+	}
+	more := ""
+	if ns.stepInfo != nil {
+		more = ns.stepInfo()
+	}
+	pr.stepf("load %.4g: %d iterations, residual %.2e%s", lambda, iterations, conv.Residual, more)
 }

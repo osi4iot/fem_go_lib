@@ -556,6 +556,8 @@ func (s *system) thermoNonlinear(ctx context.Context, th *thermalRun) (*Result, 
 	th.links = h.links(m.thermal)
 	record(0, 0)
 	const most = 30
+	pr := progressOf(ctx)
+	pr.logf("%d time steps of %.4g s, thermomechanical", d.steps, d.dt)
 	for i := 1; i <= d.steps; i++ {
 		t := float64(i) * d.dt
 		start, F := h.save(), loads(t)
@@ -608,6 +610,7 @@ func (s *system) thermoNonlinear(ctx context.Context, th *thermalRun) (*Result, 
 		}
 		th.accept(t, T)
 		record(i, t)
+		pr.stepCount("time step", i, d.steps, fmt.Sprintf("t = %.4g s", t))
 	}
 	return finish(d.steps), nil
 }

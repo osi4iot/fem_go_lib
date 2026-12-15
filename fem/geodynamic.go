@@ -578,11 +578,15 @@ func (s *system) geoTransient(ctx context.Context) (*Result, error) {
 	acc = ec.initial(ctx, load(0), v)
 	record(0, 0)
 	reached := d.steps
+	pr := progressOf(ctx)
+	pr.logf("%d time steps of %.4g s, energy-conserving", d.steps, d.dt)
 	for i := 1; i <= d.steps; i++ {
 		t0 := float64(i-1) * d.dt
+		its := conv.Iterations
 		v1, a1, w, l, err := ec.step(ctx, ns, conv, t0, d.dt, v, load, 0)
 		if err == errNoConvergence {
 			reached = i - 1
+			pr.logf("time step %d/%d, t = %.4g s: no convergence; the analysis stops at t = %.4g s", i, d.steps, t0+d.dt, t0)
 			break
 		}
 		if err != nil {
@@ -591,6 +595,8 @@ func (s *system) geoTransient(ctx context.Context) (*Result, error) {
 		v, acc = v1, a1
 		work, lost = work+w, lost+l
 		record(i, float64(i)*d.dt)
+		pr.stepCount("time step", i, d.steps, fmt.Sprintf("t = %.4g s, %d iterations, residual %.2e, kinetic energy %.4g",
+			float64(i)*d.dt, conv.Iterations-its, conv.Residual, ec.kinetic(v)))
 	}
 	m.loadCase(0)
 	endSeries(r.series, r.result.Summary)

@@ -23,6 +23,17 @@ func (ns *nlSolver) arcLength(ctx context.Context, p nlProblem, conv *Convergenc
 	onStep func(lambda float64)) (peak float64, err error) {
 	conv.Stages++
 	n := ns.n
+	// each step reached in the progress, with the iterations since the last one
+	pr, itLast := progressOf(ctx), conv.Iterations
+	if told := onStep; pr != nil {
+		onStep = func(lambda float64) {
+			if told != nil {
+				told(lambda)
+			}
+			ns.logStep(pr, lambda, conv.Iterations-itLast, conv)
+			itLast = conv.Iterations
+		}
+	}
 	if ns.k == nil {
 		ns.k = newSkyline[float64](ns.first)
 	}
@@ -53,6 +64,7 @@ func (ns *nlSolver) arcLength(ctx context.Context, p nlProblem, conv *Convergenc
 		if err := ns.interrupted(ctx, conv); err != nil {
 			conv.Load = lam
 			if conv.TimedOut {
+				pr.logf("stopped by the time limit at load %.4g", lam)
 				return peak, errNoConvergence
 			}
 			return peak, err
@@ -150,8 +162,10 @@ func (ns *nlSolver) arcLength(ctx context.Context, p nlProblem, conv *Convergenc
 			p.evaluate(lam)
 			if dl /= 2; dl < dlMin {
 				conv.Load = lam
+				pr.logf("no equilibrium past load %.4g: the arc length does not converge with the least step", lam)
 				return peak, errNoConvergence
 			}
+			pr.logf("load %.4g: the arc length does not converge (residual %.2e); the step is halved", lam, conv.Residual)
 			step--
 			continue
 		}
@@ -222,6 +236,7 @@ func (ns *nlSolver) arcLength(ctx context.Context, p nlProblem, conv *Convergenc
 		dl = math.Min(dlMax, dl*math.Min(2, math.Max(0.5, math.Sqrt(float64(wanted)/float64(max(its, 1))))))
 	}
 	conv.Load = lam
+	pr.logf("the path stops at load %.4g: %d steps (analysis.maxSteps) did not reach the loads", lam, maxSteps)
 	return peak, errNoConvergence
 }
 

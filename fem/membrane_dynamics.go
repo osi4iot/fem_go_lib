@@ -774,10 +774,14 @@ func solveMembraneDynamics(ctx context.Context, m *Model) (*Result, error) {
 	acc = ec.initial(ctx, load(0), v)
 	record(0, 0)
 	reached := d.steps
+	pr := progressOf(ctx)
+	pr.logf("%d time steps of %.4g s, energy-conserving", d.steps, d.dt)
 	for i := 1; i <= d.steps; i++ {
+		its := conv.Iterations
 		v1, a1, w, l, err := ec.step(ctx, ns, conv, float64(i-1)*d.dt, d.dt, v, load, 0)
 		if err == errNoConvergence {
 			reached = i - 1
+			pr.logf("time step %d/%d: no convergence; the analysis stops at t = %.4g s", i, d.steps, float64(i-1)*d.dt)
 			break
 		}
 		if err != nil {
@@ -786,6 +790,7 @@ func solveMembraneDynamics(ctx context.Context, m *Model) (*Result, error) {
 		v, acc = v1, a1
 		work, lost = work+w, lost+l
 		record(i, float64(i)*d.dt)
+		pr.stepCount("time step", i, d.steps, fmt.Sprintf("t = %.4g s, %d iterations, residual %.2e", float64(i)*d.dt, conv.Iterations-its, conv.Residual))
 	}
 	if reached < d.steps && (len(frameTimes) == 0 || frameTimes[len(frameTimes)-1] != float64(reached)*d.dt) {
 		frames = append(frames, s.frame(m))

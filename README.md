@@ -59,6 +59,12 @@ femgo run -gid model.json       # also model.post.msh and model.post.res, for th
 femgo gid folder/project        # what the problemtype of GiD wrote: the model, solved, back to GiD
 ```
 
+While it calculates, `run` and `gid` write how it goes: the equations and the solver, each load step of a nonlinear
+analysis (its load factor, the iterations of Newton, the residual, the displacement it follows), the steps cut where
+Newton does not converge, the time steps of a transient (one line a second at most, and the last one). At the end, a
+summary: the convergence, the path, the loads and the reactions, the equilibrium error, the largest values, the modes
+or the buckling factors, the peaks of a transient and the warnings. `-quiet` leaves them out.
+
 `run` writes, in the folder of the results:
 
 | File | What it is |
@@ -134,6 +140,8 @@ if err != nil {
 }
 estimate, err := fem.EstimateModel(model, fem.Options{}) // its equations and memory, without solving it
 result, err := fem.Solve(ctx, model, fem.Options{})
+// with its progress, a line at a time, as femgo writes it
+result, err = fem.Solve(ctx, model, fem.Options{Log: os.Stdout})
 ```
 
 The format of the models and of the results is described in [`fem/FORMAT.md`](fem/FORMAT.md).
