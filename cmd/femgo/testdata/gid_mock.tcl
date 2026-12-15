@@ -41,9 +41,9 @@ proc customlib::GetBaseRoot { } { return root }
 namespace eval gid_groups_conds { variable doc 1 }
 
 # the mesh: the portal frame of three bars
-set ::nodes {1 {0 0 0} 2 {0 0 3} 3 {4 0 3} 4 {4 0 0}}
-set ::elements {11 {Linear 2 1 2} 12 {Linear 2 2 3} 13 {Linear 2 4 3}}
-set ::groups {Frame {nodes {1 2 3 4} elements {11 12 13}} {Base supports} {nodes {1 4} elements {}} Top {nodes 2 elements {}}}
+set ::nodes {5 {0 0 0} 7 {0 0 3} 9 {4 0 3} 20 {4 0 0}}
+set ::elements {11 {Linear 2 5 7} 12 {Linear 2 7 9} 13 {Linear 2 20 9}}
+set ::groups {Frame {nodes {5 7 9 20} elements {11 12 13}} {Base supports} {nodes {5 20} elements {}} Top {nodes 7 elements {}}}
 
 proc GiD_Info { args } {
     if { $args eq "Mesh NumElements" } { return [dict size $::elements] }

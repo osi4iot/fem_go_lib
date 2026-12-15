@@ -89,7 +89,9 @@ func gidCommand(args []string, stdout, stderr io.Writer) error {
 	} else if r, err = fem.Solve(ctx, m, c.options()); err != nil {
 		return errModel{err}
 	}
-	if _, err := writeGiD(filepath.Dir(base), filepath.Base(base), m, r); err != nil {
+	// the nodes and elements with their numbers in GiD
+	num := numbers{nodes: runOpts.NodeIDs, elements: runOpts.ElementIDs}
+	if _, err := writeGiD(filepath.Dir(base), filepath.Base(base), m, r, num); err != nil {
 		return fmt.Errorf("the files of GiD could not be written: %w", err)
 	}
 	fmt.Fprintf(stdout, "Solved in %.1f s (%d equations, %s). Results: %s.post.res\n", time.Since(begin).Seconds(), r.FreeDOFs, r.Solver, filepath.Base(base))
@@ -98,8 +100,7 @@ func gidCommand(args []string, stdout, stderr io.Writer) error {
 			fmt.Fprintln(stdout, "Warning:", w)
 		}
 	} else {
-		// the nodes and elements as the postprocess numbers them
-		report(stdout, r, 1)
+		report(stdout, r, num)
 	}
 	return nil
 }

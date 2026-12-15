@@ -12,9 +12,9 @@ import (
 )
 
 // report writes the summary of a result: how the calculation went (its convergence, the path, the time steps) and what
-// it found (the largest values, the loads and the reactions, the modes, the buckling factors). first is the number of
-// the first node and element: 0 as in the JSON model, 1 as in the postprocess of GiD.
-func report(w io.Writer, r *fem.Result, first int) {
+// it found (the largest values, the loads and the reactions, the modes, the buckling factors), the nodes and elements
+// named by num.
+func report(w io.Writer, r *fem.Result, num numbers) {
 	if r == nil {
 		return
 	}
@@ -93,15 +93,15 @@ func report(w io.Writer, r *fem.Result, first int) {
 			line("Largest values:")
 			for _, k := range sortedFields(s.Max) {
 				p := s.Max[k]
-				line("  %-14s %12.5g%s", k, p.Value, where(p, first))
+				line("  %-14s %12.5g%s", k, p.Value, where(p, num))
 			}
 		}
 		for _, p := range s.Peaks {
 			at := ""
 			if p.Node != nil {
-				at = fmt.Sprintf(" at node %d", *p.Node+first)
+				at = fmt.Sprintf(" at node %d", num.node(*p.Node))
 			} else if p.Element != nil {
-				at = fmt.Sprintf(" in element %d", *p.Element+first)
+				at = fmt.Sprintf(" in element %d", num.element(*p.Element))
 			}
 			if p.Time != nil {
 				at += fmt.Sprintf(", t = %.4g s", *p.Time)
@@ -147,14 +147,35 @@ func sortedFields[V any](m map[string]V) []string {
 }
 
 // where tells where a peak is.
-func where(p fem.Peak, first int) string {
+func where(p fem.Peak, num numbers) string {
 	switch {
 	case p.Node != nil:
-		return fmt.Sprintf("  at node %d", *p.Node+first)
+		return fmt.Sprintf("  at node %d", num.node(*p.Node))
 	case p.Element != nil && p.X != nil:
-		return fmt.Sprintf("  in element %d, x = %.4g", *p.Element+first, *p.X)
+		return fmt.Sprintf("  in element %d, x = %.4g", num.element(*p.Element), *p.X)
 	case p.Element != nil:
-		return fmt.Sprintf("  in element %d", *p.Element+first)
+		return fmt.Sprintf("  in element %d", num.element(*p.Element))
 	}
 	return ""
+}
+
+// numbers name the nodes and the elements of a model: by the numbers of GiD (gidmodel.Run), or by their index from first
+// (0 as in the JSON model).
+type numbers struct {
+	first           int
+	nodes, elements []int
+}
+
+func (n numbers) node(i int) int {
+	if i < len(n.nodes) {
+		return n.nodes[i]
+	}
+	return i + n.first
+}
+
+func (n numbers) element(k int) int {
+	if k < len(n.elements) {
+		return n.elements[k]
+	}
+	return k + n.first
 }

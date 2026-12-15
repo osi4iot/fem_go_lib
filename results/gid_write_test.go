@@ -26,16 +26,19 @@ func TestFemWriteGiD(t *testing.T) {
 	for _, c := range []struct {
 		name, model, states string
 		want                []string
+		numbered            bool // with the numbers of a mesh of GiD, not from 1
 	}{
-		{"frame", frame + `{"type":"static"}}`, "Static", []string{"Disp_X", "Reactions_X", "M_Reactions", "Axial_Force", "Shear_Y", "Shear_Z", "Torsion", "Bending_Moment_Y", "Bending_Moment_Z"}},
-		{"modes", frame + `{"type":"modal","modes":3}}`, "Mode_1 Mode_2 Mode_3", []string{"Disp_X", "Disp_Magnitude"}},
-		{"transient", frame + `{"type":"transient","dt":0.01,"steps":20},"output":{"fields":[0.1,0.2]}}`, "", []string{"Disp_X", "Axial_Force", "Bending_Moment_Z"}},
-		{"shell", shell, "Static", []string{"Disp_Z", "Shell_Nx'", "Shell_N1", "Shell_Mx'", "Shell_M2", "Shell_Qx'", "Shell_Top_Von_Mises", "Reactions"}},
+		{"frame", frame + `{"type":"static"}}`, "Static", []string{"Disp_X", "Reactions_X", "M_Reactions", "Axial_Force", "Shear_Y", "Shear_Z", "Torsion", "Bending_Moment_Y", "Bending_Moment_Z"}, false},
+		{"modes", frame + `{"type":"modal","modes":3}}`, "Mode_1 Mode_2 Mode_3", []string{"Disp_X", "Disp_Magnitude"}, false},
+		{"transient", frame + `{"type":"transient","dt":0.01,"steps":20},"output":{"fields":[0.1,0.2]}}`, "", []string{"Disp_X", "Axial_Force", "Bending_Moment_Z"}, false},
+		{"shell", shell, "Static", []string{"Disp_Z", "Shell_Nx'", "Shell_N1", "Shell_Mx'", "Shell_M2", "Shell_Qx'", "Shell_Top_Von_Mises", "Reactions"}, false},
 		{"plane", `{"problem":"structural","mesh":{"rect":{"lx":2,"ly":0.5,"nx":4,"ny":2,"elemType":"QU08"}},"planeType":"planeStress",
 			"materials":{"m":{"E":2.1e11,"nu":0.3}},"sections":{"s":{"t":0.1}},"properties":[{"elements":"all","material":"m","section":"s"}],
 			"supports":[{"nodes":"left","fix":"fixed"}],"loads":[{"nodes":"right","fy":-1e3}],"analysis":{"type":"static"}}`,
-			"Static", []string{"Disp_Y", "Reactions_X"}},
-		{"brick", brick, "Static", []string{"Disp_X", "Stress_Sx", "Stress_Tzx", "Von_Mises", "Stress_S1", "Reactions_Y"}},
+			"Static", []string{"Disp_Y", "Reactions_X"}, false},
+		{"brick", brick, "Static", []string{"Disp_X", "Stress_Sx", "Stress_Tzx", "Von_Mises", "Stress_S1", "Reactions_Y"}, false},
+		{"frame numbered", frame + `{"type":"static"}}`, "Static", []string{"Disp_X", "Reactions_X", "Bending_Moment_Z"}, true},
+		{"shell numbered", shell, "Static", []string{"Disp_Z", "Shell_Mx'", "Reactions"}, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			m, err := fem.ParseJSON([]byte(c.model))
@@ -56,7 +59,20 @@ func TestFemWriteGiD(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := fem.WriteGiD(m, r, fm, fr); err != nil {
+			var nodes, elements []int
+			if c.numbered {
+				for i := range m.Nodes {
+					nodes = append(nodes, 10*i+3)
+				}
+				var given struct{ Elements []any }
+				if err := json.Unmarshal([]byte(c.model), &given); err != nil {
+					t.Fatal(err)
+				}
+				for k := range given.Elements {
+					elements = append(elements, 100+7*k)
+				}
+			}
+			if err := fem.WriteGiDNumbered(m, r, fm, fr, nodes, elements); err != nil {
 				t.Fatal(err)
 			}
 			fm.Close()

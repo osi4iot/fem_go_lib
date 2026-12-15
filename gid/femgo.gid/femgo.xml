@@ -2,7 +2,7 @@
 <Infoproblemtype version="1.0">
   <Program>
     <Name>femgo</Name>
-    <Version>0.7.3</Version>
+    <Version>0.7.4</Version>
     <MinimumGiDVersion>15.0</MinimumGiDVersion>
     <EnableDeprecated>0</EnableDeprecated>
     <CustomLibAutomatic>1</CustomLibAutomatic>

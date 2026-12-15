@@ -119,6 +119,16 @@ func TestGiDProblemtype(t *testing.T) {
 	if !strings.Contains(string(res), `Result "Beams//Z'_Moments" "Static"`) {
 		t.Errorf("the results have no bending moments")
 	}
+	// the nodes and the elements keep their numbers of GiD, in the postprocess and in the summary
+	msh, _ := os.ReadFile(base + ".post.msh")
+	for _, line := range []string{"\n20 4 0 0\n", "\n11 5 7 1\n", "\n13 20 9 1\n"} {
+		if !strings.Contains(string(msh), line) {
+			t.Errorf("no %q in the mesh:\n%s", line, msh)
+		}
+	}
+	if !strings.Contains(string(res), "\n20 ") || !strings.Contains(stdout.String(), "at node 7") {
+		t.Errorf("the results or the summary do not use the numbers of GiD:\n%s", stdout.String())
+	}
 }
 
 // femgo.win.bat as GiD runs it on Windows: with its own interpreter of .bat files, whose command tcl runs the rest of

@@ -46,7 +46,8 @@ folder `exec`; else with the one in the PATH or in the bin folder of Go.
    (the load steps and the time steps, with the iterations of Newton) and its summary (convergence, loads and
    reactions, largest values, modes) are written to `<project>.log` while it runs, and its errors to `<project>.err`
    (Calculate ▸ View process info).
-5. Postprocess: the displacements, reactions, forces of the bars along them, forces and stresses of the shells and
+5. Postprocess, with the nodes and the elements numbered as in the preprocess (also in the summary of the `.log`): the
+   displacements, reactions, forces of the bars along them, forces and stresses of the shells and
    stresses of the continuum; the snapshots of a transient as its steps, each mode and buckling shape as an analysis.
 
 The model is in SI units. With Calculation ▸ Results for OSI4IOT, femgo also leaves `<project>_results/results.zip`,

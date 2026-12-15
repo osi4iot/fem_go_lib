@@ -23,7 +23,9 @@ func Model(mesh *Mesh, tree *Node) (model map[string]any, run Run, warnings []st
 		}
 	}()
 	b.build()
-	return b.model, b.run(), b.warnings, nil
+	run = b.run()
+	run.NodeIDs, run.ElementIDs = b.nodeIDs, b.elemIDs
+	return b.model, run, b.warnings, nil
 }
 
 // Run is what the tree asks of the calculation.
@@ -31,6 +33,8 @@ type Run struct {
 	MaxMemoryMB int     // 0: the default of femgo
 	TimeoutMin  float64 // 0: no limit
 	ResultsSet  bool    // also the set of results of OSI4IOT (results.zip)
+	// the numbers in GiD of the nodes and the elements of the model, in its order: for the postprocess
+	NodeIDs, ElementIDs []int
 }
 
 type modelError struct{ msg string }
@@ -48,6 +52,7 @@ type builder struct {
 	problem  string
 	// the nodes and the elements of the model, by their numbers in GiD
 	nodeIndex, elemIndex     map[int]int
+	nodeIDs, elemIDs         []int          // the numbers in GiD of the nodes and the elements of the model, in its order
 	elemType                 map[int]string // of each element of GiD in the model
 	nodeSets, elemSets       map[string][]int
 	loads                    []any
@@ -284,6 +289,7 @@ func (b *builder) elements(general *Node) {
 	}
 	b.model["nodes"] = nodes
 	b.model["elements"] = elements
+	b.nodeIDs, b.elemIDs = nodeIDs, ids
 	if b.dim == 2 && b.groups("plane") != nil {
 		b.model["planeType"] = or(general.value("planeType"), "planeStress")
 	}

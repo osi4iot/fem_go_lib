@@ -26,8 +26,8 @@ postprocess of [GiD](https://www.gidsimulation.com), `<project>.post.msh` and `<
 Files ▸ Open in its postprocess (and `results.ProcessGiDFiles` reads back):
 
 - the mesh: one mesh of each type of element, named as it (`FRAME3D`, `SHELL3D`, `HEXA8`…), with the nodes and the
-  elements numbered from 1 in the order of the model, and the number of the material of each element (the materials in
-  the order of their names); the rigid links are left out, and 2D models are in the plane z = 0;
+  elements numbered from 1 in the order of the model (`fem.WriteGiDNumbered` takes the numbers of a mesh of GiD, which
+  `femgo gid` keeps), and the number of the material of each element (the materials in the order of their names); the rigid links are left out, and 2D models are in the plane z = 0;
 - the steps: a static analysis is the step 1 of `Static` (or of the name of its combination); the snapshots of a
   transient analysis, a step at each of their times; each mode an analysis `Mode_1`, `Mode_2`… whose step is its
   frequency (Hz), and each buckling shape `Buckling_1`… whose step is its factor;

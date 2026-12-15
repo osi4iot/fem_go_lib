@@ -29,9 +29,27 @@ import (
 // results.ProcessGiDFiles knows: Displacements, Rotations, Reactions, M_Reactions, Beams//Axial_Force…, Shells//…,
 // Solids//Stresses.
 
-// WriteGiD writes the mesh of m in msh and the results r of its analysis in res.
+// WriteGiD writes the mesh of m in msh and the results r of its analysis in res, its nodes and elements numbered from 1
+// in their order.
 func WriteGiD(m *Model, r *Result, msh, res io.Writer) error {
-	g := &gidWriter{m: m, r: r}
+	return WriteGiDNumbered(m, r, msh, res, nil, nil)
+}
+
+// WriteGiDNumbered is WriteGiD with the numbers of the nodes and the elements: those of the mesh the model was made
+// from (the preprocess of GiD), nodes[i] of node i and elements[k] of element k. Nodes or elements past those given
+// (none: nil) are numbered after the largest given.
+func WriteGiDNumbered(m *Model, r *Result, msh, res io.Writer, nodes, elements []int) error {
+	g := &gidWriter{m: m, r: r, nodeIDs: nodes, elemIDs: elements}
+	if len(nodes) > len(m.Nodes) || len(elements) > len(m.elems) {
+		return fmt.Errorf("%d numbers of nodes and %d of elements for a model of %d nodes and %d elements", len(nodes), len(elements), len(m.Nodes), len(m.elems))
+	}
+	if err := numbered(nodes); err != nil {
+		return fmt.Errorf("the numbers of the nodes: %w", err)
+	}
+	if err := numbered(elements); err != nil {
+		return fmt.Errorf("the numbers of the elements: %w", err)
+	}
+	g.nodeTop, g.elemTop = slices.Max(append([]int{0}, nodes...)), slices.Max(append([]int{0}, elements...))
 	if err := g.check(); err != nil {
 		return err
 	}
@@ -46,11 +64,13 @@ func WriteGiD(m *Model, r *Result, msh, res io.Writer) error {
 }
 
 type gidWriter struct {
-	m        *Model
-	r        *Result
-	bars     bool // there are bars with forces
-	shells   bool
-	stations int
+	m                *Model
+	r                *Result
+	nodeIDs, elemIDs []int // the numbers of the nodes and elements; nil: from 1
+	nodeTop, elemTop int   // the largest of them
+	bars             bool  // there are bars with forces
+	shells           bool
+	stations         int
 }
 
 // gidState is what is written of one step.
@@ -118,7 +138,7 @@ func (g *gidWriter) mesh(w *bufio.Writer) {
 		w.WriteString("Coordinates\n")
 		if t == 0 { // all the nodes, in the first mesh
 			for i, p := range g.m.Nodes {
-				fmt.Fprintf(w, "%d %s %s %s\n", i+1, gidNumber(p[0]), gidNumber(p[1]), gidNumber(p[2]))
+				fmt.Fprintf(w, "%d %s %s %s\n", g.node(i), gidNumber(p[0]), gidNumber(p[1]), gidNumber(p[2]))
 			}
 		}
 		w.WriteString("End Coordinates\nElements\n")
@@ -126,9 +146,9 @@ func (g *gidWriter) mesh(w *bufio.Writer) {
 			if el.hidden() || el.typ.name != name {
 				continue
 			}
-			w.WriteString(strconv.Itoa(k + 1))
+			w.WriteString(strconv.Itoa(g.element(k)))
 			for _, node := range el.nodes {
-				w.WriteString(" " + strconv.Itoa(node+1))
+				w.WriteString(" " + strconv.Itoa(g.node(node)))
 			}
 			fmt.Fprintf(w, " %d\n", materials[el.matName])
 		}
@@ -219,7 +239,7 @@ func (g *gidWriter) state(w *bufio.Writer, s gidState) {
 		}
 		header(name, "Vector", "OnNodes", components...)
 		for i := range n {
-			w.WriteString(strconv.Itoa(i + 1))
+			w.WriteString(strconv.Itoa(g.node(i)))
 			for c := range 3 {
 				v := 0.0
 				if cols[c] != nil {
@@ -307,7 +327,7 @@ type gidHeader func(name, kind, location string, components ...string)
 func (g *gidWriter) scalar(w *bufio.Writer, header gidHeader, end func(), name string, v []float64) {
 	header(name, "Scalar", "OnNodes")
 	for i, x := range v {
-		fmt.Fprintf(w, "%d %s\n", i+1, gidNumber(x))
+		fmt.Fprintf(w, "%d %s\n", g.node(i), gidNumber(x))
 	}
 	end()
 }
@@ -316,7 +336,7 @@ func (g *gidWriter) scalar(w *bufio.Writer, header gidHeader, end func(), name s
 func (g *gidWriter) tensor(w *bufio.Writer, header gidHeader, end func(), name, kind string, nodes map[string][]float64, cols, components []string) {
 	header(name, kind, "OnNodes", components...)
 	for i := range g.m.Nodes {
-		w.WriteString(strconv.Itoa(i + 1))
+		w.WriteString(strconv.Itoa(g.node(i)))
 		for _, c := range cols {
 			v := 0.0
 			if c != "" {
@@ -359,7 +379,7 @@ func (g *gidWriter) reactions(w *bufio.Writer, s gidState, header gidHeader, end
 		sort.Ints(nodes)
 		for _, i := range nodes {
 			v := at[i]
-			fmt.Fprintf(w, "%d %s %s %s\n", i+1, gidNumber(v[0]), gidNumber(v[1]), gidNumber(v[2]))
+			fmt.Fprintf(w, "%d %s %s %s\n", g.node(i), gidNumber(v[0]), gidNumber(v[1]), gidNumber(v[2]))
 		}
 		end()
 	}
@@ -386,7 +406,7 @@ func (g *gidWriter) barForces(w *bufio.Writer, s gidState, header gidHeader, end
 			}
 			for i, v := range gidResample(e.X[k], values, g.stations) {
 				if i == 0 {
-					w.WriteString(strconv.Itoa(k + 1))
+					w.WriteString(strconv.Itoa(g.element(k)))
 				}
 				w.WriteString(" " + gidNumber(v) + "\n")
 			}
@@ -444,7 +464,7 @@ func (g *gidWriter) shellForces(w *bufio.Writer, s gidState, header gidHeader, e
 			}
 			for c := range 3 {
 				if c == 0 {
-					w.WriteString(strconv.Itoa(k + 1))
+					w.WriteString(strconv.Itoa(g.element(k)))
 				}
 				fmt.Fprintf(w, " %s %s 0 %s 0 0\n", gidNumber(xx[k][c]), gidNumber(yy[k][c]), gidNumber(xy[k][c]))
 			}
@@ -461,7 +481,7 @@ func (g *gidWriter) shellForces(w *bufio.Writer, s gidState, header gidHeader, e
 			}
 			for c := range 3 {
 				if c == 0 {
-					w.WriteString(strconv.Itoa(k + 1))
+					w.WriteString(strconv.Itoa(g.element(k)))
 				}
 				fmt.Fprintf(w, " %s %s 0\n", gidNumber(*sh.Qx[k]), gidNumber(*sh.Qy[k]))
 			}
@@ -510,3 +530,29 @@ func gidNumber(v float64) string {
 	}
 	return strconv.FormatFloat(v, 'g', -1, 64)
 }
+
+// numbered checks the numbers of nodes or elements: positive and each once.
+func numbered(ids []int) error {
+	seen := make(map[int]bool, len(ids))
+	for _, id := range ids {
+		if id < 1 {
+			return fmt.Errorf("%d is not a number of GiD (1 or more)", id)
+		}
+		if seen[id] {
+			return fmt.Errorf("%d is given twice", id)
+		}
+		seen[id] = true
+	}
+	return nil
+}
+
+// gidNumberOf is the number of item i: ids[i], or past top, the largest of ids.
+func gidNumberOf(ids []int, top, i int) int {
+	if i < len(ids) {
+		return ids[i]
+	}
+	return top + i - len(ids) + 1
+}
+
+func (g *gidWriter) node(i int) int    { return gidNumberOf(g.nodeIDs, g.nodeTop, i) }
+func (g *gidWriter) element(k int) int { return gidNumberOf(g.elemIDs, g.elemTop, k) }

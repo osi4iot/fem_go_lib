@@ -294,7 +294,7 @@ func runCommand(args []string, stdout, stderr io.Writer) error {
 	fmt.Fprintf(stdout, "Solved in %.1f s. Results in %s: %s, %s/, %s, %s and %s.\n", time.Since(begin).Seconds(), out,
 		results.FemManifest, set, modelFile, zipFile, resultFile)
 	if gid {
-		names, err := writeGiD(out, strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)), m, export.Result)
+		names, err := writeGiD(out, strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)), m, export.Result, numbers{})
 		if err != nil {
 			return fmt.Errorf("the files of GiD could not be written: %w", err)
 		}
@@ -307,13 +307,14 @@ func runCommand(args []string, stdout, stderr io.Writer) error {
 			}
 		}
 	} else {
-		report(stdout, export.Result, 0)
+		report(stdout, export.Result, numbers{})
 	}
 	return nil
 }
 
 // writeGiD leaves in dir the mesh and the results of the model for the postprocess of GiD.
-func writeGiD(dir, name string, m *fem.Model, r *fem.Result) ([2]string, error) {
+// writeGiD writes the files of the postprocess of GiD, the nodes and elements numbered as num gives them (none: from 1).
+func writeGiD(dir, name string, m *fem.Model, r *fem.Result, num numbers) ([2]string, error) {
 	names := [2]string{name + ".post.msh", name + ".post.res"}
 	var files [2]*os.File
 	for i, n := range names {
@@ -324,7 +325,7 @@ func writeGiD(dir, name string, m *fem.Model, r *fem.Result) ([2]string, error) 
 		defer f.Close()
 		files[i] = f
 	}
-	if err := fem.WriteGiD(m, r, files[0], files[1]); err != nil {
+	if err := fem.WriteGiDNumbered(m, r, files[0], files[1], num.nodes, num.elements); err != nil {
 		return names, err
 	}
 	for _, f := range files {

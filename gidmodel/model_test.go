@@ -114,9 +114,24 @@ func mesh(t *testing.T, text string) *Mesh {
 
 func solve(t *testing.T, m *Mesh, tree *Node) (map[string]any, *fem.Result) {
 	t.Helper()
-	model, _, warnings, err := Model(m, tree)
+	model, run, warnings, err := Model(m, tree)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// the numbers of GiD of each node and element of the model, for the postprocess
+	nodes, elements := model["nodes"].([][]float64), model["elements"].([][]int)
+	if len(run.NodeIDs) != len(nodes) || len(run.ElementIDs) != len(elements) {
+		t.Fatalf("%d and %d numbers of GiD for %d nodes and %d elements", len(run.NodeIDs), len(run.ElementIDs), len(nodes), len(elements))
+	}
+	for i, id := range run.NodeIDs {
+		if p := m.Nodes[id]; p[0] != nodes[i][0] || p[1] != nodes[i][1] {
+			t.Errorf("node %d of the model is not node %d of GiD", i, id)
+		}
+	}
+	for k, id := range run.ElementIDs {
+		if e := m.Elements[id]; run.NodeIDs[elements[k][0]] != e.Nodes[0] {
+			t.Errorf("element %d of the model is not element %d of GiD", k, id)
+		}
 	}
 	for _, w := range warnings {
 		t.Log("warning:", w)
