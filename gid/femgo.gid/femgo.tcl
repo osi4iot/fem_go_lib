@@ -117,8 +117,8 @@ proc femgo::WriteCalculationFile { filename } {
     close $f
 }
 
-# Program is the femgo that calculates: that of the tree, or the one in the PATH, in the bin folder of Go or in the
-# folder exec of the problemtype (femgo-<system>-<machine>, as fetch the releases).
+# Program is the femgo that calculates: that of the tree; the one installed with the problemtype, in its folder exec
+# (femgo-<system>-<machine>, as the zips of the releases bring it); or the one in the PATH or in the bin folder of Go.
 proc femgo::Program { } {
     variable dir
     set program [femgo::Value run femgo]
@@ -127,6 +127,19 @@ proc femgo::Program { } {
             error [= "the femgo program %s of Calculation cannot be run" $program]
         }
         return [file nativename $program]
+    }
+    set machine [string map {x86_64 amd64 aarch64 arm64 arm64 arm64} $::tcl_platform(machine)]
+    if { $::tcl_platform(platform) eq "windows" } {
+        set candidate [file join $dir exec "femgo-windows-amd64.exe"]
+    } else {
+        set candidate [file join $dir exec "femgo-[string tolower $::tcl_platform(os)]-$machine"]
+        # an unzip that lost the permissions
+        if { [file isfile $candidate] && ![file executable $candidate] } {
+            catch { file attributes $candidate -permissions u+x }
+        }
+    }
+    if { [file executable $candidate] } {
+        return [file nativename $candidate]
     }
     set exe femgo
     if { $::tcl_platform(platform) eq "windows" } {
@@ -156,18 +169,5 @@ proc femgo::Program { } {
             return [file nativename $candidate]
         }
     }
-    set machine [string map {x86_64 amd64 aarch64 arm64 arm64 arm64} $::tcl_platform(machine)]
-    set system [string tolower $::tcl_platform(os)]
-    if { $::tcl_platform(platform) eq "windows" } {
-        set candidate [file join $dir exec "femgo-windows-amd64.exe"]
-    } else {
-        if { $system eq "darwin" } {
-            set system darwin
-        }
-        set candidate [file join $dir exec "femgo-$system-$machine"]
-    }
-    if { [file executable $candidate] } {
-        return [file nativename $candidate]
-    }
-    error [= "femgo was not found. Install it with Go (go install github.com/osi4iot/fem_go_lib/cmd/femgo@latest) or give its path in Calculation ▸ femgo program"]
+    error [= "femgo was not found. Install the problemtype from the zip of your system in the releases of github.com/osi4iot/fem_go_lib, install femgo with Go (go install github.com/osi4iot/fem_go_lib/cmd/femgo@latest) or give its path in Calculation ▸ femgo program"]
 }

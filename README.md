@@ -44,7 +44,8 @@ Files ▸ Open in its postprocess (and `results.ProcessGiDFiles` reads back):
 `femgo run -gid` writes them beside the other results.
 
 The problemtype [`gid/femgo.gid`](gid) prepares the models in GiD and calculates them with `femgo gid` (Windows,
-Linux and macOS): see [gid/README.md](gid/README.md). [`gidmodel`](gidmodel) makes the model from what it writes.
+Linux and macOS): see [gid/README.md](gid/README.md). Each release has a zip of it for each system (Windows x64,
+Linux x64 and arm64, macOS) with `femgo` inside, for those who do not have Go. [`gidmodel`](gidmodel) makes the model from what it writes.
 
 ## Command line: `femgo`
 

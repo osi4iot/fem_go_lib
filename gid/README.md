@@ -7,12 +7,25 @@ thermomechanical analyses. The results come back to the postprocess of GiD. It w
 
 ## Install
 
-1. `femgo`: with Go, `go install github.com/osi4iot/fem_go_lib/cmd/femgo@latest` (it lands in `~/go/bin`, where the
-   problemtype finds it even if it is not in the PATH). Without Go: `femgo.gid.zip` (made by `package.sh`, in the
-   releases) has it for each system in `femgo.gid/exec`. Or give its path in the tree: Calculation ▸ femgo program.
-   On macOS a program downloaded from the web is held by Gatekeeper: `xattr -d com.apple.quarantine femgo-darwin-*`.
-2. The problemtype: copy the folder `femgo.gid` into the folder `problemtypes` of GiD, and choose Data ▸ Problem type ▸
-   femgo. Or load it from wherever it is: Data ▸ Problem type ▸ Load.
+Without Go, from the [releases](https://github.com/osi4iot/fem_go_lib/releases): download the zip of your system, which
+brings `femgo` built for it in `femgo.gid/exec`.
+
+| System | Zip |
+|---|---|
+| Windows x64 | `femgo.gid-<version>-windows-x64.zip` |
+| Linux x64 | `femgo.gid-<version>-linux-x64.zip` |
+| Linux arm64 | `femgo.gid-<version>-linux-arm64.zip` |
+| macOS (Intel and Apple silicon) | `femgo.gid-<version>-macos.zip` |
+
+Unzip it and copy the folder `femgo.gid` into the folder `problemtypes` of GiD, then choose Data ▸ Problem type ▸ femgo;
+or load it from wherever it is: Data ▸ Problem type ▸ Load. On macOS a program downloaded from the web is held by
+Gatekeeper: after unzipping, `xattr -dr com.apple.quarantine femgo.gid`.
+
+With Go: `go install github.com/osi4iot/fem_go_lib/cmd/femgo@latest` (it lands in `~/go/bin`, where the problemtype
+finds it even if it is not in the PATH), and load the folder `gid/femgo.gid` of this repository.
+
+The problemtype calculates with the `femgo` of Calculation ▸ femgo program, if it is given; else with the one in its
+folder `exec`; else with the one in the PATH or in the bin folder of Go.
 
 ## Use
 
@@ -43,3 +56,7 @@ which the 3D Model panel of OSI4IOT loads.
 [`gidmodel`](../gidmodel) of this module makes the model from them, so that its rules are tested with `go test`
 (`gidmodel/model_test.go` uses `femgo.spd`; `cmd/femgo/gid_test.go` runs `femgo.tcl` with GiD imitated in Tcl).
 `femgo.unix.bat` (Linux, macOS) and `femgo.win.bat` (Windows, CRLF) only run the program.
+
+The zips of a release are made by `package.sh [version] [folder]` (by default the version of `git describe` and the
+folder `gid/dist`). The workflow `.github/workflows/release.yml` runs it when a tag `v*` is pushed and attaches them to
+the release of the tag; it can also be run by hand for a tag (Actions ▸ Release ▸ Run workflow).

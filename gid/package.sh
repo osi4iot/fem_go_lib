@@ -1,19 +1,47 @@
 #!/bin/sh
-# Makes femgo.gid.zip: the problemtype with femgo built for Windows, Linux and macOS in its folder exec, for those who
-# do not have Go. Run it from any folder; the zip is left in gid/.
+# Makes the zips of the problemtype for those who do not have Go, one for each system, with femgo built for it in the
+# folder femgo.gid/exec:
+#   femgo.gid-<version>-windows-x64.zip   femgo-windows-amd64.exe
+#   femgo.gid-<version>-linux-x64.zip     femgo-linux-amd64
+#   femgo.gid-<version>-linux-arm64.zip   femgo-linux-arm64
+#   femgo.gid-<version>-macos.zip         femgo-darwin-amd64 (Intel) and femgo-darwin-arm64 (Apple silicon)
+# Usage: package.sh [version] [folder]. The version (v0.7.1) goes into femgo version and femgo.xml; by default it is
+# that of git describe. The zips are left in the folder, by default gid/dist.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
-out=$(mktemp -d)
-cp -R "$here/femgo.gid" "$out/"
-mkdir -p "$out/femgo.gid/exec"
-for target in windows/amd64 linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
-	os=${target%/*}
-	arch=${target#*/}
-	name="femgo-$os-$arch"
-	[ "$os" = windows ] && name="$name.exe"
-	(cd "$here/.." && CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -o "$out/femgo.gid/exec/$name" ./cmd/femgo)
+root=$(cd "$here/.." && pwd)
+version=${1:-$(git -C "$root" describe --tags --always --dirty)}
+dist=${2:-$here/dist}
+mkdir -p "$dist"
+dist=$(cd "$dist" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+build() { # os arch name folder
+	(cd "$root" && CGO_ENABLED=0 GOOS=$1 GOARCH=$2 go build -trimpath -ldflags "-s -w -X main.buildVersion=$version" \
+		-o "$4/femgo.gid/exec/$3" ./cmd/femgo)
+}
+
+for system in windows-x64 linux-x64 linux-arm64 macos; do
+	folder="$work/$system"
+	mkdir -p "$folder"
+	cp -R "$here/femgo.gid" "$folder/"
+	rm -rf "$folder/femgo.gid/exec"
+	mkdir -p "$folder/femgo.gid/exec"
+	# the version of the problemtype, without the v
+	sed "s|<Version>[^<]*</Version>|<Version>${version#v}</Version>|" "$here/femgo.gid/femgo.xml" >"$folder/femgo.gid/femgo.xml"
+	case $system in
+	windows-x64) build windows amd64 femgo-windows-amd64.exe "$folder" ;;
+	linux-x64) build linux amd64 femgo-linux-amd64 "$folder" ;;
+	linux-arm64) build linux arm64 femgo-linux-arm64 "$folder" ;;
+	macos)
+		build darwin amd64 femgo-darwin-amd64 "$folder"
+		build darwin arm64 femgo-darwin-arm64 "$folder"
+		;;
+	esac
+	chmod 755 "$folder"/femgo.gid/exec/*
+	zip="$dist/femgo.gid-$version-$system.zip"
+	rm -f "$zip"
+	(cd "$folder" && zip -qrX "$zip" femgo.gid)
+	echo "$zip"
 done
-rm -f "$here/femgo.gid.zip"
-(cd "$out" && zip -qr "$here/femgo.gid.zip" femgo.gid)
-rm -rf "$out"
-echo "$here/femgo.gid.zip"

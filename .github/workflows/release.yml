@@ -1,0 +1,68 @@
+# The release of a tag: the zips of the problemtype of GiD, one for each system, with femgo in femgo.gid/exec
+# (gid/package.sh). It runs when a tag v* is pushed, or by hand (Actions ▸ Release ▸ Run workflow) for a tag that
+# has gid/package.sh with the zips by system (v0.7.1 or later); a release that exists gets its zips replaced.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag (v0.7.1 or later)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - name: Tag
+        run: |
+          case "$TAG" in
+          v[0-9]*) ;;
+          *) echo "not a version tag: $TAG"; exit 1 ;;
+          esac
+      - uses: actions/checkout@v5
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          fetch-depth: 0
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Test
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q tcl
+          go vet ./...
+          go test ./gidmodel ./cmd/femgo
+      - name: Zips
+        run: sh gid/package.sh "$TAG" dist
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<NOTES
+          ## Problemtype of GiD with femgo
+
+          Download the zip of your system, unzip it and copy the folder \`femgo.gid\` into the folder \`problemtypes\` of GiD (or load it from where it is: Data ▸ Problem type ▸ Load). It brings \`femgo\` in \`femgo.gid/exec\`; nothing else needs to be installed.
+
+          | System | Zip |
+          |---|---|
+          | Windows x64 | \`femgo.gid-$TAG-windows-x64.zip\` |
+          | Linux x64 | \`femgo.gid-$TAG-linux-x64.zip\` |
+          | Linux arm64 | \`femgo.gid-$TAG-linux-arm64.zip\` |
+          | macOS (Intel and Apple silicon) | \`femgo.gid-$TAG-macos.zip\` |
+
+          macOS holds a program downloaded from the web: after unzipping, run \`xattr -dr com.apple.quarantine femgo.gid\` in the folder where it is.
+
+          \`femgo\` alone, with Go: \`go install github.com/osi4iot/fem_go_lib/cmd/femgo@$TAG\`.
+          NOTES
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/*.zip --clobber
+          else
+            gh release create "$TAG" dist/*.zip --verify-tag --title "$TAG" --notes-file notes.md
+          fi

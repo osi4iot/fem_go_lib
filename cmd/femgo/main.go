@@ -94,8 +94,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 }
 
-// version is that of the module, when it was built from a tag (go install …@v0.3.0), and otherwise its commit.
+// buildVersion is set by the builds of the releases (-ldflags "-X main.buildVersion=v0.7.1").
+var buildVersion string
+
+// version is that of the release, or of the module when it was built from a tag (go install …@v0.3.0), and otherwise
+// its commit.
 func version() string {
+	if buildVersion != "" {
+		return buildVersion
+	}
 	info, ok := debug.ReadBuildInfo()
 	if !ok {
 		return "unknown"

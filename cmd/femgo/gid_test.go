@@ -70,6 +70,38 @@ func TestGiDProblemtype(t *testing.T) {
 	if string(program) != filepath.Join(bin, exe) {
 		t.Errorf("program %q, want %q", program, filepath.Join(bin, exe))
 	}
+	// installed from the zip of a release, the femgo in its folder exec goes before that of the PATH
+	if runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64" {
+		installed := filepath.Join(dir, "installed", "femgo.gid")
+		if err := os.CopyFS(installed, os.DirFS("../../gid/femgo.gid")); err != nil {
+			t.Fatal(err)
+		}
+		name := "femgo-" + runtime.GOOS + "-" + runtime.GOARCH
+		if runtime.GOOS == "windows" {
+			name = "femgo-windows-amd64.exe"
+		}
+		bundled := filepath.Join(installed, "exec", name)
+		os.RemoveAll(filepath.Dir(bundled))
+		if err := os.Mkdir(filepath.Dir(bundled), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		// without the permission to run, as an unzip may leave it
+		if err := os.WriteFile(bundled, []byte("#!/bin/sh\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		other := filepath.Join(dir, "other.gid", "portal")
+		if err := os.Mkdir(filepath.Dir(other), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(tclsh, "testdata/gid_mock.tcl", installed, treeFile, other+".dat")
+		cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		if program, _ := os.ReadFile(other + ".femgo-path"); string(program) != bundled {
+			t.Errorf("installed program %q, want %q", program, bundled)
+		}
+	}
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"gid", base}, &stdout, &stderr); code != 0 {
 		t.Fatalf("exit %d: %s%s", code, stdout.String(), stderr.String())
