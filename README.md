@@ -18,8 +18,31 @@ It is the solver of the [OSI4IOT](https://github.com/osi4iot/osi4iot) platform, 
 The format of the sets is described in Spanish in
 [`docs/formato_resultados_fem.md`](https://github.com/osi4iot/osi4iot/blob/master/docs/formato_resultados_fem.md) of OSI4IOT.
 
-More will come: a command line program (`femgo`) that solves a data file, the writer of the files of GiD, and a sparse
-direct solver (MUMPS) behind a build tag.
+More will come: the writer of the files of GiD, and a sparse direct solver (MUMPS) behind a build tag.
+
+## Command line: `femgo`
+
+```
+go install github.com/osi4iot/fem_go_lib/cmd/femgo@latest
+
+femgo check model.json          # validate the model and estimate its size, without solving it (-json for programs)
+femgo run model.json            # solve it and write its results in model_results/
+femgo run -o out -force -timeout 30m -max-memory 8192 -viewer options.json model.json
+```
+
+`run` writes, in the folder of the results:
+
+| File | What it is |
+|---|---|
+| `manifest.json` and `set_<id>/*.parquet` | the set of results (format 3) |
+| `model.glb` | the mesh the results are drawn on |
+| `results.zip` | the three together: the 3D Model panel of OSI4IOT loads it as it is |
+| `result.json` | the whole result of the analysis: summary, reactions, modes, extremes, warnings |
+
+`-viewer` takes the options of the export to the viewer (`fem/FORMAT.md` §11: the force diagrams, the animation…).
+A folder that is not empty is replaced only with `-force`, and only when `femgo` wrote it. The exit status is 0 when
+it went well, 1 when the model is wrong or could not be solved, and 2 for a wrong command. It builds without CGO for
+Linux, Windows and macOS (`GOOS=windows go build ./cmd/femgo`).
 
 ## Use
 
@@ -30,6 +53,7 @@ model, err := fem.ParseJSON(data)
 if err != nil {
 	return err
 }
+estimate, err := fem.EstimateModel(model, fem.Options{}) // its equations and memory, without solving it
 result, err := fem.Solve(ctx, model, fem.Options{})
 ```
 

@@ -20,6 +20,8 @@ type Options struct {
 	// KeepForViewer keeps the solution, for the next export to the viewer of the same model (kept.go), with the steps
 	// of a static path for its animation
 	KeepForViewer bool
+	// estimate: number only fills it, and stops before taking any memory (EstimateModel)
+	estimate *Estimate
 }
 
 // SolveError is a model that is valid but has no solution, or needs too much.
@@ -520,6 +522,10 @@ func (s *system) number(ctx context.Context, opt Options) error {
 		values = 3 * s.profile
 	} else if m.Analysis != "static" {
 		values = 4*s.profile + 4*len(first)*(m.dyn.modes+8)
+	}
+	if opt.estimate != nil {
+		*opt.estimate = Estimate{Equations: len(first), Profile: s.profile, MemoryMB: float64(values) * 8 / (1 << 20), Operations: work(first), LimitMB: limit}
+		return errEstimated
 	}
 	if mb := float64(values) * 8 / (1 << 20); mb > float64(limit) {
 		return &SolveError{fmt.Sprintf("the model needs about %.0f MB (%d equations, profile %d) and the limit is %d MB", mb, len(first), s.profile, limit)}
