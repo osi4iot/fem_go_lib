@@ -493,3 +493,74 @@ func TestTclWord(t *testing.T) {
 		}
 	}
 }
+
+// What the tree hides is ignored: the time function of a load in a static analysis, a follower load with small
+// displacements, the supports of the structure in a thermal problem.
+func TestHidden(t *testing.T) {
+	tree := spd(t)
+	assign(t, tree, "bars", "Columns", map[string]string{"section": "IPE 200"})
+	assign(t, tree, "bars", "Beam", map[string]string{"section": "IPE 200"})
+	assign(t, tree, "supports", "Base supports", map[string]string{"fix_rx": "1", "fix_ry": "1", "fix_rz": "1"})
+	assign(t, tree, "point_loads", "Top", map[string]string{"fx": "1e4", "function": "ramp", "follower": "1"})
+	assign(t, tree, "temperatures", "Top", map[string]string{"T": "50"})
+	model, _, _, err := Model(mesh(t, portal), tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := fmt.Sprint(model["loads"]); s != "[map[fx:10000 nodes:Top]]" {
+		t.Errorf("loads %s: no function nor follower in a linear static analysis", s)
+	}
+	if model["temperatures"] != nil {
+		t.Errorf("temperatures %v in a structural problem", model["temperatures"])
+	}
+	set(t, tree, "general", map[string]string{"problem": "thermal"})
+	model, _, _, err = Model(mesh(t, portal), tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if model["supports"] != nil || model["temperatures"] == nil {
+		t.Errorf("supports %v and temperatures %v in a thermal problem", model["supports"], model["temperatures"])
+	}
+}
+
+// The rules of the states of the tree (femgo::Show in femgo.tcl) name what exists.
+func TestShowRules(t *testing.T) {
+	tree := spd(t)
+	known := map[string]bool{"problem": true, "dimension": true, "planeType": true, "type": true, "geometry": true, "method": true, "damping": true}
+	var check func(parent, n *Node)
+	count := 0
+	check = func(parent, n *Node) {
+		if st := n.Attrs["state"]; st != "" {
+			rule, ok := strings.CutPrefix(st, "[femgo::Show %W {")
+			if rule, ok = strings.CutSuffix(rule, "}]"); !ok {
+				t.Fatalf("state %q of %s", st, n.Attrs["n"])
+			}
+			count++
+			for _, alt := range strings.Split(rule, " or ") {
+				for _, c := range strings.Fields(alt) {
+					if c == "mechanics" || c == "heat" {
+						continue
+					}
+					key, wanted, ok := strings.Cut(c, "=")
+					switch {
+					case !ok || wanted == "":
+						t.Errorf("%s: condition %q", n.Attrs["n"], c)
+					case strings.HasPrefix(key, "."):
+						if parent.value(key[1:]) == "" && parent.find("value", key[1:]) == nil {
+							t.Errorf("%s: no value %s beside it", n.Attrs["n"], key[1:])
+						}
+					case !known[key]:
+						t.Errorf("%s: unknown key %q", n.Attrs["n"], key)
+					}
+				}
+			}
+		}
+		for _, c := range n.Children {
+			check(n, c)
+		}
+	}
+	check(nil, tree)
+	if count < 100 {
+		t.Errorf("%d rules", count)
+	}
+}

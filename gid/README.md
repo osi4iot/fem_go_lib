@@ -24,12 +24,21 @@ Gatekeeper: after unzipping, `xattr -dr com.apple.quarantine femgo.gid`.
 With Go: `go install github.com/osi4iot/fem_go_lib/cmd/femgo@latest` (it lands in `~/go/bin`, where the problemtype
 finds it even if it is not in the PATH), and load the folder `gid/femgo.gid` of this repository.
 
+A project keeps its own copy of the data tree. When one saved with another version of the problemtype (or with one
+before 0.8.1, which did not write its version in `<project>.gid/<project>.xml`) is opened, its tree is brought to that
+of the problemtype installed, keeping its data: new sections, such as Contact, appear then.
+
 The problemtype calculates with the `femgo` of Calculation ▸ femgo program, if it is given; else with the one in its
 folder `exec`; else with the one in the PATH or in the bin folder of Go.
 
 ## Use
 
 1. Draw the geometry; a 2D model in the plane XY (Problem ▸ Model: 2D).
+   The tree shows only what the problem (structural, thermal, thermomechanical), the model (2D, 3D) and the analysis
+   chosen use: shells and solids only in 3D, the supports and loads of the structure or the temperatures and heat by
+   the problem, the time functions only in analyses in time, the follower loads only with large displacements, the
+   dimensions of a section by its shape. Changing the problem sets an analysis of it. What the tree hides is ignored
+   by the calculation, even if it was given before.
 2. Make groups of what has the same data, and give them their conditions in the tree:
    - Properties: Bars (lines: frames or trusses, material, section), Shells (surfaces meshed with linear triangles,
      thickness), 2D continuum (surfaces of a 2D model), Solids (volumes). The materials and the sections are in the
@@ -54,10 +63,10 @@ folder `exec`; else with the one in the PATH or in the bin folder of Go.
 5. Postprocess, with the nodes and the elements numbered as in the preprocess (also in the summary of the `.log`): the
    displacements, reactions, forces of the bars along them, forces and stresses of the shells and
    stresses of the continuum; the snapshots of a transient as its steps, each mode and buckling shape as an analysis.
-   The window **femgo results** opens with a tree of what the calculation gave, by kind of element, and each item is
-   drawn the way it is usually seen with one click: the deformed shape (or the mode shape) coloured by the
-   displacement; the reactions as vectors; the axial and shear forces, torsion and bending moments as diagrams along
-   the bars; the forces, moments and stresses of the shells and the stresses and strains of the continuum as contours,
+   The panel **femgo results** opens on the left of the drawing with a tree of what the calculation gave, by kind of
+   element, and each item is drawn the way it is usually seen with one click: the deformed shape (or the mode shape)
+   coloured by the displacement; the reactions as vectors; the axial and shear forces, torsion and bending moments as
+   diagrams along the bars, coloured by their value (GiD's own style of diagrams comes back when the panel closes); the forces, moments and stresses of the shells and the stresses and strains of the continuum as contours,
    with their principal directions as vectors. Components that are only noise beside the others of their kind (uz of
    a plane model, My of bars that bend only about z) are left out. Above, the analysis and the step (with the
    frequency of a mode, the factor of a buckling shape or the time of a transient); below, Animate (a mode or buckling
@@ -72,8 +81,8 @@ which the 3D Model panel of OSI4IOT loads.
 `femgo.tcl` only writes what GiD has (the mesh, the groups of the conditions, the tree); the package
 [`gidmodel`](../gidmodel) of this module makes the model from them, so that its rules are tested with `go test`
 (`gidmodel/model_test.go` uses `femgo.spd`; `cmd/femgo/gid_test.go` runs `femgo.tcl` with GiD imitated in Tcl).
-`femgo_post.tcl` is the window of the results: its catalog says how each result of femgo is shown, and only the
-window itself needs Tk. `femgo.unix.bat` (Linux, macOS) and `femgo.win.bat` (Windows, CRLF) only run the program. On Windows GiD does not run
+`femgo_post.tcl` is the panel of the results: its catalog says how each result of femgo is shown, and only the
+panel itself needs Tk. It is a pane beside the drawing, as the tree of CustomLib in the preprocess. `femgo.unix.bat` (Linux, macOS) and `femgo.win.bat` (Windows, CRLF) only run the program. On Windows GiD does not run
 the `.bat` with `cmd.exe` but with its own interpreter (`scripts/command.tcl` of GiD), which knows few commands (no
 `%~1`, no `set /p`, and a program it runs is waited for): `femgo.win.bat` gives the work to its command `tcl`, which runs
 the rest of the file as Tcl with the arguments in `rargv`. So it does not run in `cmd.exe`; `cmd/femgo/gid_test.go`

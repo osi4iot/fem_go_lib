@@ -21,7 +21,7 @@ func report(w io.Writer, r *fem.Result, num numbers) {
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Summary")
 	line := func(format string, args ...any) { fmt.Fprintf(w, "  "+format+"\n", args...) }
-	line("%s analysis: %d equations (%d degrees of freedom), %s, %.1f s", r.Analysis, r.FreeDOFs, r.DOFs, r.Solver, r.TimeMs/1000)
+	line("%s analysis: %d equations (%d degrees of freedom), %s, %s", r.Analysis, r.FreeDOFs, r.DOFs, r.Solver, fem.Seconds(r.TimeMs/1000))
 	if c := r.Convergence; c != nil {
 		state := "converged"
 		switch {

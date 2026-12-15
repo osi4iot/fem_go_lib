@@ -8,7 +8,8 @@ namespace eval femgo::post {
     variable analysis ""
     variable step ""
     variable shown ""   ;# the item drawn last, drawn again in another analysis or step
-    variable w .gid.femgo_post
+    variable w .gid.central.femgo_post ;# a pane on the left of the drawing, as the tree of the preprocess
+    variable width 300
     variable playing ""   ;# the "after" of the animation, "" when stopped
     variable frame 0
 }
@@ -17,10 +18,10 @@ namespace eval femgo::post {
 # its component (empty: the only one) and the view: deformed (the deformed shape coloured by the component), contour,
 # diagram (along the bars) or vectors. The labels use \u escapes so that the file is plain ASCII.
 proc femgo::post::Catalog { } {
-    set s σ ;# sigma
-    set t τ ;# tau
-    set e ε ;# epsilon
-    set g γ ;# gamma
+    set s \u03c3 ;# sigma
+    set t \u03c4 ;# tau
+    set e \u03b5 ;# epsilon
+    set g \u03b3 ;# gamma
     return [list \
         [list "" "Deformed shape" Displacements |Displacements| deformed] \
         [list "" "Mode shape" Mode |Mode| deformed] \
@@ -152,7 +153,7 @@ proc femgo::post::Components { result } {
 }
 
 # Items are the entries of the tree for the analysis chosen: {group label result component view}, those of the catalog
-# whose result and component are there, then the other results of the calculation (a plastic strain…) as contours in
+# whose result and component are there, then the other results of the calculation (a plastic strain...) as contours in
 # the group Other. A component that is only noise beside the others of its kind (uz of a plane model, My of bars that
 # bend only about z) is left out. They are the same for all the steps of an analysis, looked at in its last one (that of
 # a transient or a path, where the first may be all zeros), and kept until other results are read.
@@ -273,6 +274,10 @@ proc femgo::post::Show { result component view } {
             GiD_Process {*}$select ContourFill $result $component
         }
         diagram {
+            if { ![info exists ::femgo::post::elevations] } { ;# coloured as a contour, while the tree is open
+                variable elevations [GiD_Set PostLineDiagrams(ShowElevations)]
+                GiD_Set PostLineDiagrams(ShowElevations) ContFillLine
+            }
             set factor [GiD_Info postprocess get cur_diagram_factor $result $component $analysis $last]
             GiD_Process {*}$select LineDiagram ScalarDiagram $result $component $factor
         }
@@ -436,25 +441,87 @@ proc femgo::post::Loaded { filename } {
 proc femgo::post::Close { } {
     variable w
     Stop
-    if { [info commands winfo] ne "" && [winfo exists $w] } {
-        destroy $w
+    Undock
+    if { [info exists ::femgo::post::elevations] } { ;# the diagrams as the user had them
+        catch { GiD_Set PostLineDiagrams(ShowElevations) $::femgo::post::elevations }
+        unset ::femgo::post::elevations
     }
+}
+
+# Drawing is the widget where GiD draws, and Panes the panedwindow that has it beside the panes on its sides (made
+# here when there is none, as the tree of CustomLib does in the preprocess).
+proc femgo::post::Drawing { } {
+    if { [info procs GidUtils::GetMainDrawAreaWidget] ne "" } {
+        return [GidUtils::GetMainDrawAreaWidget]
+    } elseif { [winfo exists .gid.central.wins] } {
+        return .gid.central.wins
+    }
+    return .gid.central.s
+}
+
+proc femgo::post::Panes { } {
+    if { ![info exists ::GidPriv(pwCentral)] } {
+        set ::GidPriv(pwCentral) .gid.central.pwCentral
+    }
+    set pw $::GidPriv(pwCentral)
+    if { ![winfo exists $pw] } {
+        set drawing [Drawing]
+        set manager [winfo manager $drawing]
+        set how [$manager info $drawing]
+        $manager forget $drawing
+        panedwindow $pw -bd 0 -showhandle 0 -sashpad 1 -sashrelief sunken -opaqueresize 0
+        $manager $pw {*}$how
+        $pw add $drawing -stretch always -minsize 60
+        raise $drawing
+        if { $drawing eq ".gid.central.wins" } {
+            raise .gid.central.s
+        }
+    }
+    return $pw
+}
+
+# Undock takes the pane away, keeping its width, and the panedwindow too when only the drawing is left in it.
+proc femgo::post::Undock { } {
+    variable w
+    variable width
+    if { [info commands winfo] eq "" || ![winfo exists $w] } {
+        return
+    }
+    set width [winfo width $w]
+    if { [info exists ::GidPriv(pwCentral)] && [winfo exists $::GidPriv(pwCentral)] } {
+        set pw $::GidPriv(pwCentral)
+        set panes [$pw panes]
+        if { [lsearch $panes $w] >= 0 } {
+            if { [llength $panes] == 2 } {
+                set drawing [lindex [lsearch -inline -all -not -exact $panes $w] 0]
+                set manager [winfo manager $pw]
+                set how [$manager info $pw]
+                $pw forget $w
+                $manager $drawing {*}$how
+                update idletasks
+                destroy $pw
+                unset ::GidPriv(pwCentral)
+            } else {
+                $pw forget $w
+            }
+        }
+    }
+    destroy $w
 }
 
 proc femgo::post::Window { } {
     variable w
+    variable width
     if { ![winfo exists $w] } {
-        set placed [info exists ::GidPriv(PostFemgoResultsWindowGeom)]
-        InitWindow2 $w -title [= "femgo results"] -geometryvariable PostFemgoResultsWindowGeom -initcommand femgo::post::Window
-        if { ![winfo exists $w] } {
-            return ;# windows disabled
-        }
-        if { !$placed } { ;# the first time, on the right of the drawing
-            wm geometry $w 370x540+[expr { [winfo rootx .gid] + max(0, [winfo width .gid] - 470) }]+[expr { [winfo rooty .gid] + 90 }]
-        }
+        ttk::frame $w
+        ttk::frame $w.head
+        ttk::label $w.head.title -text [= "femgo results"] -font BoldFont
+        ttk::button $w.head.close -text x -width 2 -command femgo::post::Close
+        pack $w.head.title -side left -padx 4
+        pack $w.head.close -side right
         ttk::frame $w.top
         ttk::label $w.top.la -text [= "Analysis"]
-        ttk::combobox $w.top.analysis -state readonly -textvariable ::femgo::post::analysis -width 18
+        ttk::combobox $w.top.analysis -state readonly -textvariable ::femgo::post::analysis -width 12
         ttk::label $w.top.ls -text [= "Step"]
         ttk::combobox $w.top.step -state readonly -textvariable ::femgo::post::step -width 12
         grid $w.top.la $w.top.analysis -sticky w -padx 2 -pady 2
@@ -474,15 +541,22 @@ proc femgo::post::Window { } {
         ttk::button $w.buttons.animate -text [= "Animate"] -command femgo::post::Animate
         ttk::button $w.buttons.graph -text [= "Graph"] -command femgo::post::Graph
         ttk::button $w.buttons.summary -text [= "Summary"] -command femgo::post::Summary
-        ttk::button $w.buttons.close -text [= "Close"] -command [list destroy $w]
-        pack $w.buttons.animate $w.buttons.graph $w.buttons.summary $w.buttons.close -side left -padx 2 -pady 4
+        grid $w.buttons.animate $w.buttons.graph $w.buttons.summary -sticky ew -padx 1 -pady 4
+        grid columnconfigure $w.buttons {0 1 2} -weight 1 -uniform b
         bind $w <Destroy> {+if { "%W" eq $::femgo::post::w } { femgo::post::Stop } }
 
+        grid $w.head - -sticky ew -pady {2 0}
         grid $w.top - -sticky ew
         grid $w.tree $w.scroll -sticky nsew
         grid $w.buttons - -sticky ew
-        grid rowconfigure $w 1 -weight 1
+        grid rowconfigure $w 2 -weight 1
         grid columnconfigure $w 0 -weight 1
+
+        set pw [Panes]
+        $pw add $w -before [Drawing] -width $width -stretch never -minsize 60
+        raise $w
+        update idletasks
+        GiD_Process 'Zoom Frame escape ;# the model in the drawing, narrower now
     }
     Fill
     Again

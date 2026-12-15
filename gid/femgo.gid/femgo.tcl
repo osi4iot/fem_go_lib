@@ -18,17 +18,40 @@ proc GiD_Event_InitProblemtype { dir } {
     }
 }
 
+# A project keeps its own copy of the data tree: one saved with another version of the problemtype (or before it said
+# its version) is brought to the tree of this one when it is opened, keeping its data (as nastran.gid, SAP2000.gid).
+proc GiD_Event_LoadModelSPD { filespd } {
+    if { [file tail [GiD_Info project ProblemType]] ne "femgo" || $::femgo::version eq "" } {
+        return
+    }
+    set saved [GidUtils::ReadXmlWithNameAndVersion [file rootname $filespd].xml femgo]
+    if { $saved ne $::femgo::version } {
+        GiD_Project transform_problemtype [GiD_Info project ProblemType]
+    }
+}
+
+proc GiD_Event_SaveModelSPD { filespd } {
+    if { $::femgo::version ne "" } {
+        GidUtils::SaveXmlWithNameAndVersion [file rootname $filespd].xml femgo $::femgo::version
+    }
+}
+
 proc GiD_Event_EndProblemtype { } {
     GiD_UnRegisterEvents PROBLEMTYPE femgo
 }
 
 namespace eval femgo {
     variable dir ""
+    variable version "" ;# that of femgo.xml
 }
 
 proc femgo::SetDir { d } {
     variable dir
+    variable version
     set dir $d
+    if { ![catch { set f [open [file join $d femgo.xml] r]; set text [read $f]; close $f }] } {
+        regexp {<Version>\s*([^<\s]+)\s*</Version>} $text -> version
+    }
 }
 
 # Names are the names of the blockdata of a kind (material, section), for the lists of the tree.
@@ -39,6 +62,57 @@ proc femgo::Names { kind } {
         lappend names [$node @name]
     }
     return [join $names ,]
+}
+
+# Show is the state of a node of the tree: normal when the problem, the model and the analysis chosen use it, else
+# hidden (gidmodel ignores then what it holds). The rule has alternatives separated by "or", each a list of conditions
+# that must all hold: key=a|b, where key is problem, dimension, planeType, type (of the analysis), geometry, method or
+# damping, or .name for a value beside the node; mechanics (the problem has a structure) and heat (it has temperatures).
+proc femgo::Show { node rule } {
+    if { [catch { femgo::Holds $node $rule } holds] } {
+        return normal
+    }
+    return [expr { $holds ? "normal" : "hidden" }]
+}
+
+proc femgo::Holds { node rule } {
+    foreach alternative [split [string map {" or " \x01} $rule] \x01] {
+        set all 1
+        foreach condition $alternative {
+            switch -- $condition {
+                mechanics { set ok [expr { [femgo::Value general problem] ne "thermal" }] }
+                heat { set ok [expr { [femgo::Value general problem] in {thermal thermomechanical} }] }
+                default {
+                    lassign [split $condition =] key wanted
+                    if { [string index $key 0] eq "." } {
+                        set v [[$node selectNodes [format_xpath {../value[@n=%s]} [string range $key 1 end]]] @v ""]
+                    } elseif { $key in {problem dimension planeType} } {
+                        set v [femgo::Value general $key]
+                    } else {
+                        set v [femgo::Value analysis $key]
+                    }
+                    set ok [expr { $v in [split $wanted |] }]
+                }
+            }
+            if { !$ok } {
+                set all 0
+                break
+            }
+        }
+        if { $all } {
+            return 1
+        }
+    }
+    return 0
+}
+
+# Analyses are those of the problem chosen.
+proc femgo::Analyses { } {
+    switch -- [femgo::Value general problem] {
+        thermal { return static,thermalTransient }
+        thermomechanical { return thermomechanical }
+    }
+    return static,modal,buckling,transient
 }
 
 # Value is the v of a value of a container of the tree.
@@ -78,7 +152,7 @@ proc femgo::Groups { } {
 
 proc femgo::WriteCalculationFile { filename } {
     if { [GiD_Info Mesh NumElements] == 0 } {
-        error [= "there is no mesh: generate it (Mesh ▸ Generate mesh)"]
+        error [= "there is no mesh: generate it (Mesh > Generate mesh)"]
     }
     set folder [file dirname $filename]
     set name [file rootname [file tail $filename]]
@@ -178,5 +252,5 @@ proc femgo::Program { } {
             return [file nativename $candidate]
         }
     }
-    error [= "femgo was not found. Install the problemtype from the zip of your system in the releases of github.com/osi4iot/fem_go_lib, install femgo with Go (go install github.com/osi4iot/fem_go_lib/cmd/femgo@latest) or give its path in Calculation ▸ femgo program"]
+    error [= "femgo was not found. Install the problemtype from the zip of your system in the releases of github.com/osi4iot/fem_go_lib, install femgo with Go (go install github.com/osi4iot/fem_go_lib/cmd/femgo@latest) or give its path in Calculation > femgo program"]
 }

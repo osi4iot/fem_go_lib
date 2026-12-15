@@ -50,6 +50,8 @@ type builder struct {
 	warnings []string
 	dim      int
 	problem  string
+	kind     string // of the analysis
+	large    bool   // geometry nonlinear (static or transient)
 	// the nodes and the elements of the model, by their numbers in GiD
 	nodeIndex, elemIndex     map[int]int
 	nodeIDs, elemIDs         []int          // the numbers in GiD of the nodes and the elements of the model, in its order
@@ -72,6 +74,12 @@ func (b *builder) build() {
 		b.dim = 2
 	}
 	b.model["problem"] = b.problem
+	if a := b.tree.find("container", "analysis"); a != nil {
+		b.kind = or(a.value("type"), "static")
+		b.large = b.problem == "structural" && (b.kind == "static" || b.kind == "transient") && a.value("geometry") == "nonlinear"
+	} else {
+		b.kind = "static"
+	}
 	b.usedCases, b.usedFunctions = map[string]bool{}, map[string]bool{}
 	b.functions = map[string]bool{}
 	for _, f := range b.blocks("function") {
@@ -567,9 +575,15 @@ func (b *builder) dofsOf(names []string) []string {
 	return out
 }
 
+// supports: those of the structure and the temperatures held, each only when the problem has it (the tree hides the
+// others, and what it hides is ignored).
 func (b *builder) supports() {
 	var supports, springs, temperatures []any
+	mechanics, heat := b.problem != "thermal", b.problem != "structural"
 	for _, g := range b.groups("supports") {
+		if !mechanics {
+			break
+		}
 		fixed := map[string]float64{}
 		for _, d := range b.dofsOf(dofs) {
 			if flag(g, "fix_"+d) {
@@ -587,6 +601,9 @@ func (b *builder) supports() {
 		supports = append(supports, s)
 	}
 	for _, g := range b.groups("springs") {
+		if !mechanics {
+			break
+		}
 		k := map[string]any{}
 		for _, d := range b.dofsOf(dofs) {
 			if v := number(g, "k"+d, 0); v != 0 {
@@ -598,6 +615,9 @@ func (b *builder) supports() {
 		}
 	}
 	for _, g := range b.groups("temperatures") {
+		if !heat {
+			break
+		}
 		t := map[string]any{"nodes": b.nodes(g), "T": number(g, "T", 0)}
 		b.function(g, t)
 		temperatures = append(temperatures, t)
@@ -652,8 +672,14 @@ func fix(fixed map[string]float64, all []string) any {
 }
 
 // function adds to a load its time function and its case, if the group gives them.
+// varies: the analysis follows the loads in time.
+func (b *builder) varies() bool {
+	return b.kind == "transient" || b.kind == "thermalTransient" || b.kind == "thermomechanical"
+}
+
+// function names the time function of a load, in an analysis that follows time (in the others the tree hides it).
 func (b *builder) function(g *Node, load map[string]any) {
-	if f := g.value("function"); f != "" {
+	if f := g.value("function"); f != "" && b.varies() {
 		if !b.functions[f] {
 			fail("%s names the function %q, which is not among the time functions", where(g), f)
 		}
@@ -671,10 +697,10 @@ func (b *builder) caseOf(g *Node, load map[string]any) {
 		b.usedCases[c] = true
 	}
 	b.function(g, load)
-	if flag(g, "follower") {
+	if flag(g, "follower") && b.large { // as the tree: only with large displacements
 		load["follower"] = true
 	}
-	if flag(g, "fixed") {
+	if flag(g, "fixed") && (b.kind == "static" || b.kind == "buckling") {
 		load["fixed"] = true
 	}
 }

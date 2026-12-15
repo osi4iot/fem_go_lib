@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"sync"
 	"time"
 )
@@ -42,7 +43,7 @@ func progressOf(ctx context.Context) *progress {
 }
 
 func (p *progress) write(line string) {
-	fmt.Fprintf(p.w, "%8.1f s  %s\n", time.Since(p.begin).Seconds(), line)
+	fmt.Fprintf(p.w, "%9.3f s  %s\n", time.Since(p.begin).Seconds(), line)
 	p.last = time.Now()
 }
 
@@ -142,4 +143,18 @@ func startProgress(ctx context.Context, m *Model, opt Options) (context.Context,
 			pr.logf("stopped: %v", err)
 		}
 	}
+}
+
+// Seconds writes a time in the unit that suits it: µs, ms, s, or minutes and seconds.
+func Seconds(t float64) string {
+	switch {
+	case t < 1e-3:
+		return fmt.Sprintf("%.0f µs", t*1e6)
+	case t < 1:
+		return fmt.Sprintf("%.3g ms", t*1e3)
+	case t < 60:
+		return fmt.Sprintf("%.3g s", t)
+	}
+	m := math.Floor(t / 60)
+	return fmt.Sprintf("%.0f min %.0f s", m, t-60*m)
 }

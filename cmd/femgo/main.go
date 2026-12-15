@@ -291,7 +291,7 @@ func runCommand(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "Solved in %.1f s. Results in %s: %s, %s/, %s, %s and %s.\n", time.Since(begin).Seconds(), out,
+	fmt.Fprintf(stdout, "Solved in %s. Results in %s: %s, %s/, %s, %s and %s.\n", fem.Seconds(time.Since(begin).Seconds()), out,
 		results.FemManifest, set, modelFile, zipFile, resultFile)
 	if gid {
 		names, err := writeGiD(out, strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)), m, export.Result, numbers{})

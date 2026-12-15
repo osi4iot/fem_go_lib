@@ -249,7 +249,7 @@ func runSolve(ctx context.Context, m *Model, opt Options) (s *system, r *Result,
 		r.Summary.Structure = m.Structure()
 	}
 	r.TimeMs = float64(time.Since(begin).Microseconds()) / 1000
-	progressOf(ctx).logf("solved in %.1f s", r.TimeMs/1000)
+	progressOf(ctx).logf("solved in %s", Seconds(r.TimeMs/1000))
 	return s, r, nil
 }
 
