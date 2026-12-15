@@ -1,6 +1,9 @@
 package fem
 
-import "maps"
+import (
+	"maps"
+	"strconv"
+)
 
 // The animation of a static path (geometry nonlinear, plastic hinges, plasticity of the continuum, pushover) in the
 // viewer: the analysis keeps the steps it reaches, each as the state that gives its results again, and the export
@@ -214,4 +217,40 @@ func (s *system) saveLoads() func() {
 			sub.f, sub.q0, sub.q1 = l.f, l.q0, l.q1
 		}
 	}
+}
+
+// LoadStep is the state of a load step of a nonlinear static analysis (Options.LoadSteps).
+type LoadStep struct {
+	Load      float64                       `json:"load"` // the load factor
+	Nodes     map[string][]float64          `json:"nodes"`
+	Reactions map[string]map[string]float64 `json:"reactions"`
+	Elements  *ElementResults               `json:"elements,omitempty"`
+	Shells    *ShellResults                 `json:"shells,omitempty"`
+}
+
+// loadSteps gives the results of the steps of the path kept, without the start (no loads), and leaves the system as
+// the analysis left it.
+func (s *system) loadSteps() []LoadStep {
+	f := s.path
+	if f == nil {
+		return nil
+	}
+	var out []LoadStep
+	for _, step := range f.steps {
+		if step.lam == 0 {
+			continue
+		}
+		step.apply()
+		r := s.result()
+		if len(s.j2) > 0 || len(s.j2s) > 0 {
+			s.j2Results(r, &PlasticSummary{})
+		}
+		load, err := strconv.ParseFloat(strconv.FormatFloat(step.lam, 'g', 12, 64), 64) // 0.3, not 0.30000000000000004
+		if err != nil {
+			load = step.lam
+		}
+		out = append(out, LoadStep{Load: load, Nodes: r.Nodes, Reactions: r.Reactions, Elements: r.Elements, Shells: r.Shells})
+	}
+	f.end()
+	return out
 }

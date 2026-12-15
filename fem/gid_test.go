@@ -3,7 +3,9 @@ package fem
 import (
 	"context"
 	"io"
+	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -49,5 +51,71 @@ func TestGiDNumbered(t *testing.T) {
 		if err := WriteGiDNumbered(m, r, io.Discard, io.Discard, ids[0], ids[1]); err == nil {
 			t.Errorf("%s: no error", name)
 		}
+	}
+}
+
+// A nonlinear static analysis with Options.LoadSteps: each load step a step of GiD, by its load factor, ten steps of
+// 0.1 and not an eleventh of 1e-16; the strains as a tensor (εxy = γxy/2), the principal values in the plane, the
+// reactions by axis.
+func TestGiDLoadSteps(t *testing.T) {
+	m, err := ParseJSON([]byte(`{"problem":"structural","mesh":{"rect":{"lx":2,"ly":0.5,"nx":8,"ny":2,"elemType":"QU04"}},
+		"planeType":"planeStress","materials":{"m":{"E":2.1e11,"nu":0.3}},"sections":{"s":{"t":0.1}},
+		"properties":[{"elements":"all","material":"m","section":"s"}],"supports":[{"nodes":"left","fix":"fixed"}],
+		"loads":[{"nodes":"right","fy":-1e7}],"analysis":{"type":"static","geometry":"nonlinear","increments":10}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := Solve(context.Background(), m, Options{LoadSteps: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Path) != 10 || len(r.LoadSteps) != 10 {
+		t.Fatalf("%d points of the path and %d load steps, want 10", len(r.Path), len(r.LoadSteps))
+	}
+	for k, s := range r.LoadSteps {
+		if want := float64(k+1) / 10; math.Abs(s.Load-want) > 1e-12 || r.Path[k].Iterations < 1 {
+			t.Errorf("step %d: load %v, %d iterations", k, s.Load, r.Path[k].Iterations)
+		}
+	}
+	if last := r.LoadSteps[9]; !slices.Equal(last.Nodes["uy"], r.Nodes["uy"]) {
+		t.Errorf("the last load step is not the result")
+	}
+	var msh, res strings.Builder
+	if err := WriteGiD(m, r, &msh, &res); err != nil {
+		t.Fatal(err)
+	}
+	out := res.String()
+	if n := strings.Count(out, "Result \"Displacements\" \"Static\""); n != 10 {
+		t.Errorf("%d steps of the displacements", n)
+	}
+	for _, want := range []string{`Result "Displacements" "Static" 0.3 Vector`, `ComponentNames "Eps_xx", "Eps_yy", "Eps_xy", "Eps_zz"`,
+		`Result "Eps_2" "Static" 1 Scalar`, `Result "Stress_1" "Static" 1 Scalar`, `Result "Reactions_by_axis//Fy" "Static" 1 Vector`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %s", want)
+		}
+	}
+	// at the last step, node 0: εxy is half γxy, and the principal strains are those of the tensor in the plane
+	block := func(name string) []float64 {
+		head := "Result \"" + name + "\" \"Static\" 1 "
+		i := strings.Index(out, head)
+		if i < 0 {
+			t.Fatalf("no %s", head)
+		}
+		rest := out[i:]
+		rest = rest[strings.Index(rest, "Values\n")+7:]
+		fields := strings.Fields(rest[:strings.Index(rest, "\n")])
+		v := make([]float64, len(fields)-1)
+		for j, f := range fields[1:] {
+			v[j], _ = strconv.ParseFloat(f, 64)
+		}
+		return v
+	}
+	e, n := block("Strains"), r.Nodes
+	if math.Abs(e[2]-n["gxy"][0]/2) > 1e-12*math.Abs(n["gxy"][0]) {
+		t.Errorf("Eps_xy %g, γxy %g", e[2], n["gxy"][0])
+	}
+	c, d := (e[0]+e[1])/2, (e[0]-e[1])/2
+	if e1, e2 := block("Eps_1")[0], block("Eps_2")[0]; math.Abs(e1-c-math.Hypot(d, e[2])) > 1e-9*math.Abs(e1) || math.Abs(e2-c+math.Hypot(d, e[2])) > 1e-9*math.Abs(e1) {
+		t.Errorf("principal strains %g, %g", e1, e2)
 	}
 }

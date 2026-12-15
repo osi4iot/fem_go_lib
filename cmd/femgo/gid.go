@@ -69,6 +69,8 @@ func gidCommand(args []string, stdout, stderr io.Writer) error {
 	}
 	begin := time.Now()
 	var r *fem.Result
+	opts := c.options()
+	opts.LoadSteps = true // each load step of a nonlinear static analysis, a step of the postprocess
 	if runOpts.ResultsSet {
 		out := base + "_results"
 		if err := os.RemoveAll(out); err != nil {
@@ -77,7 +79,7 @@ func gidCommand(args []string, stdout, stderr io.Writer) error {
 		if err := os.MkdirAll(out, 0o755); err != nil {
 			return err
 		}
-		export, err := fem.ExportViewer(ctx, m, c.options(), nil)
+		export, err := fem.ExportViewer(ctx, m, opts, nil)
 		if err != nil {
 			return errModel{err}
 		}
@@ -86,7 +88,7 @@ func gidCommand(args []string, stdout, stderr io.Writer) error {
 		}
 		r = export.Result
 		fmt.Fprintf(stdout, "Results for OSI4IOT: %s/%s\n", filepath.Base(out), zipFile)
-	} else if r, err = fem.Solve(ctx, m, c.options()); err != nil {
+	} else if r, err = fem.Solve(ctx, m, opts); err != nil {
 		return errModel{err}
 	}
 	// the nodes and elements with their numbers in GiD

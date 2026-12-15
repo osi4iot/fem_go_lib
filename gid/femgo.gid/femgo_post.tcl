@@ -1,6 +1,7 @@
 # The results of femgo in the postprocess of GiD: a tree with what the calculation gave, by kind of element, each shown
-# the way it is usually seen (a deformed shape, diagrams along the bars, contours on shells and solids, vectors for the
-# reactions and the principal directions). Picking an item draws it; the analysis and the step are chosen above.
+# the way it is usually seen (diagrams along the bars, contours on shells and solids, vectors for the reactions and the
+# principal directions). Picking an item draws it; the analysis and the step are chosen above, and "Deformed shape"
+# draws it on the deformed geometry or the original one.
 #
 # The tree (Window) needs Tk; what it shows (Items) and draws (Show) do not, so that they run in GiD without windows too.
 
@@ -12,19 +13,17 @@ namespace eval femgo::post {
     variable width 300
     variable playing ""   ;# the "after" of the animation, "" when stopped
     variable frame 0
+    variable deformed 0 ;# on the deformed geometry (off each time the postprocess opens)
 }
 
 # Catalog: the results of femgo and how each is shown. Each line: the group in the tree, the label, the result of GiD,
-# its component (empty: the only one) and the view: deformed (the deformed shape coloured by the component), contour,
-# diagram (along the bars) or vectors. The labels use \u escapes so that the file is plain ASCII.
+# its component (empty: the only one) and the view: contour, diagram (along the bars) or vectors. The labels use \u escapes so that the file is plain ASCII.
 proc femgo::post::Catalog { } {
     set s \u03c3 ;# sigma
     set t \u03c4 ;# tau
     set e \u03b5 ;# epsilon
     set g \u03b3 ;# gamma
     return [list \
-        [list "" "Deformed shape" Displacements |Displacements| deformed] \
-        [list "" "Mode shape" Mode |Mode| deformed] \
         [list Displacements "Total |u|" Displacements |Displacements| contour] \
         [list Displacements ux Displacements X-Displ contour] \
         [list Displacements uy Displacements Y-Displ contour] \
@@ -38,9 +37,9 @@ proc femgo::post::Catalog { } {
         [list Rotations rz Rotations Z-Rotation contour] \
         [list Reactions Forces Reactions |Reactions| vectors] \
         [list Reactions Moments M_Reactions |M_Reactions| vectors] \
-        [list Reactions "Fx" Reactions X-R contour] \
-        [list Reactions "Fy" Reactions Y-R contour] \
-        [list Reactions "Fz" Reactions Z-R contour] \
+        [list Reactions "Fx" Reactions_by_axis//Fx |Fx| vectors] \
+        [list Reactions "Fy" Reactions_by_axis//Fy |Fy| vectors] \
+        [list Reactions "Fz" Reactions_by_axis//Fz |Fz| vectors] \
         [list Velocities vx Vx "" contour] \
         [list Velocities vy Vy "" contour] \
         [list Velocities vz Vz "" contour] \
@@ -93,27 +92,29 @@ proc femgo::post::Catalog { } {
         [list "Solids//Stresses" ${s}2 Solids//Stresses Sii-Stresses contour] \
         [list "Solids//Stresses" ${s}3 Solids//Stresses Siii-Stresses contour] \
         [list "Solids//Stresses" "Principal directions" Solids//Stresses All vectors] \
-        [list "Solids//Strains" ${e}x Solids//Strains Sxx contour] \
-        [list "Solids//Strains" ${e}y Solids//Strains Syy contour] \
-        [list "Solids//Strains" ${e}z Solids//Strains Szz contour] \
-        [list "Solids//Strains" ${g}xy Solids//Strains Sxy contour] \
-        [list "Solids//Strains" ${g}yz Solids//Strains Syz contour] \
-        [list "Solids//Strains" ${g}xz Solids//Strains Sxz contour] \
+        [list "Solids//Strains" ${e}xx Solids//Strains Eps_xx contour] \
+        [list "Solids//Strains" ${e}yy Solids//Strains Eps_yy contour] \
+        [list "Solids//Strains" ${e}zz Solids//Strains Eps_zz contour] \
+        [list "Solids//Strains" "${e}xy = ${g}xy/2" Solids//Strains Eps_xy contour] \
+        [list "Solids//Strains" "${e}yz = ${g}yz/2" Solids//Strains Eps_yz contour] \
+        [list "Solids//Strains" "${e}xz = ${g}xz/2" Solids//Strains Eps_xz contour] \
         [list "Solids//Strains" ${e}1 Solids//Strains Si-Strains contour] \
+        [list "Solids//Strains" ${e}2 Solids//Strains Sii-Strains contour] \
         [list "Solids//Strains" ${e}3 Solids//Strains Siii-Strains contour] \
         [list "2D continuum//Stresses" "Von Mises" Von_Mises "" contour] \
         [list "2D continuum//Stresses" ${s}x Stresses Sxx contour] \
         [list "2D continuum//Stresses" ${s}y Stresses Syy contour] \
         [list "2D continuum//Stresses" ${t}xy Stresses Sxy contour] \
         [list "2D continuum//Stresses" ${s}z Stresses Szz contour] \
-        [list "2D continuum//Stresses" ${s}1 Stresses Si-Stresses contour] \
-        [list "2D continuum//Stresses" ${s}2 Stresses Sii-Stresses contour] \
+        [list "2D continuum//Stresses" ${s}1 Stress_1 "" contour] \
+        [list "2D continuum//Stresses" ${s}2 Stress_2 "" contour] \
         [list "2D continuum//Stresses" "Principal directions" Stresses All vectors] \
-        [list "2D continuum//Strains" ${e}x Strains Sxx contour] \
-        [list "2D continuum//Strains" ${e}y Strains Syy contour] \
-        [list "2D continuum//Strains" ${g}xy Strains Sxy contour] \
-        [list "2D continuum//Strains" ${e}1 Strains Si-Strains contour] \
-        [list "2D continuum//Strains" ${e}2 Strains Sii-Strains contour] \
+        [list "2D continuum//Strains" ${e}xx Strains Eps_xx contour] \
+        [list "2D continuum//Strains" ${e}yy Strains Eps_yy contour] \
+        [list "2D continuum//Strains" "${e}xy = ${g}xy/2" Strains Eps_xy contour] \
+        [list "2D continuum//Strains" ${e}zz Strains Eps_zz contour] \
+        [list "2D continuum//Strains" ${e}1 Eps_1 "" contour] \
+        [list "2D continuum//Strains" ${e}2 Eps_2 "" contour] \
     ]
 }
 
@@ -137,6 +138,9 @@ proc femgo::post::Select { {wanted ""} {wantedStep ""} } {
     set steps [Steps $wanted]
     if { $wantedStep eq "" || [lsearch -exact $steps $wantedStep] < 0 } {
         set wantedStep [lindex $steps 0]
+        if { $wanted eq "Static" } { ;# the load steps of a nonlinear one: the last, with all the loads
+            set wantedStep [lindex $steps end]
+        }
     }
     set analysis $wanted
     set step $wantedStep
@@ -254,8 +258,9 @@ proc femgo::post::Peak { result component analysis step } {
     return $peak
 }
 
-# Show draws an item of the tree in the analysis and step chosen. The scale of a deformed shape, a diagram or vectors
-# is that of the last step of the analysis, the same for all its steps (the largest values are usually there).
+# Show draws an item of the tree in the analysis and step chosen, on the deformed geometry when Deformed shape is on.
+# The scale of the deformation, a diagram or vectors is that of the last step of the analysis, the same for all its
+# steps (the largest values are usually there).
 proc femgo::post::Show { result component view } {
     variable analysis
     variable step
@@ -263,14 +268,16 @@ proc femgo::post::Show { result component view } {
     set shown [list $result $component $view]
     set last [lindex [Steps $analysis] end]
     set select [list Mescape Results AnalysisSel $analysis $step]
-    if { $view eq "deformed" } {
-        set factor [GiD_Info postprocess get main_geom_factor $analysis $last $result]
-        GiD_Process {*}$select Geometry Deformation $result $factor escape
+    variable deformed
+    if { $deformed } {
+        set shape [Shape]
+        set factor [GiD_Info postprocess get main_geom_factor $analysis $last $shape]
+        GiD_Process {*}$select Geometry Deformation $shape $factor escape
     } else {
         GiD_Process {*}$select Geometry Original escape
     }
     switch -- $view {
-        deformed - contour {
+        contour {
             GiD_Process {*}$select ContourFill $result $component
         }
         diagram {
@@ -282,12 +289,27 @@ proc femgo::post::Show { result component view } {
             GiD_Process {*}$select LineDiagram ScalarDiagram $result $component $factor
         }
         vectors {
-            set factor [GiD_Info postprocess get cur_vector_factor Display_Vectors $result $analysis $last]
+            if { [string match Reactions_by_axis//* $result] } {
+                # GiD gives these 1e-20: the scale of the whole reactions, so that the longest arrow of the component is
+                # as long as the longest of them (the bending of a cantilever has its x far larger than its y)
+                set factor [GiD_Info postprocess get cur_vector_factor Display_Vectors Reactions $analysis $last]
+                set mine [Peak $result $component $analysis $last]
+                if { $mine > 0 } {
+                    set factor [expr { $factor * [Peak Reactions |Reactions| $analysis $last] / $mine }]
+                }
+            } else {
+                set factor [GiD_Info postprocess get cur_vector_factor Display_Vectors $result $analysis $last]
+            }
             GiD_Process {*}$select DisplayVectors $result $component $factor
         }
     }
     GiD_Process escape escape escape
     GiD_Redraw
+}
+
+# Shape is the result that deforms the geometry: the mode of a mode or buckling shape, else the displacements.
+proc femgo::post::Shape { } {
+    return [expr { [Components Mode] ne "" ? "Mode" : "Displacements" }]
 }
 
 # Again draws the item drawn last in the analysis and step chosen now, if it is there; else the first item.
@@ -314,6 +336,8 @@ proc femgo::post::StepText { } {
     if { [string match Mode_* $analysis] } {
         return [format "f = %.6g Hz" $step]
     } elseif { [string match Buckling_* $analysis] } {
+        return [format "load factor = %.6g" $step]
+    } elseif { [llength [Steps $analysis]] > 1 && $analysis eq "Static" } { ;# the load steps of a nonlinear one
         return [format "load factor = %.6g" $step]
     } elseif { [llength [Steps $analysis]] > 1 } {
         return [format "t = %.6g" $step]
@@ -349,7 +373,7 @@ proc femgo::post::Animate { } {
         variable analysis
         variable step
         variable shown
-        set result [expr { [Components Mode] ne "" ? "Mode" : "Displacements" }]
+        set result [Shape]
         variable base [GiD_Info postprocess get main_geom_factor $analysis $step $result]
         variable shapeOf $result
         if { $shown eq "" } {
@@ -427,6 +451,7 @@ proc femgo::post::Open { } {
     if { [catch { Select } ] || [Analyses] eq "" } {
         return
     }
+    variable deformed 0
     Window
 }
 
@@ -528,6 +553,9 @@ proc femgo::post::Window { } {
         grid $w.top.ls $w.top.step -sticky w -padx 2 -pady 2
         ttk::label $w.top.value
         grid x $w.top.value -sticky w -padx 2
+        ttk::checkbutton $w.top.deformed -text [= "Deformed shape"] -variable ::femgo::post::deformed \
+            -command { if { $::femgo::post::playing eq "" } { femgo::post::Again } }
+        grid $w.top.deformed - -sticky w -padx 2 -pady {2 4}
         grid configure $w.top.analysis $w.top.step -sticky ew
         grid columnconfigure $w.top 1 -weight 1
         bind $w.top.analysis <<ComboboxSelected>> { femgo::post::Stop; femgo::post::Select $::femgo::post::analysis; femgo::post::Fill; femgo::post::Again }

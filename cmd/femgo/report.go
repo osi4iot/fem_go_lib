@@ -40,6 +40,16 @@ func report(w io.Writer, r *fem.Result, num numbers) {
 			top = math.Max(top, p.Load)
 		}
 		line("Path: %d load steps; last load %.4g (value %.4g), highest %.4g", n, r.Path[n-1].Load, r.Path[n-1].Value, top)
+		if n <= 200 {
+			line("  %-10s %-10s %-10s %s", "load", "iterations", "residual", "value")
+			for _, p := range r.Path {
+				unstable := ""
+				if p.Unstable > 0 {
+					unstable = fmt.Sprintf("  unstable (%d)", p.Unstable)
+				}
+				line("  %-10.4g %-10d %-10.2e %.4g%s", p.Load, p.Iterations, p.Residual, p.Value, unstable)
+			}
+		}
 	}
 	for _, c := range r.Critical {
 		line("Critical point (%s) at load %.4g, value %.4g", c.Kind, c.Load, c.Value)

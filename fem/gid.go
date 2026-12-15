@@ -180,6 +180,13 @@ func (g *gidWriter) states() []gidState {
 		}
 		return out
 	}
+	if len(r.LoadSteps) > 0 { // a nonlinear static analysis: each load step, by its load factor
+		var out []gidState
+		for _, s := range r.LoadSteps {
+			out = append(out, gidState{analysis: "Static", step: s.Load, nodes: s.Nodes, reactions: s.Reactions, elements: s.Elements, shells: s.Shells})
+		}
+		return out
+	}
 	analysis := "Static"
 	if r.Combination != nil {
 		analysis = *r.Combination
@@ -270,22 +277,37 @@ func (g *gidWriter) state(w *bufio.Writer, s gidState) {
 			g.scalar(w, header, end, k[1], v)
 		}
 	}
-	// the stresses and the strains of the continuum, as a tensor GiD knows
+	// the stresses and the strains of the continuum, as a tensor GiD knows: the shear strains of the tensor are half the
+	// engineering ones (γxy = 2·εxy), else the principal strains that GiD calculates from it would be wrong
 	tensors := [][]string{{"sxx", "syy", "szz", "sxy", "syz", "sxz"}, {"exx", "eyy", "ezz", "gxy", "gyz", "gxz"}}
 	plane := [][]string{{"sxx", "syy", "sxy", "szz"}, {"exx", "eyy", "gxy", "ezz"}}
+	names := [][]string{{"Sxx", "Syy", "Szz", "Sxy", "Syz", "Sxz"}, {"Eps_xx", "Eps_yy", "Eps_zz", "Eps_xy", "Eps_yz", "Eps_xz"}}
+	planeNames := [][]string{{"Sxx", "Syy", "Sxy", "Szz"}, {"Eps_xx", "Eps_yy", "Eps_xy", "Eps_zz"}}
 	for t, name := range []string{"Stresses", "Strains"} {
 		full, flat := tensors[t], plane[t]
+		half := func(c string) float64 { // of a column
+			if t == 1 && strings.HasPrefix(c, "g") {
+				return 0.5
+			}
+			return 1
+		}
 		switch {
 		case all(s.nodes, full):
-			g.tensor(w, header, end, "Solids//"+name, "Matrix", s.nodes, full, []string{"Sxx", "Syy", "Szz", "Sxy", "Syz", "Sxz"})
+			g.tensor(w, header, end, "Solids//"+name, "Matrix", s.nodes, full, names[t], half)
 			mark(used, full)
 		case all(s.nodes, flat[:3]):
 			cols := flat
 			if s.nodes[flat[3]] == nil {
 				cols = append(slices.Clone(flat[:3]), "")
 			}
-			g.tensor(w, header, end, name, "PlainDeformationMatrix", s.nodes, cols, []string{"Sxx", "Syy", "Sxy", "Szz"})
+			g.tensor(w, header, end, name, "PlainDeformationMatrix", s.nodes, cols, planeNames[t], half)
 			mark(used, flat)
+			// the principal values in the plane: those that GiD calculates sort zz among them (0 in plane stress),
+			// so its second one is 0 where the first is a tension and the other a compression
+			p1, p2 := planePrincipal(s.nodes[flat[0]], s.nodes[flat[1]], s.nodes[flat[2]], half(flat[2]))
+			prefix := []string{"Stress_", "Eps_"}[t]
+			g.scalar(w, header, end, prefix+"1", p1)
+			g.scalar(w, header, end, prefix+"2", p2)
 		default:
 			continue
 		}
@@ -338,14 +360,14 @@ func (g *gidWriter) scalar(w *bufio.Writer, header gidHeader, end func(), name s
 }
 
 // tensor writes some values of the nodes as a tensor; a column without a name is 0.
-func (g *gidWriter) tensor(w *bufio.Writer, header gidHeader, end func(), name, kind string, nodes map[string][]float64, cols, components []string) {
+func (g *gidWriter) tensor(w *bufio.Writer, header gidHeader, end func(), name, kind string, nodes map[string][]float64, cols, components []string, scale func(string) float64) {
 	header(name, kind, "OnNodes", components...)
 	for i := range g.m.Nodes {
 		w.WriteString(strconv.Itoa(g.node(i)))
 		for _, c := range cols {
 			v := 0.0
 			if c != "" {
-				v = nodes[c][i]
+				v = nodes[c][i] * scale(c)
 			}
 			w.WriteString(" " + gidNumber(v))
 		}
@@ -387,6 +409,23 @@ func (g *gidWriter) reactions(w *bufio.Writer, s gidState, header gidHeader, end
 			fmt.Fprintf(w, "%d %s %s %s\n", g.node(i), gidNumber(v[0]), gidNumber(v[1]), gidNumber(v[2]))
 		}
 		end()
+		if set[0] != "fx" {
+			continue
+		}
+		// each component of the forces as arrows along its axis (GiD draws as vectors only the whole of a vector)
+		for c, key := range set {
+			if s.reactions[key] == nil {
+				continue
+			}
+			names := []string{"Fx", "Fy", "Fz"}
+			header("Reactions_by_axis//"+names[c], "Vector", "OnNodes", "X-"+names[c], "Y-"+names[c], "Z-"+names[c])
+			for _, i := range nodes {
+				var v [3]float64
+				v[c] = at[i][c]
+				fmt.Fprintf(w, "%d %s %s %s\n", g.node(i), gidNumber(v[0]), gidNumber(v[1]), gidNumber(v[2]))
+			}
+			end()
+		}
 	}
 }
 
@@ -561,3 +600,15 @@ func gidNumberOf(ids []int, top, i int) int {
 
 func (g *gidWriter) node(i int) int    { return gidNumberOf(g.nodeIDs, g.nodeTop, i) }
 func (g *gidWriter) element(k int) int { return gidNumberOf(g.elemIDs, g.elemTop, k) }
+
+// planePrincipal are the largest and the smallest principal values of a tensor in the plane (xy times scale: ½ for the
+// engineering shear strain).
+func planePrincipal(xx, yy, xy []float64, scale float64) (p1, p2 []float64) {
+	p1, p2 = make([]float64, len(xx)), make([]float64, len(xx))
+	for i := range xx {
+		c, d := (xx[i]+yy[i])/2, (xx[i]-yy[i])/2
+		r := math.Hypot(d, scale*xy[i])
+		p1[i], p2[i] = c+r, c-r
+	}
+	return p1, p2
+}

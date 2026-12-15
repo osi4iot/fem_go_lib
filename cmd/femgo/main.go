@@ -283,7 +283,9 @@ func runCommand(args []string, stdout, stderr io.Writer) error {
 		defer cancel()
 	}
 	begin := time.Now()
-	export, err := fem.ExportViewer(ctx, m, c.options(), options)
+	opts := c.options()
+	opts.LoadSteps = gid // each load step of a nonlinear static analysis, a step of the postprocess of GiD
+	export, err := fem.ExportViewer(ctx, m, opts, options)
 	if err != nil {
 		return errModel{err}
 	}

@@ -956,7 +956,7 @@ func (s *system) geometric(ctx context.Context, opt Options) (*Result, error) {
 		return nil, &SolveError{msg}
 	}
 	ns := &nlSolver{n: s.k.n, k: s.k, tol: m.geo.tol, maxIter: m.geo.maxIter, maxStep: 1, what: "nonlinear", maxLoad: 1 / float64(m.geo.increments),
-		scaled: true, energy: true, watchdog: true}
+		scaled: true, energy: true, watchdog: true, verbose: true}
 	if dl, ok := ctx.Deadline(); ok {
 		ns.soft = begin.Add(dl.Sub(begin) * 85 / 100)
 	}
@@ -1063,8 +1063,11 @@ func (s *system) geometric(ctx context.Context, opt Options) (*Result, error) {
 			keep(0)
 		}
 	}
+	before := conv.Iterations // those of the fixed loads are not of the first step
 	onStep := func(lambda float64) {
-		path = append(path, PathPoint{Load: lambda, Value: p.monitored(), Unstable: st.last, Contact: s.pairForces()})
+		path = append(path, PathPoint{Load: lambda, Value: p.monitored(), Unstable: st.last, Contact: s.pairForces(),
+			Iterations: conv.Iterations - before, Residual: conv.Residual})
+		before = conv.Iterations
 		keep(lambda)
 	}
 	ns.stepInfo = func() string {
@@ -1128,6 +1131,9 @@ func (s *system) geometric(ctx context.Context, opt Options) (*Result, error) {
 	}
 	r := s.result()
 	r.Solver, r.Convergence, r.Path, r.Critical, r.Imperfection = "Newton-Raphson", conv, path, st.points, s.imperfection
+	if opt.LoadSteps {
+		r.LoadSteps = s.loadSteps()
+	}
 	if len(st.points) > 0 {
 		r.Summary.CriticalFactor = &st.points[0].Load
 	}
@@ -1427,6 +1433,9 @@ type PathPoint struct {
 	Load     float64 `json:"load"`
 	Value    float64 `json:"value"`
 	Unstable int     `json:"unstable,omitempty"` // the negative eigenvalues of the tangent: 0, stable
+	// the iterations of Newton that the step took, and the residual it ended with
+	Iterations int     `json:"iterations,omitempty"`
+	Residual   float64 `json:"residual,omitempty"`
 	// the force of the master on the slave of each pair of surfaces in contact
 	Contact [][3]float64 `json:"contact,omitempty"`
 }

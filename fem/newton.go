@@ -131,6 +131,9 @@ type nlSolver struct {
 	// prescribed values: without it they move alone, the rest of the structure left behind
 	predictor bool
 	onStep    func(lambda float64) // told of each load step reached (ramp)
+	// verbose: the progress has every load step and the residual of each iteration (the load steps of a static
+	// analysis, few), not a line a second
+	verbose bool
 	// stepInfo, if not nil, adds to the line of the progress of a load step what the analysis watches (", u = …")
 	stepInfo func() string
 	// after, if not nil, is told of each step reached, the problem in equilibrium at lambda, before onStep; it may
@@ -214,6 +217,9 @@ func (ns *nlSolver) ramp(ctx context.Context, p nlProblem, conv *Convergence) er
 	for lambda < 1 {
 		itStep := conv.Iterations
 		try := math.Min(1, lambda+step)
+		if 1-try < 1e-9 { // ten steps of 0.1 add up to 0.9999999999999999: not one more step of 1e-16
+			try = 1
+		}
 		start := p.save()
 		if ns.predictor {
 			ns.predict(ctx, p, lambda, try, conv)
@@ -396,12 +402,23 @@ func (ns *nlSolver) newton(ctx context.Context, p nlProblem, lambda float64, con
 	seen := map[string]int{} // the cases gone to
 	wrong := 0               // the iterations since an element turned inside out, with cases
 	reach := ns.maxStep      // the cap on the step, which grows while the steps go downhill (downhill)
+	var pr *progress
+	if ns.verbose {
+		pr = progressOf(ctx)
+	}
 	for it := 0; it < ns.maxIter; it++ {
 		if err := ns.interrupted(ctx, conv); err != nil {
 			if conv.TimedOut {
 				return fail()
 			}
 			return err
+		}
+		if pr != nil {
+			if it == 0 {
+				pr.logf("    load %.4g, start: residual %.2e", lambda, res)
+			} else {
+				pr.logf("    iteration %d: residual %.2e (%.3g of the one before)", it, res, res/conv.Residual)
+			}
 		}
 		conv.Residual = res
 		if res <= ns.tol {
@@ -734,6 +751,10 @@ func (ns *nlSolver) logStep(pr *progress, lambda float64, iterations int, conv *
 	more := ""
 	if ns.stepInfo != nil {
 		more = ns.stepInfo()
+	}
+	if ns.verbose {
+		pr.logf("load %.4g: %d iterations, residual %.2e%s", lambda, iterations, conv.Residual, more)
+		return
 	}
 	pr.stepf("load %.4g: %d iterations, residual %.2e%s", lambda, iterations, conv.Residual, more)
 }

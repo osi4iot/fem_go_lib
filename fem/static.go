@@ -21,6 +21,9 @@ type Options struct {
 	// KeepForViewer keeps the solution, for the next export to the viewer of the same model (kept.go), with the steps
 	// of a static path for its animation
 	KeepForViewer bool
+	// LoadSteps keeps the results of each load step of a nonlinear static analysis in Result.LoadSteps (the GiD
+	// postprocess shows them as its steps); without it only those at the end are given
+	LoadSteps bool
 	// MaxValues bounds the numbers of a result (5 000 000 by default)
 	MaxValues int
 	// Log, if not nil, is told how the calculation goes, a line at a time: the equations and the solver, the load
@@ -121,7 +124,7 @@ func Solve(ctx context.Context, m *Model, opt Options) (_ *Result, err error) {
 		return r, err
 	}
 	// a solution kept keeps the steps of a static path too, for its animation (path_animation.go)
-	if opt.KeepForViewer && m.Analysis == "static" && (m.geo.on || m.plastic) && len(m.combos) == 0 && !m.animatePath {
+	if (opt.KeepForViewer || opt.LoadSteps) && m.Analysis == "static" && (m.geo.on || m.plastic) && len(m.combos) == 0 && !m.animatePath {
 		m.animatePath = true
 		defer func() { m.animatePath = false }()
 	}
@@ -869,6 +872,7 @@ type Result struct {
 	History        []*Series          `json:"history,omitempty"`
 	ModalCoords    [][]float64        `json:"modalCoordinates,omitempty"`
 	Snapshots      []Snapshot         `json:"snapshots,omitempty"`
+	LoadSteps      []LoadStep         `json:"loadSteps,omitempty"` // with Options.LoadSteps
 	Rayleigh       *Rayleigh          `json:"rayleigh,omitempty"`
 
 	Warnings []string `json:"warnings"`

@@ -57,19 +57,24 @@ folder `exec`; else with the one in the PATH or in the bin folder of Go.
 4. Calculate. GiD writes `<project>.dat` (the mesh and the groups), `<project>-tree.xml` (the tree) and
    `<project>.femgo-path` (the program), and runs `femgo gid <folder>/<project>`, which writes `<project>.json` (the
    model of fem, which `femgo run` also takes), `<project>.post.msh` and `<project>.post.res`. How the calculation goes
-   (the load steps and the time steps, with the iterations of Newton) and its summary (convergence, loads and
-   reactions, largest values, modes) are written to `<project>.log` while it runs, and its errors to `<project>.err`
+   (the time steps; each load step of a nonlinear static analysis with the residual of each iteration of Newton) and its
+   summary (with a line for each load step) (convergence, loads and reactions, largest values, modes) are written to `<project>.log` while it runs, and its errors to `<project>.err`
    (Calculate ▸ View process info).
 5. Postprocess, with the nodes and the elements numbered as in the preprocess (also in the summary of the `.log`): the
    displacements, reactions, forces of the bars along them, forces and stresses of the shells and
-   stresses of the continuum; the snapshots of a transient as its steps, each mode and buckling shape as an analysis.
+   stresses and strains of the continuum; the load steps of a nonlinear static analysis and the snapshots of a
+   transient as its steps, each mode and buckling shape as an analysis. The strains are written as the tensor
+   (εxy = γxy/2), so that the principal strains GiD calculates from them are right; in 2D the principal stresses and
+   strains in the plane (Stress_1, Stress_2, Eps_1, Eps_2) are written apart, since those of GiD sort σzz or εzz among
+   them.
    The panel **femgo results** opens on the left of the drawing with a tree of what the calculation gave, by kind of
-   element, and each item is drawn the way it is usually seen with one click: the deformed shape (or the mode shape)
-   coloured by the displacement; the reactions as vectors; the axial and shear forces, torsion and bending moments as
+   element, and each item is drawn the way it is usually seen with one click: the reactions as vectors (Fx, Fy, Fz as
+   arrows along their axes); the axial and shear forces, torsion and bending moments as
    diagrams along the bars, coloured by their value (GiD's own style of diagrams comes back when the panel closes); the forces, moments and stresses of the shells and the stresses and strains of the continuum as contours,
    with their principal directions as vectors. Components that are only noise beside the others of their kind (uz of
    a plane model, My of bars that bend only about z) are left out. Above, the analysis and the step (with the
-   frequency of a mode, the factor of a buckling shape or the time of a transient); below, Animate (a mode or buckling
+   frequency of a mode, the factor of a buckling shape, the load factor of a load step or the time of a transient), and
+   Deformed shape, which draws the item on the deformed geometry (off when the postprocess opens); below, Animate (a mode or buckling
    shape swings; a transient or a path goes through its steps, at the scale of the last), Graph (the evolution in time
    of the item at the nodes that are picked, in the graphs of GiD) and Summary (that of the `.log`).
 
