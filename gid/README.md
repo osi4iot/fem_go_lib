@@ -57,7 +57,11 @@ which the 3D Model panel of OSI4IOT loads.
 `femgo.tcl` only writes what GiD has (the mesh, the groups of the conditions, the tree); the package
 [`gidmodel`](../gidmodel) of this module makes the model from them, so that its rules are tested with `go test`
 (`gidmodel/model_test.go` uses `femgo.spd`; `cmd/femgo/gid_test.go` runs `femgo.tcl` with GiD imitated in Tcl).
-`femgo.unix.bat` (Linux, macOS) and `femgo.win.bat` (Windows, CRLF) only run the program.
+`femgo.unix.bat` (Linux, macOS) and `femgo.win.bat` (Windows, CRLF) only run the program. On Windows GiD does not run
+the `.bat` with `cmd.exe` but with its own interpreter (`scripts/command.tcl` of GiD), which knows few commands (no
+`%~1`, no `set /p`, and a program it runs is waited for): `femgo.win.bat` gives the work to its command `tcl`, which runs
+the rest of the file as Tcl with the arguments in `rargv`. So it does not run in `cmd.exe`; `cmd/femgo/gid_test.go`
+runs its Tcl.
 
 The zips of a release are made by `package.sh [version] [folder]` (by default the version of `git describe` and the
 folder `gid/dist`). The workflow `.github/workflows/release.yml` runs it when a tag `v*` is pushed and attaches them to

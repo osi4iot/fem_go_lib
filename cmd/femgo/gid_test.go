@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -117,5 +118,73 @@ func TestGiDProblemtype(t *testing.T) {
 	res, _ := os.ReadFile(base + ".post.res")
 	if !strings.Contains(string(res), `Result "Beams//Z'_Moments" "Static"`) {
 		t.Errorf("the results have no bending moments")
+	}
+}
+
+// femgo.win.bat as GiD runs it on Windows: with its own interpreter of .bat files, whose command tcl runs the rest of
+// the file with the arguments in rargv. Here the Tcl of the file runs with tclsh, a femgo that is a script, in a folder
+// with spaces and accents.
+func TestGiDWindowsBatch(t *testing.T) {
+	tclsh, err := exec.LookPath("tclsh")
+	if err != nil || runtime.GOOS == "windows" {
+		t.Skip("no tclsh, or Windows (the femgo here is a shell script)")
+	}
+	bat, err := os.ReadFile("../../gid/femgo.gid/femgo.win.bat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.ReplaceAll(string(bat), "\r\n", "\n")
+	at := strings.Index(text, "\ntcl\n")
+	if at < 0 || !strings.Contains(string(bat), "\r\n") {
+		t.Fatalf("no line tcl, or not CRLF")
+	}
+	for _, line := range strings.Split(text[:at], "\n") {
+		if l := strings.ToLower(strings.TrimSpace(line)); l != "@echo off" && !strings.HasPrefix(l, "rem ") {
+			t.Errorf("a line before tcl that the interpreter of GiD would run: %q", line)
+		}
+	}
+	dir := t.TempDir()
+	project := filepath.Join(dir, "Proyecto ñandú.gid")
+	if err := os.Mkdir(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	base := filepath.Join(project, "prueba 1")
+	femgo := filepath.Join(dir, "femgo dir", "femgo")
+	os.Mkdir(filepath.Dir(femgo), 0o755)
+	script := "#!/bin/sh\necho \"args: $1|$2\"\necho \"a warning\" >&2\nexit 0\n"
+	if err := os.WriteFile(femgo, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runBat := func() (string, string, error) {
+		file := filepath.Join(dir, "bat.tcl")
+		head := fmt.Sprintf("set ::rargv [list femgo.win.bat {%s} {%s} {%s} gid.exe]\n", "prueba 1", project, dir)
+		if err := os.WriteFile(file, []byte(head+text[at+len("\ntcl\n"):]), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		err := exec.Command(tclsh, file).Run()
+		log, _ := os.ReadFile(base + ".log")
+		errText, _ := os.ReadFile(base + ".err")
+		return string(log), string(errText), err
+	}
+	// without the path of femgo
+	if _, e, err := runBat(); err == nil || !strings.Contains(e, ".femgo-path is missing") {
+		t.Errorf("no femgo-path: %v, %q", err, e)
+	}
+	os.WriteFile(base+".femgo-path", []byte(femgo), 0o644)
+	os.WriteFile(base+".post.res", []byte("old"), 0o644)
+	log, e, err := runBat()
+	if err != nil {
+		t.Fatal(err, e)
+	}
+	if !strings.Contains(log, "femgo: "+femgo) || !strings.Contains(log, "args: gid|"+base+"\n") || e != "a warning\n" {
+		t.Errorf("log %q, err %q", log, e)
+	}
+	if _, err := os.Stat(base + ".post.res"); err == nil {
+		t.Error("the old results were not deleted")
+	}
+	// a program that is not there
+	os.WriteFile(base+".femgo-path", []byte(femgo+"-not"), 0o644)
+	if _, e, err := runBat(); err == nil || !strings.Contains(e, "does not exist") {
+		t.Errorf("no program: %v, %q", err, e)
 	}
 }
