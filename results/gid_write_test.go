@@ -25,7 +25,7 @@ func TestFemWriteGiD(t *testing.T) {
 		"supports":[{"nodes":"bottom","fix":"fixed"}],"loads":[{"nodes":"top","fx":2e5}],"analysis":{"type":"static"}}`
 	for _, c := range []struct {
 		name, model, states string
-		want            []string
+		want                []string
 	}{
 		{"frame", frame + `{"type":"static"}}`, "Static", []string{"Disp_X", "Reactions_X", "M_Reactions", "Axial_Force", "Shear_Y", "Shear_Z", "Torsion", "Bending_Moment_Y", "Bending_Moment_Z"}},
 		{"modes", frame + `{"type":"modal","modes":3}}`, "Mode_1 Mode_2 Mode_3", []string{"Disp_X", "Disp_Magnitude"}},

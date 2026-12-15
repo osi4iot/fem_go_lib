@@ -1,0 +1,2 @@
+*.win.bat text eol=crlf
+*.unix.bat text eol=lf

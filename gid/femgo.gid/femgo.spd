@@ -1,0 +1,257 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The data tree of the problemtype femgo. Its names (n) are those that femgo gid reads (gidmodel/model.go). SI units. -->
+<femgo_data version="1.0">
+  <style show_menubutton_about="0" show_menubutton_search="1"/>
+  <display_options frame_width="200" is_frame_open="1"/>
+
+  <container n="general" pn="Problem" help="The kind of problem and of model. The model is in SI units (m, N, Pa, kg, s, °C).">
+    <value n="problem" pn="Problem" v="structural" values="structural,thermal,thermomechanical" help="structural: displacements and forces; thermal: temperatures; thermomechanical: the temperatures and the structure they strain."/>
+    <value n="dimension" pn="Model" v="3D" values="3D,2D" help="2D: drawn in the plane XY (z = 0): 2D frames and trusses, and the 2D continuum. 3D: frames, trusses, shells and solids."/>
+    <value n="planeType" pn="2D continuum" v="planeStress" values="planeStress,planeStrain,axisymmetric" help="Of the 2D continuum: plane stress (a plate of thickness t), plane strain (per unit thickness) or a body of revolution about Y."/>
+  </container>
+
+  <container n="properties" pn="Properties" help="What each part of the model is. The elements of a group given twice take the last.">
+    <condition n="bars" pn="Bars" ov="line" ovm="element" help="Frames (with bending) or trusses (only axial force). Mesh each line with one element: femgo divides the frames inside (Divisions).">
+      <value n="type" pn="Type" v="frame" values="frame,truss"/>
+      <value n="material" pn="Material" v="Steel" values="[femgo::Names material]" editable="0"/>
+      <value n="section" pn="Section" v="IPE 200" values="[femgo::Names section]" editable="0"/>
+      <value n="orientation" pn="Local y towards" v="" help="3D frames: a vector x,y,z in the plane of the local x and y (the local y is its part across the bar). Empty: the global Z, or X for vertical bars."/>
+      <value n="divisions" pn="Divisions" v="0" help="Sub-elements of each frame (0: those of the analysis, 4 by default)."/>
+      <value n="release_start" pn="Start" v="none" values="none,hinge,hinge_y,hinge_z" help="A hinge at the first node of each bar: the bending moments (hinge) or one of them."/>
+      <value n="release_end" pn="End" v="none" values="none,hinge,hinge_y,hinge_z" help="A hinge at the second node of each bar."/>
+      <value n="only" pn="Works in" v="both" values="both,tension,compression" help="Trusses that work only in tension (braces, cables) or only in compression."/>
+    </condition>
+    <condition n="shells" pn="Shells" ov="surface" ovm="element" ov_element_types="triangle" help="3D shells: mesh their surfaces with linear triangles.">
+      <value n="material" pn="Material" v="Steel" values="[femgo::Names material]" editable="0"/>
+      <value n="thickness" pn="Thickness" v="0.01"/>
+      <value n="orientation" pn="Local x towards" v="" help="A vector x,y,z: the local x of each triangle is its projection. Empty: horizontal."/>
+    </condition>
+    <condition n="plane" pn="2D continuum" ov="surface" ovm="element" help="Surfaces of a 2D model: triangles or quadrilaterals, linear or quadratic.">
+      <value n="material" pn="Material" v="Steel" values="[femgo::Names material]" editable="0"/>
+      <value n="thickness" pn="Thickness" v="1" help="Plane stress: the thickness of the plate."/>
+    </condition>
+    <condition n="solids" pn="Solids" ov="volume" ovm="element" help="Volumes of a 3D model: tetrahedra (linear or quadratic), hexahedra, prisms or pyramids.">
+      <value n="material" pn="Material" v="Steel" values="[femgo::Names material]" editable="0"/>
+    </condition>
+    <container n="materials" pn="Materials" help="Right button: copy one to make another. A usual material (S275, C25/30, 6061-T6, C24…) takes its values from femgo; else give them.">
+      <blockdata n="material" name="Steel" sequence="1" editable_name="unique" morebutton="0">
+        <value n="usual" pn="Usual material" v="S275" help="A name that femgo knows (fem/materials.csv): steel, S355, concrete, C30/37, aluminium… Empty: the values below."/>
+        <value n="E" pn="E (Pa)" v=""/>
+        <value n="nu" pn="ν" v=""/>
+        <value n="G" pn="G (Pa)" v=""/>
+        <value n="rho" pn="ρ (kg/m³)" v=""/>
+        <value n="alpha" pn="α (1/°C)" v=""/>
+        <value n="k" pn="k (W/m·K)" v=""/>
+        <value n="c" pn="c (J/kg·K)" v=""/>
+        <value n="fy" pn="fy (Pa)" v=""/>
+      </blockdata>
+      <blockdata n="material" name="Concrete" sequence="1" editable_name="unique" morebutton="0">
+        <value n="usual" pn="Usual material" v="C25/30"/>
+        <value n="E" pn="E (Pa)" v=""/>
+        <value n="nu" pn="ν" v=""/>
+        <value n="G" pn="G (Pa)" v=""/>
+        <value n="rho" pn="ρ (kg/m³)" v=""/>
+        <value n="alpha" pn="α (1/°C)" v=""/>
+        <value n="k" pn="k (W/m·K)" v=""/>
+        <value n="c" pn="c (J/kg·K)" v=""/>
+        <value n="fy" pn="fy (Pa)" v=""/>
+      </blockdata>
+    </container>
+    <container n="sections" pn="Sections" help="Of the bars: a shape (rectangle, circle, tube), whose properties femgo computes, or the properties themselves (they take the place of those of the shape).">
+      <blockdata n="section" name="IPE 200" sequence="1" editable_name="unique" morebutton="0">
+        <value n="shape" pn="Shape" v="none" values="none,rect,circle,tube"/>
+        <value n="b" pn="b (m)" v="" help="rect: the width, along the local z"/>
+        <value n="h" pn="h (m)" v="" help="rect: the depth, along the local y"/>
+        <value n="d" pn="d (m)" v="" help="circle, tube: the outer diameter"/>
+        <value n="t" pn="t (m)" v="" help="tube: the wall thickness"/>
+        <value n="A" pn="A (m²)" v="2.85e-3"/>
+        <value n="Iz" pn="Iz (m⁴)" v="1.943e-5" help="Bending in the plane of the local x and y"/>
+        <value n="Iy" pn="Iy (m⁴)" v="1.42e-6"/>
+        <value n="J" pn="J (m⁴)" v="6.98e-8"/>
+      </blockdata>
+      <blockdata n="section" name="Rectangle 0.3x0.5" sequence="1" editable_name="unique" morebutton="0">
+        <value n="shape" pn="Shape" v="rect" values="none,rect,circle,tube"/>
+        <value n="b" pn="b (m)" v="0.3"/>
+        <value n="h" pn="h (m)" v="0.5"/>
+        <value n="d" pn="d (m)" v=""/>
+        <value n="t" pn="t (m)" v=""/>
+        <value n="A" pn="A (m²)" v=""/>
+        <value n="Iz" pn="Iz (m⁴)" v=""/>
+        <value n="Iy" pn="Iy (m⁴)" v=""/>
+        <value n="J" pn="J (m⁴)" v=""/>
+      </blockdata>
+    </container>
+  </container>
+
+  <container n="constraints" pn="Supports" help="What holds the model.">
+    <condition n="supports" pn="Supports" ov="point,line,surface" ovm="node" help="The displacements (u) and rotations (r) held, at 0 or at the value given. In 2D only ux, uy and rz count.">
+      <value n="fix_ux" pn="Hold ux" v="1" values="1,0" dict="1,Yes,0,No"/>
+      <value n="ux" pn="ux (m)" v="0"/>
+      <value n="fix_uy" pn="Hold uy" v="1" values="1,0" dict="1,Yes,0,No"/>
+      <value n="uy" pn="uy (m)" v="0"/>
+      <value n="fix_uz" pn="Hold uz" v="1" values="1,0" dict="1,Yes,0,No"/>
+      <value n="uz" pn="uz (m)" v="0"/>
+      <value n="fix_rx" pn="Hold rx" v="0" values="1,0" dict="1,Yes,0,No"/>
+      <value n="rx" pn="rx (rad)" v="0"/>
+      <value n="fix_ry" pn="Hold ry" v="0" values="1,0" dict="1,Yes,0,No"/>
+      <value n="ry" pn="ry (rad)" v="0"/>
+      <value n="fix_rz" pn="Hold rz" v="0" values="1,0" dict="1,Yes,0,No"/>
+      <value n="rz" pn="rz (rad)" v="0"/>
+      <value n="angle" pn="Angle (°)" v="0" help="An inclined support: its axes turned about Z by this angle (only with the values at 0)."/>
+    </condition>
+    <condition n="springs" pn="Springs" ov="point,line,surface" ovm="node" help="Elastic supports of each node, in global axes (N/m, N·m/rad).">
+      <value n="kux" pn="k ux" v="0"/>
+      <value n="kuy" pn="k uy" v="0"/>
+      <value n="kuz" pn="k uz" v="0"/>
+      <value n="krx" pn="k rx" v="0"/>
+      <value n="kry" pn="k ry" v="0"/>
+      <value n="krz" pn="k rz" v="0"/>
+    </condition>
+    <condition n="temperatures" pn="Temperatures" ov="point,line,surface" ovm="node" help="Thermal: the temperature held at these nodes.">
+      <value n="T" pn="T (°C)" v="20"/>
+      <value n="function" pn="Time function" v="" help="Its name, to change it along the time (thermal transient)."/>
+    </condition>
+  </container>
+
+  <container n="loads" pn="Loads" help="Each load may name its load case (Load cases) and its time function (Time functions).">
+    <condition n="point_loads" pn="Point loads" ov="point" ovm="node" help="On each node of the group, in global axes (N, N·m).">
+      <value n="fx" pn="Fx" v="0"/>
+      <value n="fy" pn="Fy" v="0"/>
+      <value n="fz" pn="Fz" v="0"/>
+      <value n="mx" pn="Mx" v="0"/>
+      <value n="my" pn="My" v="0"/>
+      <value n="mz" pn="Mz" v="0"/>
+      <value n="case" pn="Load case" v=""/>
+      <value n="function" pn="Time function" v=""/>
+      <value n="follower" pn="Follower" v="0" values="1,0" dict="1,Yes,0,No" help="It turns with the node (geometry nonlinear)."/>
+      <value n="fixed" pn="Fixed" v="0" values="1,0" dict="1,Yes,0,No" help="Not multiplied by the buckling or the load factor."/>
+    </condition>
+    <condition n="bar_loads" pn="Bar loads" ov="line" ovm="element" help="Force per unit length of the frames (N/m).">
+      <value n="qx" pn="qx" v="0"/>
+      <value n="qy" pn="qy" v="0"/>
+      <value n="qz" pn="qz" v="0"/>
+      <value n="axes" pn="Axes" v="global" values="global,local"/>
+      <value n="case" pn="Load case" v=""/>
+      <value n="function" pn="Time function" v=""/>
+      <value n="follower" pn="Follower" v="0" values="1,0" dict="1,Yes,0,No"/>
+      <value n="fixed" pn="Fixed" v="0" values="1,0" dict="1,Yes,0,No"/>
+    </condition>
+    <condition n="shell_loads" pn="Shell loads" ov="surface" ovm="element" help="On shells: a pressure p along the local z of each triangle, and a force per unit area in global axes (Pa).">
+      <value n="p" pn="p" v="0"/>
+      <value n="qx" pn="qx" v="0"/>
+      <value n="qy" pn="qy" v="0"/>
+      <value n="qz" pn="qz" v="0"/>
+      <value n="case" pn="Load case" v=""/>
+      <value n="function" pn="Time function" v=""/>
+      <value n="follower" pn="Follower" v="0" values="1,0" dict="1,Yes,0,No"/>
+      <value n="fixed" pn="Fixed" v="0" values="1,0" dict="1,Yes,0,No"/>
+    </condition>
+    <condition n="boundary_loads" pn="Pressures on the continuum" ov="line,surface" ovm="node" help="On the free faces of the solids (surfaces): a pressure p towards the body and a force per unit area in global axes (Pa). On the free edges of the 2D continuum (lines): p in Pa (times the thickness), and qx, qy per unit length of the edge (N/m).">
+      <value n="p" pn="p" v="0"/>
+      <value n="qx" pn="qx" v="0"/>
+      <value n="qy" pn="qy" v="0"/>
+      <value n="qz" pn="qz" v="0"/>
+      <value n="case" pn="Load case" v=""/>
+      <value n="function" pn="Time function" v=""/>
+      <value n="follower" pn="Follower" v="0" values="1,0" dict="1,Yes,0,No"/>
+      <value n="fixed" pn="Fixed" v="0" values="1,0" dict="1,Yes,0,No"/>
+    </condition>
+    <condition n="temperature_change" pn="Temperature change" ov="line,surface,volume" ovm="element" help="Structural: a change of temperature ΔT, and the gradients across the frames (dTy, dTz) and the shells (dTz).">
+      <value n="dT" pn="ΔT (°C)" v="0"/>
+      <value n="dTy" pn="ΔTy (°C)" v="0"/>
+      <value n="dTz" pn="ΔTz (°C)" v="0"/>
+      <value n="case" pn="Load case" v=""/>
+    </condition>
+    <condition n="masses" pn="Masses" ov="point" ovm="node" help="A mass at each node (kg), besides those of the materials.">
+      <value n="m" pn="m (kg)" v="0"/>
+    </condition>
+    <container n="gravity" pn="Gravity" help="The weight of the elements, from the density of their materials.">
+      <value n="active" pn="Weight" v="0" values="1,0" dict="1,Yes,0,No"/>
+      <value n="gx" pn="gx (m/s²)" v="0"/>
+      <value n="gy" pn="gy (m/s²)" v="0"/>
+      <value n="gz" pn="gz (m/s²)" v="-9.81" help="In 2D the vertical is Y: give gy."/>
+      <value n="case" pn="Load case" v=""/>
+      <value n="fixed" pn="Fixed" v="0" values="1,0" dict="1,Yes,0,No"/>
+    </container>
+    <condition n="nodal_heat" pn="Heat at nodes" ov="point" ovm="node" help="Thermal: the heat power into each node (W).">
+      <value n="Q" pn="Q (W)" v="0"/>
+      <value n="function" pn="Time function" v=""/>
+    </condition>
+    <condition n="heat_flux" pn="Heat flux" ov="line,surface" ovm="node" help="Thermal: the heat flux into the body through its faces (W/m²).">
+      <value n="q" pn="q (W/m²)" v="0"/>
+      <value n="function" pn="Time function" v=""/>
+    </condition>
+    <condition n="convection" pn="Convection" ov="line,surface" ovm="node" help="Thermal: h·(T − T∞) leaving the body through its faces.">
+      <value n="h" pn="h (W/m²·K)" v="10"/>
+      <value n="Tinf" pn="T∞ (°C)" v="20"/>
+      <value n="function" pn="Time function" v="" help="Multiplies T∞."/>
+    </condition>
+    <condition n="heat_generation" pn="Heat generation" ov="line,surface,volume" ovm="element" help="Thermal: heat generated per unit volume (W/m³).">
+      <value n="qv" pn="qv (W/m³)" v="0"/>
+      <value n="function" pn="Time function" v=""/>
+    </condition>
+  </container>
+
+  <container n="cases" pn="Load cases" help="Right button: copy one to make another. A load names its case; when some do, all must (the weight too). Only the cases that loads name are used.">
+    <blockdata n="case" name="G" sequence="1" editable_name="unique" morebutton="0">
+      <value n="type" pn="Type" v="permanent" values="permanent,variable"/>
+      <value n="psi0" pn="ψ0" v="0.7"/>
+      <value n="psi1" pn="ψ1" v="0.5"/>
+      <value n="psi2" pn="ψ2" v="0.3"/>
+      <value n="group" pn="Exclusive group" v="" help="The variable cases of one group never act together (the directions of the wind)."/>
+    </blockdata>
+  </container>
+  <container n="combinations" pn="Combinations" help="Without combinations each load case is analysed alone.">
+    <value n="ULS" pn="ULS (EN 1990 6.10)" v="0" values="1,0" dict="1,Yes,0,No"/>
+    <value n="SLS" pn="SLS characteristic" v="0" values="1,0" dict="1,Yes,0,No"/>
+    <value n="SLSfrequent" pn="SLS frequent" v="0" values="1,0" dict="1,Yes,0,No"/>
+    <value n="SLSquasiPermanent" pn="SLS quasi-permanent" v="0" values="1,0" dict="1,Yes,0,No"/>
+    <blockdata n="combination" name="Combination 1" sequence="1" editable_name="unique" morebutton="0">
+      <value n="active" pn="Active" v="0" values="1,0" dict="1,Yes,0,No"/>
+      <value n="factors" pn="Factors" v="G: 1.35" help="case: factor, separated by commas (G: 1.35, Q: 1.5)"/>
+    </blockdata>
+  </container>
+  <container n="functions" pn="Time functions" help="Functions of the time that multiply the loads of transient analyses. Right button: copy one to make another.">
+    <blockdata n="function" name="ramp" sequence="1" editable_name="unique" morebutton="0">
+      <value n="type" pn="Type" v="ramp" values="table,harmonic,step,ramp"/>
+      <value n="table" pn="Table" v="0 0; 1 1" help="table: time value; time value; …"/>
+      <value n="frequency" pn="Frequency (Hz)" v="1" help="harmonic: sin(2πft + φ)"/>
+      <value n="phase" pn="Phase (rad)" v="0"/>
+      <value n="t0" pn="t0 (s)" v="0" help="step: 1 from t0; ramp: from 0 at t0 to 1 at t1"/>
+      <value n="t1" pn="t1 (s)" v="1"/>
+    </blockdata>
+  </container>
+
+  <container n="analysis" pn="Analysis">
+    <value n="type" pn="Type" v="static" values="static,modal,buckling,transient,thermalTransient,thermomechanical"/>
+    <value n="geometry" pn="Geometry" v="linear" values="linear,nonlinear" help="nonlinear: large displacements and rotations (static and transient)."/>
+    <value n="increments" pn="Load steps" v="10" help="Static with geometry nonlinear."/>
+    <value n="control" pn="Control" v="load" values="load,arcLength" help="arcLength follows the path past a limit load."/>
+    <value n="modes" pn="Modes" v="6" help="Modal, buckling, transient by modes."/>
+    <value n="mass" pn="Mass" v="consistent" values="consistent,lumped"/>
+    <value n="frameDivisions" pn="Frame divisions" v="4"/>
+    <value n="shearDeformation" pn="Shear deformation" v="0" values="1,0" dict="1,Yes,0,No" help="Timoshenko frames and thick shells."/>
+    <value n="dt" pn="Time step (s)" v="0.01"/>
+    <value n="steps" pn="Steps" v="100"/>
+    <value n="results_every" pn="Results every (steps)" v="0" help="The states of the postprocess: every so many steps (0: twenty states)."/>
+    <value n="method" pn="Method" v="direct" values="direct,modal" help="Transient: direct integration or by modes."/>
+    <value n="damping" pn="Damping" v="none" values="none,ratio,rayleigh"/>
+    <value n="ratio" pn="Damping ratio" v="0.02"/>
+    <value n="f1" pn="Rayleigh f1 (Hz)" v="1"/>
+    <value n="xi1" pn="Rayleigh ξ1" v="0.02"/>
+    <value n="f2" pn="Rayleigh f2 (Hz)" v="10"/>
+    <value n="xi2" pn="Rayleigh ξ2" v="0.02"/>
+    <value n="T0" pn="Initial temperature (°C)" v="20"/>
+    <value n="Tref" pn="Temperature without strains (°C)" v="20"/>
+    <value n="theta" pn="θ" v="1" help="Thermal transient: 1 backward Euler, 0.5 Crank–Nicolson."/>
+    <value n="mechanics" pn="Structure" v="quasiStatic" values="quasiStatic,dynamic" help="Thermomechanical."/>
+    <value n="combination" pn="Combination shown" v="" help="Static with combinations: the one whose fields are written (empty: the first)."/>
+  </container>
+
+  <container n="run" pn="Calculation">
+    <value n="femgo" pn="femgo program" v="" help="Empty: femgo in the PATH, in ~/go/bin (go install github.com/osi4iot/fem_go_lib/cmd/femgo@latest) or in the folder exec of the problemtype."/>
+    <value n="max_memory" pn="Memory (MB)" v="0" help="The most memory of the matrices (0: 4096)."/>
+    <value n="timeout" pn="Time limit (min)" v="0" help="0: no limit."/>
+    <value n="results_set" pn="Results for OSI4IOT" v="0" values="1,0" dict="1,Yes,0,No" help="Also &lt;project&gt;_results/results.zip, which the 3D Model panel of OSI4IOT loads."/>
+  </container>
+</femgo_data>

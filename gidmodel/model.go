@@ -1,0 +1,990 @@
+package gidmodel
+
+import (
+	"fmt"
+	"math"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// Model makes the model of fem from the mesh and the data tree, with what the problemtype asks of the run, and the
+// warnings of what it left out.
+func Model(mesh *Mesh, tree *Node) (model map[string]any, run Run, warnings []string, err error) {
+	b := &builder{mesh: mesh, tree: tree, model: map[string]any{}}
+	defer func() {
+		if r := recover(); r != nil {
+			e, ok := r.(modelError)
+			if !ok {
+				panic(r)
+			}
+			err = e
+		}
+	}()
+	b.build()
+	return b.model, b.run(), b.warnings, nil
+}
+
+// Run is what the tree asks of the calculation.
+type Run struct {
+	MaxMemoryMB int     // 0: the default of femgo
+	TimeoutMin  float64 // 0: no limit
+	ResultsSet  bool    // also the set of results of OSI4IOT (results.zip)
+}
+
+type modelError struct{ msg string }
+
+func (e modelError) Error() string { return e.msg }
+
+func fail(format string, a ...any) { panic(modelError{fmt.Sprintf(format, a...)}) }
+
+type builder struct {
+	mesh     *Mesh
+	tree     *Node
+	model    map[string]any
+	warnings []string
+	dim      int
+	problem  string
+	// the nodes and the elements of the model, by their numbers in GiD
+	nodeIndex, elemIndex     map[int]int
+	elemType                 map[int]string // of each element of GiD in the model
+	nodeSets, elemSets       map[string][]int
+	loads                    []any
+	cases, usedCases         map[string]bool
+	functions, usedFunctions map[string]bool
+}
+
+func (b *builder) warn(format string, a ...any) {
+	b.warnings = append(b.warnings, fmt.Sprintf(format, a...))
+}
+
+func (b *builder) build() {
+	general := b.tree.find("container", "general")
+	b.problem = or(general.value("problem"), "structural")
+	b.dim = 3
+	if general.value("dimension") == "2D" {
+		b.dim = 2
+	}
+	b.model["problem"] = b.problem
+	b.usedCases, b.usedFunctions = map[string]bool{}, map[string]bool{}
+	b.functions = map[string]bool{}
+	for _, f := range b.blocks("function") {
+		b.functions[f.Attrs["name"]] = true
+	}
+	b.cases = map[string]bool{}
+	for _, c := range b.blocks("case") {
+		b.cases[c.Attrs["name"]] = true
+	}
+	b.elements(general)
+	b.supports()
+	b.structuralLoads()
+	b.thermalLoads()
+	b.loadCases()
+	b.timeFunctions()
+	b.analysis()
+	if len(b.loads) > 0 {
+		b.model["loads"] = b.loads
+	}
+	sets := map[string]any{}
+	for name, nodes := range b.nodeSets {
+		sets[name] = nodes
+	}
+	if len(sets) > 0 {
+		b.model["sets"] = sets
+	}
+	esets := map[string]any{}
+	for name, elems := range b.elemSets {
+		esets[name] = elems
+	}
+	if len(esets) > 0 {
+		b.model["elementSets"] = esets
+	}
+}
+
+// blocks are the blockdata of a kind (material, section, case, combination, function).
+func (b *builder) blocks(kind string) []*Node {
+	var out []*Node
+	for _, n := range b.tree.all("blockdata", kind) {
+		if n.Attrs["state"] == "hidden" {
+			continue
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
+func or(v, def string) string {
+	if v == "" {
+		return def
+	}
+	return v
+}
+
+// number is a value of the tree as a number; "" is def.
+func number(n *Node, name string, def float64) float64 {
+	v := n.value(name)
+	if v == "" {
+		return def
+	}
+	f, err := strconv.ParseFloat(strings.ReplaceAll(v, ",", "."), 64)
+	if err != nil {
+		fail("%s of %s is not a number: %q", name, where(n), v)
+	}
+	return f
+}
+
+func flag(n *Node, name string) bool {
+	v := strings.ToLower(n.value(name))
+	return v == "1" || v == "yes" || v == "true"
+}
+
+// where says what part of the tree n is, for the messages.
+func where(n *Node) string {
+	switch n.Tag {
+	case "group":
+		return fmt.Sprintf("the group %q", n.Attrs["n"])
+	case "blockdata":
+		return fmt.Sprintf("%s %q", n.Attrs["n"], n.Attrs["name"])
+	}
+	return or(n.Attrs["pn"], n.Attrs["n"])
+}
+
+// groups are the groups of a condition of the tree, in their order.
+func (b *builder) groups(condition string) []*Node {
+	c := b.tree.find("condition", condition)
+	if c == nil {
+		return nil
+	}
+	var out []*Node
+	for _, g := range c.Children {
+		if g.Tag == "group" && g.Attrs["state"] != "hidden" {
+			out = append(out, g)
+		}
+	}
+	return out
+}
+
+func (b *builder) group(g *Node) *Group {
+	name := g.Attrs["n"]
+	group := b.mesh.Groups[name]
+	if group == nil {
+		fail("the group %q is in the data but not in the mesh: generate the mesh again", name)
+	}
+	return group
+}
+
+// kinds of the properties and the elements of fem they make, by the type of GiD and its nodes
+var propertyKinds = []string{"bars", "shells", "plane", "solids"}
+
+func (b *builder) fem(kind string, g *Node, e Element) string {
+	key := fmt.Sprintf("%s %d", e.Type, len(e.Nodes))
+	switch kind {
+	case "bars":
+		if key != "Linear 2" {
+			fail("the bars of %s must be lines of 2 nodes (they are %s): mesh the lines as linear elements", where(g), key)
+		}
+		t := map[bool]string{true: "FRAME", false: "TRUSS"}[or(g.value("type"), "frame") == "frame"]
+		return t + map[int]string{2: "2D", 3: "3D"}[b.dim]
+	case "shells":
+		if b.dim != 3 {
+			fail("the shells (%s) are in 3D models", where(g))
+		}
+		if key != "Triangle 3" {
+			fail("the shells of %s must be triangles of 3 nodes (they are %s): mesh their surfaces with linear triangles", where(g), key)
+		}
+		return "SHELL3D"
+	case "plane":
+		if b.dim != 2 {
+			fail("the 2D continuum (%s) is in 2D models: choose 2D in Problem", where(g))
+		}
+		t := map[string]string{"Triangle 3": "TR03", "Triangle 6": "TR06", "Quadrilateral 4": "QU04", "Quadrilateral 8": "QU08", "Quadrilateral 9": "QU09"}[key]
+		if t == "" {
+			fail("the 2D continuum of %s cannot be of %s", where(g), key)
+		}
+		return t
+	default:
+		if b.dim != 3 {
+			fail("the solids (%s) are in 3D models", where(g))
+		}
+		t := map[string]string{"Tetrahedra 4": "TETRA4", "Tetrahedra 10": "TETRA10", "Hexahedra 8": "HEXA8", "Prism 6": "WEDGE6", "Pyramid 5": "PYRA5"}[key]
+		if t == "" {
+			fail("the solids of %s cannot be of %s", where(g), key)
+		}
+		return t
+	}
+}
+
+// assigned is the group that gives an element its properties, and their kind.
+type assigned struct {
+	g    *Node
+	kind string
+}
+
+// elements makes the nodes, the elements and the properties: the elements are those of the groups of the properties
+// (a group given twice: the last), numbered in the order of GiD, and the nodes those of the elements.
+func (b *builder) elements(general *Node) {
+	of := map[int]assigned{}
+	for _, kind := range propertyKinds {
+		for _, g := range b.groups(kind) {
+			for _, id := range b.group(g).Elements {
+				if _, ok := b.mesh.Elements[id]; !ok {
+					fail("element %d of the group %q is not in the mesh", id, g.Attrs["n"])
+				}
+				of[id] = assigned{g, kind}
+			}
+		}
+	}
+	if len(of) == 0 {
+		fail("no element has properties: assign Bars, Shells, 2D continuum or Solids to the groups of the model, and mesh it")
+	}
+	ids := make([]int, 0, len(of))
+	for id := range of {
+		ids = append(ids, id)
+	}
+	sort.Ints(ids)
+	b.elemIndex, b.elemType, b.nodeIndex = map[int]int{}, map[int]string{}, map[int]int{}
+	var nodeIDs []int
+	for _, id := range ids {
+		for _, n := range b.mesh.Elements[id].Nodes {
+			if _, ok := b.nodeIndex[n]; !ok {
+				if _, ok := b.mesh.Nodes[n]; !ok {
+					fail("node %d of element %d is not in the mesh", n, id)
+				}
+				b.nodeIndex[n] = -1
+				nodeIDs = append(nodeIDs, n)
+			}
+		}
+	}
+	sort.Ints(nodeIDs)
+	nodes := make([][]float64, len(nodeIDs))
+	for i, n := range nodeIDs {
+		b.nodeIndex[n] = i
+		p := b.mesh.Nodes[n]
+		if b.dim == 2 {
+			if p[2] != 0 {
+				fail("node %d is not in the plane z = 0: a 2D model is drawn in the plane XY", n)
+			}
+			nodes[i] = []float64{p[0], p[1]}
+		} else {
+			nodes[i] = []float64{p[0], p[1], p[2]}
+		}
+	}
+	elements := make([][]int, len(ids))
+	for k, id := range ids {
+		b.elemIndex[id] = k
+		e := b.mesh.Elements[id]
+		a := of[id]
+		b.elemType[id] = b.fem(a.kind, a.g, e)
+		conn := make([]int, len(e.Nodes))
+		for i, n := range e.Nodes {
+			conn[i] = b.nodeIndex[n]
+		}
+		elements[k] = conn
+	}
+	b.model["nodes"] = nodes
+	b.model["elements"] = elements
+	if b.dim == 2 && b.groups("plane") != nil {
+		b.model["planeType"] = or(general.value("planeType"), "planeStress")
+	}
+	b.nodeSets, b.elemSets = map[string][]int{}, map[string][]int{}
+	b.properties(of)
+}
+
+// properties: an entry for each group and type of element, after the materials and the sections.
+func (b *builder) properties(of map[int]assigned) {
+	materials, sections := map[string]any{}, map[string]any{}
+	usedMaterial, usedSection := map[string]bool{}, map[string]bool{}
+	var props []any
+	first := ""
+	for _, kind := range propertyKinds {
+		for _, g := range b.groups(kind) {
+			byType := map[string][]int{}
+			var types []string
+			for _, id := range b.group(g).Elements {
+				if a := of[id]; a.g != g {
+					continue // given later to another group
+				}
+				t := b.elemType[id]
+				if byType[t] == nil {
+					types = append(types, t)
+				}
+				byType[t] = append(byType[t], b.elemIndex[id])
+			}
+			if len(types) == 0 {
+				b.warn("the group %q of %s has no elements of its own (mesh it, or another group took them)", g.Attrs["n"], kind)
+				continue
+			}
+			for _, t := range types {
+				name := g.Attrs["n"]
+				if len(types) > 1 {
+					name += " (" + t + ")"
+				}
+				elems := byType[t]
+				sort.Ints(elems)
+				b.elemSets[name] = elems
+				p := map[string]any{"elements": name, "elemType": t}
+				if first == "" {
+					first = t
+				}
+				mat := g.value("material")
+				if mat == "" {
+					fail("%s has no material", where(g))
+				}
+				p["material"] = mat
+				usedMaterial[mat] = true
+				switch kind {
+				case "bars":
+					sec := g.value("section")
+					if sec == "" {
+						fail("%s has no section", where(g))
+					}
+					p["section"] = sec
+					usedSection[sec] = true
+					if t == "FRAME3D" {
+						if o := vector(g, "orientation"); o != nil {
+							p["orientation"] = o
+						}
+					}
+					if d := number(g, "divisions", 0); d > 0 {
+						p["divisions"] = int(d)
+					}
+					if strings.HasPrefix(t, "FRAME") {
+						if r := b.releases(g); r != nil {
+							p["releases"] = r
+						}
+					}
+					if only := g.value("only"); only == "tension" || only == "compression" {
+						p["only"] = only
+					}
+				case "shells", "plane":
+					thickness := number(g, "thickness", 0)
+					if thickness <= 0 && kind == "shells" {
+						fail("the shells of %s need a thickness", where(g))
+					}
+					if thickness > 0 {
+						sec := fmt.Sprintf("t=%g", thickness)
+						sections[sec] = map[string]any{"t": thickness}
+						p["section"] = sec
+					}
+					if kind == "shells" {
+						if o := vector(g, "orientation"); o != nil {
+							p["orientation"] = o
+						}
+					}
+				}
+				props = append(props, p)
+			}
+		}
+	}
+	b.model["elemType"] = first
+	b.model["properties"] = props
+	for _, m := range b.blocks("material") {
+		name := m.Attrs["name"]
+		if !usedMaterial[name] {
+			continue
+		}
+		delete(usedMaterial, name)
+		if usual := m.value("usual"); usual != "" {
+			materials[name] = usual
+			continue
+		}
+		mat := map[string]any{}
+		for _, k := range []string{"E", "nu", "G", "rho", "alpha", "k", "c", "fy"} {
+			if v := m.value(k); v != "" {
+				mat[k] = number(m, k, 0)
+			}
+		}
+		materials[name] = mat
+	}
+	for name := range usedMaterial {
+		fail("the material %q is not among the materials", name)
+	}
+	b.model["materials"] = materials
+	for _, s := range b.blocks("section") {
+		name := s.Attrs["name"]
+		if !usedSection[name] {
+			continue
+		}
+		delete(usedSection, name)
+		sec := map[string]any{}
+		switch shape := or(s.value("shape"), "none"); shape {
+		case "rect":
+			sec["shape"] = map[string]any{"rect": []float64{positive(s, "b"), positive(s, "h")}}
+		case "circle":
+			sec["shape"] = map[string]any{"circle": positive(s, "d")}
+		case "tube":
+			sec["shape"] = map[string]any{"tube": []float64{positive(s, "d"), positive(s, "t")}}
+		}
+		for _, k := range []string{"A", "Iz", "Iy", "J"} {
+			if v := number(s, k, 0); v != 0 {
+				sec[k] = v
+			}
+		}
+		if len(sec) == 0 {
+			fail("the section %q has neither a shape nor an area", name)
+		}
+		sections[name] = sec
+	}
+	for name := range usedSection {
+		fail("the section %q is not among the sections", name)
+	}
+	if len(sections) > 0 {
+		b.model["sections"] = sections
+	}
+}
+
+func positive(n *Node, name string) float64 {
+	v := number(n, name, 0)
+	if v <= 0 {
+		fail("%s of %s must be greater than 0", name, where(n))
+	}
+	return v
+}
+
+// vector is a value "x,y,z" (or "x y z"), nil when it is empty or zero.
+func vector(n *Node, name string) []float64 {
+	v := n.value(name)
+	if v == "" {
+		return nil
+	}
+	parts := strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' || r == ';' })
+	if len(parts) != 3 {
+		fail("%s of %s must be three numbers: %q", name, where(n), v)
+	}
+	out := make([]float64, 3)
+	zero := true
+	for i, p := range parts {
+		f, err := strconv.ParseFloat(p, 64)
+		if err != nil {
+			fail("%s of %s must be three numbers: %q", name, where(n), v)
+		}
+		out[i] = f
+		zero = zero && f == 0
+	}
+	if zero {
+		return nil
+	}
+	return out
+}
+
+// releases of the ends of the frames: hinge (all the bending moments), hinge_y, hinge_z (one), or none.
+func (b *builder) releases(g *Node) map[string]any {
+	out := map[string]any{}
+	for _, end := range []string{"start", "end"} {
+		var dofs []string
+		switch g.value("release_" + end) {
+		case "hinge":
+			dofs = []string{"rz"}
+			if b.dim == 3 {
+				dofs = []string{"ry", "rz"}
+			}
+		case "hinge_y":
+			dofs = []string{"ry"}
+		case "hinge_z":
+			dofs = []string{"rz"}
+		}
+		if b.dim == 2 && slices.Contains(dofs, "ry") {
+			fail("%s: in 2D a frame turns only about z (hinge or hinge_z)", where(g))
+		}
+		if dofs != nil {
+			out[end] = dofs
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// nodes is the set of the nodes of a group in the model, by its name; those that are in no element are left out,
+// with a warning.
+func (b *builder) nodes(g *Node) string {
+	name := g.Attrs["n"]
+	if _, ok := b.nodeSets[name]; ok {
+		return name
+	}
+	var list []int
+	left := 0
+	for _, id := range b.group(g).Nodes {
+		if i, ok := b.nodeIndex[id]; ok {
+			list = append(list, i)
+		} else {
+			left++
+		}
+	}
+	if left > 0 {
+		b.warn("%d nodes of the group %q are in no element with properties: left out", left, name)
+	}
+	if len(list) == 0 {
+		fail("the group %q has no nodes of the elements of the model (mesh it, or assign its condition to entities that are meshed)", name)
+	}
+	sort.Ints(list)
+	b.nodeSets[name] = slices.Compact(list)
+	return name
+}
+
+// elements is the set of the elements of a group in the model, by its name.
+func (b *builder) elems(g *Node) string {
+	name := "elements of " + g.Attrs["n"]
+	if _, ok := b.elemSets[name]; ok {
+		return name
+	}
+	var list []int
+	for _, id := range b.group(g).Elements {
+		if i, ok := b.elemIndex[id]; ok {
+			list = append(list, i)
+		}
+	}
+	if len(list) == 0 {
+		fail("the group %q has no elements of the model (mesh it, and give it properties)", g.Attrs["n"])
+	}
+	sort.Ints(list)
+	b.elemSets[name] = slices.Compact(list)
+	return name
+}
+
+var dofs = []string{"ux", "uy", "uz", "rx", "ry", "rz"}
+
+// dofsOf the dimension
+func (b *builder) dofsOf(names []string) []string {
+	if b.dim == 3 {
+		return names
+	}
+	var out []string
+	for _, n := range names {
+		if n != "uz" && n != "rx" && n != "ry" && n != "fz" && n != "mx" && n != "my" && n != "qz" && n != "gz" {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func (b *builder) supports() {
+	var supports, springs, temperatures []any
+	for _, g := range b.groups("supports") {
+		fixed := map[string]float64{}
+		for _, d := range b.dofsOf(dofs) {
+			if flag(g, "fix_"+d) {
+				fixed[d] = number(g, d, 0)
+			}
+		}
+		if len(fixed) == 0 {
+			b.warn("the support of the group %q holds nothing", g.Attrs["n"])
+			continue
+		}
+		s := map[string]any{"nodes": b.nodes(g), "fix": fix(fixed, b.dofsOf(dofs))}
+		if a := number(g, "angle", 0); a != 0 {
+			s["angle"] = a
+		}
+		supports = append(supports, s)
+	}
+	for _, g := range b.groups("springs") {
+		k := map[string]any{}
+		for _, d := range b.dofsOf(dofs) {
+			if v := number(g, "k"+d, 0); v != 0 {
+				k[d] = v
+			}
+		}
+		if len(k) > 0 {
+			springs = append(springs, map[string]any{"nodes": b.nodes(g), "k": k})
+		}
+	}
+	for _, g := range b.groups("temperatures") {
+		t := map[string]any{"nodes": b.nodes(g), "T": number(g, "T", 0)}
+		b.function(g, t)
+		temperatures = append(temperatures, t)
+	}
+	if supports != nil {
+		b.model["supports"] = supports
+	}
+	if springs != nil {
+		b.model["springs"] = springs
+	}
+	if temperatures != nil {
+		b.model["temperatures"] = temperatures
+	}
+}
+
+// fix is "fixed" or "pinned" when it is so, or the DOFs with their values.
+func fix(fixed map[string]float64, all []string) any {
+	zero := true
+	for _, v := range fixed {
+		zero = zero && v == 0
+	}
+	translations := 0
+	for _, d := range all {
+		if _, ok := fixed[d]; ok && d[0] == 'u' {
+			translations++
+		}
+	}
+	if zero && len(fixed) == len(all) {
+		return "fixed"
+	}
+	if zero && translations == len(fixed) && translations == len(all)/2 {
+		return "pinned"
+	}
+	if zero {
+		var list []string
+		for _, d := range all {
+			if _, ok := fixed[d]; ok {
+				list = append(list, d)
+			}
+		}
+		return list
+	}
+	out := map[string]any{}
+	for d, v := range fixed {
+		out[d] = v
+	}
+	return out
+}
+
+// function adds to a load its time function and its case, if the group gives them.
+func (b *builder) function(g *Node, load map[string]any) {
+	if f := g.value("function"); f != "" {
+		if !b.functions[f] {
+			fail("%s names the function %q, which is not among the time functions", where(g), f)
+		}
+		load["function"] = f
+		b.usedFunctions[f] = true
+	}
+}
+
+func (b *builder) caseOf(g *Node, load map[string]any) {
+	if c := g.value("case"); c != "" {
+		if !b.cases[c] {
+			fail("%s names the load case %q, which is not among the load cases", where(g), c)
+		}
+		load["case"] = c
+		b.usedCases[c] = true
+	}
+	b.function(g, load)
+	if flag(g, "follower") {
+		load["follower"] = true
+	}
+	if flag(g, "fixed") {
+		load["fixed"] = true
+	}
+}
+
+// components are the values of those names that are not 0.
+func components(g *Node, names []string) map[string]any {
+	out := map[string]any{}
+	for _, k := range names {
+		if v := number(g, k, 0); v != 0 {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+func (b *builder) add(load map[string]any, g *Node) {
+	b.caseOf(g, load)
+	b.loads = append(b.loads, load)
+}
+
+func (b *builder) structuralLoads() {
+	if b.problem == "thermal" {
+		return
+	}
+	for _, g := range b.groups("point_loads") {
+		if c := components(g, b.dofsOf([]string{"fx", "fy", "fz", "mx", "my", "mz"})); len(c) > 0 {
+			c["nodes"] = b.nodes(g)
+			b.add(c, g)
+		}
+	}
+	for _, g := range b.groups("bar_loads") {
+		if c := components(g, b.dofsOf([]string{"qx", "qy", "qz"})); len(c) > 0 {
+			c["elements"] = b.elems(g)
+			if g.value("axes") == "local" {
+				c["axes"] = "local"
+			}
+			b.add(c, g)
+		}
+	}
+	for _, g := range b.groups("shell_loads") {
+		if p := number(g, "p", 0); p != 0 {
+			b.add(map[string]any{"elements": b.elems(g), "p": p}, g)
+		}
+		if c := components(g, []string{"qx", "qy", "qz"}); len(c) > 0 {
+			c["elements"] = b.elems(g)
+			b.add(c, g)
+		}
+	}
+	for _, g := range b.groups("boundary_loads") {
+		if p := number(g, "p", 0); p != 0 {
+			b.add(map[string]any{"boundary": b.nodes(g), "p": p}, g)
+		}
+		if c := components(g, b.dofsOf([]string{"qx", "qy", "qz"})); len(c) > 0 {
+			c["boundary"] = b.nodes(g)
+			b.add(c, g)
+		}
+	}
+	for _, g := range b.groups("temperature_change") {
+		if c := components(g, []string{"dT", "dTy", "dTz"}); len(c) > 0 {
+			c["elements"] = b.elems(g)
+			b.add(c, g)
+		}
+	}
+	if gravity := b.tree.find("container", "gravity"); gravity != nil && flag(gravity, "active") {
+		g := []float64{number(gravity, "gx", 0), number(gravity, "gy", 0), number(gravity, "gz", 0)}[:b.dim]
+		load := map[string]any{"gravity": g}
+		b.caseOf(gravity, load)
+		b.loads = append(b.loads, load)
+	}
+	var masses []any
+	for _, g := range b.groups("masses") {
+		if m := number(g, "m", 0); m != 0 {
+			masses = append(masses, map[string]any{"nodes": b.nodes(g), "m": m})
+		}
+	}
+	if masses != nil {
+		b.model["masses"] = masses
+	}
+}
+
+func (b *builder) thermalLoads() {
+	if b.problem == "structural" {
+		return
+	}
+	for _, g := range b.groups("nodal_heat") {
+		if q := number(g, "Q", 0); q != 0 {
+			b.add(map[string]any{"nodes": b.nodes(g), "Q": q}, g)
+		}
+	}
+	for _, g := range b.groups("heat_flux") {
+		if q := number(g, "q", 0); q != 0 {
+			b.add(map[string]any{"boundary": b.nodes(g), "q": q}, g)
+		}
+	}
+	for _, g := range b.groups("convection") {
+		h := number(g, "h", 0)
+		if h <= 0 {
+			fail("the convection of %s needs h > 0", where(g))
+		}
+		b.add(map[string]any{"boundary": b.nodes(g), "h": h, "Tinf": number(g, "Tinf", 0)}, g)
+	}
+	for _, g := range b.groups("heat_generation") {
+		if q := number(g, "qv", 0); q != 0 {
+			b.add(map[string]any{"elements": b.elems(g), "qv": q}, g)
+		}
+	}
+}
+
+func (b *builder) loadCases() {
+	// the combinations first: the cases they name are used
+	var combos []any
+	if c := b.tree.find("container", "combinations"); c != nil {
+		for _, rule := range []string{"ULS", "SLS", "SLSfrequent", "SLSquasiPermanent"} {
+			if flag(c, rule) {
+				combos = append(combos, map[string]any{"rule": rule})
+			}
+		}
+	}
+	for _, c := range b.blocks("combination") {
+		if !flag(c, "active") {
+			continue
+		}
+		factors := map[string]any{}
+		for _, part := range strings.FieldsFunc(c.value("factors"), func(r rune) bool { return r == ',' || r == ';' || r == '\n' }) {
+			name, value, ok := strings.Cut(part, ":")
+			if !ok {
+				name, value, ok = strings.Cut(part, "=")
+			}
+			name = strings.TrimSpace(name)
+			f, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+			if !ok || err != nil || name == "" {
+				fail("the factors of the combination %q are written case: factor, separated by commas (G: 1.35, Q: 1.5): %q", c.Attrs["name"], part)
+			}
+			if !b.usedCases[name] {
+				fail("the combination %q names the load case %q, which no load has", c.Attrs["name"], name)
+			}
+			factors[name] = f
+		}
+		if len(factors) == 0 {
+			fail("the combination %q has no factors", c.Attrs["name"])
+		}
+		combos = append(combos, map[string]any{"name": c.Attrs["name"], "factors": factors})
+	}
+	if combos != nil {
+		b.model["combinations"] = combos
+	}
+	cases := map[string]any{}
+	for _, c := range b.blocks("case") {
+		if !b.usedCases[c.Attrs["name"]] {
+			continue
+		}
+		kind := or(c.value("type"), "permanent")
+		entry := map[string]any{"type": kind}
+		if kind == "variable" {
+			for _, k := range []string{"psi0", "psi1", "psi2"} {
+				if c.value(k) != "" {
+					entry[k] = number(c, k, 0)
+				}
+			}
+		}
+		if g := c.value("group"); g != "" {
+			entry["group"] = g
+		}
+		cases[c.Attrs["name"]] = entry
+	}
+	if len(cases) > 0 {
+		b.model["loadCases"] = cases
+	}
+}
+
+func (b *builder) timeFunctions() {
+	out := map[string]any{}
+	for _, f := range b.blocks("function") {
+		name := f.Attrs["name"]
+		if !b.usedFunctions[name] {
+			continue
+		}
+		switch kind := or(f.value("type"), "table"); kind {
+		case "table":
+			var t, v []float64
+			for _, row := range strings.FieldsFunc(f.value("table"), func(r rune) bool { return r == ';' || r == '\n' }) {
+				nums := strings.FieldsFunc(row, func(r rune) bool { return r == ' ' || r == ',' || r == '\t' })
+				if len(nums) == 0 {
+					continue
+				}
+				if len(nums) != 2 {
+					fail("each row of the table of the function %q is a time and a value: %q", name, row)
+				}
+				a, err1 := strconv.ParseFloat(nums[0], 64)
+				c, err2 := strconv.ParseFloat(nums[1], 64)
+				if err1 != nil || err2 != nil {
+					fail("the table of the function %q has %q, which is not two numbers", name, row)
+				}
+				t, v = append(t, a), append(v, c)
+			}
+			if len(t) < 2 {
+				fail("the table of the function %q needs two rows at least (time value; time value)", name)
+			}
+			out[name] = map[string]any{"type": "table", "t": t, "v": v}
+		case "harmonic":
+			out[name] = map[string]any{"type": "harmonic", "frequency": number(f, "frequency", 1), "phase": number(f, "phase", 0)}
+		case "step":
+			out[name] = map[string]any{"type": "step", "t0": number(f, "t0", 0)}
+		case "ramp":
+			out[name] = map[string]any{"type": "ramp", "t0": number(f, "t0", 0), "t1": number(f, "t1", 1)}
+		default:
+			fail("the function %q has the type %q", name, kind)
+		}
+	}
+	if len(out) > 0 {
+		b.model["functions"] = out
+	}
+}
+
+func (b *builder) analysis() {
+	a := b.tree.find("container", "analysis")
+	kind := or(a.value("type"), "static")
+	out := map[string]any{"type": kind}
+	set := func(key string, def float64) {
+		if v := a.value(key); v != "" {
+			if x := number(a, key, def); x != def {
+				out[key] = x
+			}
+		}
+	}
+	integer := func(key string) {
+		if v := number(a, key, 0); v > 0 {
+			out[key] = int(v)
+		}
+	}
+	structural := b.problem == "structural"
+	if structural {
+		integer("frameDivisions")
+		if flag(a, "shearDeformation") {
+			out["shearDeformation"] = true
+		}
+	}
+	switch kind {
+	case "static":
+		if structural && a.value("geometry") == "nonlinear" {
+			out["geometry"] = "nonlinear"
+			integer("increments")
+			if a.value("control") == "arcLength" {
+				out["control"] = "arcLength"
+			}
+		}
+	case "modal", "buckling":
+		integer("modes")
+		if kind == "modal" && a.value("mass") == "lumped" {
+			out["mass"] = "lumped"
+		}
+	case "transient", "thermalTransient", "thermomechanical":
+		dt, steps := number(a, "dt", 0), number(a, "steps", 0)
+		if dt <= 0 || steps < 1 {
+			fail("a %s analysis needs a time step dt > 0 and steps ≥ 1", kind)
+		}
+		out["dt"], out["steps"] = dt, int(steps)
+		switch kind {
+		case "transient":
+			if a.value("geometry") == "nonlinear" {
+				out["geometry"] = "nonlinear"
+			}
+			if a.value("method") == "modal" {
+				out["method"] = "modal"
+				integer("modes")
+			}
+			if a.value("mass") == "lumped" {
+				out["mass"] = "lumped"
+			}
+			b.damping(a, out)
+		default:
+			out["T0"] = number(a, "T0", 20)
+			set("theta", 1)
+			if kind == "thermomechanical" {
+				out["Tref"] = number(a, "Tref", 20)
+				if a.value("mechanics") == "dynamic" {
+					out["mechanics"] = "dynamic"
+				}
+			}
+		}
+		every := max(1, int(number(a, "results_every", 0)))
+		if number(a, "results_every", 0) <= 0 {
+			every = max(1, int(steps)/20) // twenty states
+		}
+		var times []float64
+		for k := every; k <= int(steps); k += every {
+			times = append(times, round(float64(k)*dt))
+		}
+		b.model["output"] = map[string]any{"fields": times}
+	default:
+		fail("the analysis %q cannot be calculated from GiD", kind)
+	}
+	if c := a.value("combination"); c != "" && kind == "static" {
+		out["combination"] = c
+	}
+	b.model["analysis"] = out
+}
+
+func (b *builder) damping(a *Node, out map[string]any) {
+	switch a.value("damping") {
+	case "ratio":
+		out["damping"] = map[string]any{"ratio": number(a, "ratio", 0.02)}
+	case "rayleigh":
+		out["damping"] = map[string]any{"rayleigh": map[string]any{"f1": number(a, "f1", 1), "xi1": number(a, "xi1", 0.02),
+			"f2": number(a, "f2", 10), "xi2": number(a, "xi2", 0.02)}}
+	}
+}
+
+// round takes the noise of k·dt away (0.30000000000000004 → 0.3).
+func round(t float64) float64 {
+	r, _ := strconv.ParseFloat(strconv.FormatFloat(t, 'g', 12, 64), 64)
+	if math.IsNaN(r) {
+		return t
+	}
+	return r
+}
+
+func (b *builder) run() Run {
+	r := b.tree.find("container", "run")
+	if r == nil {
+		return Run{}
+	}
+	return Run{MaxMemoryMB: int(number(r, "max_memory", 0)), TimeoutMin: number(r, "timeout", 0), ResultsSet: flag(r, "results_set")}
+}

@@ -1,0 +1,383 @@
+package gidmodel
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"math"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/osi4iot/fem_go_lib/fem"
+)
+
+// spd is the data tree of the problemtype, as GiD has it before conditions are given.
+func spd(t *testing.T) *Node {
+	t.Helper()
+	f, err := os.Open("../gid/femgo.gid/femgo.spd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	tree, err := ReadTree(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tree
+}
+
+// assign gives a condition to a group, as CustomLib does: a group inside the condition with a copy of its values.
+func assign(t *testing.T, tree *Node, condition, group string, values map[string]string) {
+	t.Helper()
+	c := tree.find("condition", condition)
+	if c == nil {
+		t.Fatalf("no condition %s in the spd", condition)
+	}
+	g := &Node{Tag: "group", Attrs: map[string]string{"n": group}}
+	for _, v := range c.Children {
+		if v.Tag != "value" {
+			continue
+		}
+		copied := &Node{Tag: "value", Attrs: map[string]string{}}
+		for k, a := range v.Attrs {
+			copied.Attrs[k] = a
+		}
+		if nv, ok := values[v.Attrs["n"]]; ok {
+			copied.Attrs["v"] = nv
+			delete(values, v.Attrs["n"])
+		}
+		g.Children = append(g.Children, copied)
+	}
+	for k := range values {
+		t.Fatalf("the condition %s has no value %s", condition, k)
+	}
+	c.Children = append(c.Children, g)
+}
+
+// set changes values of a container (or a blockdata, by "kind/name").
+func set(t *testing.T, tree *Node, where string, values map[string]string) {
+	t.Helper()
+	var n *Node
+	if kind, name, ok := strings.Cut(where, "/"); ok {
+		for _, b := range tree.all("blockdata", kind) {
+			if b.Attrs["name"] == name {
+				n = b
+			}
+		}
+	} else {
+		n = tree.find("container", where)
+	}
+	if n == nil {
+		t.Fatalf("no %s in the spd", where)
+	}
+	for k, v := range values {
+		found := false
+		for _, c := range n.Children {
+			if c.Tag == "value" && c.Attrs["n"] == k {
+				c.Attrs["v"], found = v, true
+			}
+		}
+		if !found {
+			t.Fatalf("%s has no value %s", where, k)
+		}
+	}
+}
+
+// copyBlock adds a blockdata like another one, with another name, as the button Copy of CustomLib.
+func copyBlock(t *testing.T, tree *Node, kind, from, name string, values map[string]string) {
+	t.Helper()
+	for _, parent := range append([]*Node{tree}, tree.all("container", "")...) {
+		for _, b := range parent.Children {
+			if b.Tag == "blockdata" && b.Attrs["n"] == kind && b.Attrs["name"] == from {
+				c := &Node{Tag: "blockdata", Attrs: map[string]string{"n": kind, "name": name}}
+				for _, v := range b.Children {
+					c.Children = append(c.Children, &Node{Tag: v.Tag, Attrs: map[string]string{"n": v.Attrs["n"], "v": v.Attrs["v"]}})
+				}
+				parent.Children = append(parent.Children, c)
+				set(t, tree, kind+"/"+name, values)
+				return
+			}
+		}
+	}
+	t.Fatalf("no %s %s", kind, from)
+}
+
+func mesh(t *testing.T, text string) *Mesh {
+	t.Helper()
+	m, err := ReadMesh(strings.NewReader(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func solve(t *testing.T, m *Mesh, tree *Node) (map[string]any, *fem.Result) {
+	t.Helper()
+	model, _, warnings, err := Model(m, tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range warnings {
+		t.Log("warning:", w)
+	}
+	data, err := json.Marshal(model)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fm, err := fem.ParseJSON(data)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, data)
+	}
+	r, err := fem.Solve(context.Background(), fm, fem.Options{})
+	if err != nil {
+		t.Fatalf("%v\n%s", err, data)
+	}
+	return model, r
+}
+
+// A portal frame of three lines in 3D (each line one element, GiD numbers them as it likes) with its supports, a
+// horizontal load in the case W, the weight in G and a combination.
+const portal = `femgo-gid 1
+nodes
+1 0 0 0
+2 0 0 3
+3 4 0 3
+4 4 0 0
+7 9 9 9
+end nodes
+elements
+11 Linear 2 1 2
+12 Linear 2 2 3
+13 Linear 2 4 3
+end elements
+group Columns
+nodes 1 2 3 4
+elements 11 13
+end group
+group Beam
+nodes 2 3
+elements 12
+end group
+group {Base supports}
+nodes 1 4 7
+elements
+end group
+group Top
+nodes 2
+elements
+end group
+`
+
+func TestPortal(t *testing.T) {
+	tree := spd(t)
+	assign(t, tree, "bars", "Columns", map[string]string{"section": "IPE 200"})
+	assign(t, tree, "bars", "Beam", map[string]string{"section": "Rectangle 0.3x0.5", "material": "Concrete", "release_end": "hinge"})
+	assign(t, tree, "supports", "Base supports", map[string]string{"fix_rx": "1", "fix_ry": "1", "fix_rz": "1"})
+	assign(t, tree, "point_loads", "Top", map[string]string{"fx": "1e4", "case": "W"})
+	set(t, tree, "gravity", map[string]string{"active": "1", "case": "G"})
+	copyBlock(t, tree, "case", "G", "W", map[string]string{"type": "variable"})
+	set(t, tree, "combination/Combination 1", map[string]string{"active": "1", "factors": "G: 1.35, W: 1.5"})
+	model, r := solve(t, mesh(t, portal), tree)
+
+	if s := fmt.Sprint(model["sets"]); s != "map[Base supports:[0 3] Top:[1]]" {
+		t.Errorf("sets %s", s) // node 7 is in no element
+	}
+	if s := fmt.Sprint(model["elementSets"]); s != "map[Beam:[1] Columns:[0 2]]" {
+		t.Errorf("element sets %s", s)
+	}
+	if s := fmt.Sprint(model["supports"]); s != "[map[fix:fixed nodes:Base supports]]" {
+		t.Errorf("supports %s", s)
+	}
+	if s := fmt.Sprint(model["materials"]); s != "map[Concrete:C25/30 Steel:S275]" {
+		t.Errorf("materials %s", s)
+	}
+	if r.Combination == nil || *r.Combination != "Combination 1" {
+		t.Fatalf("combination %v", r.Combination)
+	}
+	// the reactions take the load of the combination
+	if fx := r.Summary.Reactions["fx"]; math.Abs(fx+1.5e4) > 1 {
+		t.Errorf("Σ reactions fx %g, want -1.5e4", fx)
+	}
+	if fz := r.Summary.Reactions["fz"]; fz <= 0 {
+		t.Errorf("Σ reactions fz %g: the weight", fz)
+	}
+}
+
+// A 2D plate of quadrilaterals with a pressure on its right edge, and the 2D continuum in a 3D model refused.
+func TestPlane(t *testing.T) {
+	m := mesh(t, `femgo-gid 1
+nodes
+1 0 0 0
+2 1 0 0
+3 2 0 0
+4 0 1 0
+5 1 1 0
+6 2 1 0
+end nodes
+elements
+1 Quadrilateral 4 1 2 5 4
+2 Quadrilateral 4 2 3 6 5
+end elements
+group Plate
+nodes 1 2 3 4 5 6
+elements 1 2
+end group
+group Left
+nodes 1 4
+end group
+group Right
+nodes 3 6
+end group
+`)
+	tree := spd(t)
+	assign(t, tree, "plane", "Plate", map[string]string{"thickness": "0.1"})
+	assign(t, tree, "supports", "Left", nil)
+	assign(t, tree, "boundary_loads", "Right", map[string]string{"qx": "1e6"})
+	if _, _, _, err := Model(m, tree); err == nil || !strings.Contains(err.Error(), "2D models") {
+		t.Fatalf("a 2D continuum in 3D: %v", err)
+	}
+	set(t, tree, "general", map[string]string{"dimension": "2D"})
+	model, r := solve(t, m, tree)
+	if model["elemType"] != "QU04" || model["planeType"] != "planeStress" {
+		t.Errorf("elemType %v, planeType %v", model["elemType"], model["planeType"])
+	}
+	// on an edge qx is per unit length (the thickness in it): 1e6 N/m × 1 m
+	if fx := r.Summary.Reactions["fx"]; math.Abs(fx+1e6) > 1 {
+		t.Errorf("Σ reactions fx %g", fx)
+	}
+}
+
+// Shells: triangles only; the modes of a plate.
+func TestShellModes(t *testing.T) {
+	m := mesh(t, `femgo-gid 1
+nodes
+1 0 0 0
+2 1 0 0
+3 1 1 0
+4 0 1 0
+end nodes
+elements
+1 Quadrilateral 4 1 2 3 4
+end elements
+group Slab
+nodes 1 2 3 4
+elements 1
+end group
+group Edge
+nodes 1 4
+end group
+`)
+	tree := spd(t)
+	assign(t, tree, "shells", "Slab", nil)
+	assign(t, tree, "supports", "Edge", map[string]string{"fix_rx": "1", "fix_ry": "1", "fix_rz": "1"})
+	if _, _, _, err := Model(m, tree); err == nil || !strings.Contains(err.Error(), "linear triangles") {
+		t.Fatalf("shells of quadrilaterals: %v", err)
+	}
+	m = mesh(t, `femgo-gid 1
+nodes
+1 0 0 0
+2 1 0 0
+3 1 1 0
+4 0 1 0
+end nodes
+elements
+1 Triangle 3 1 2 3
+2 Triangle 3 1 3 4
+end elements
+group Slab
+nodes 1 2 3 4
+elements 1 2
+end group
+group Edge
+nodes 1 4
+end group
+`)
+	set(t, tree, "analysis", map[string]string{"type": "modal", "modes": "3"})
+	_, r := solve(t, m, tree)
+	if len(r.Modes) != 3 || r.Modes[0].F <= 0 {
+		t.Errorf("modes %v", len(r.Modes))
+	}
+}
+
+// A transient of a cantilever with a load that grows by a time function: its states every 10 steps.
+func TestTransient(t *testing.T) {
+	m := mesh(t, `femgo-gid 1
+nodes
+1 0 0 0
+2 2 0 0
+end nodes
+elements
+1 Linear 2 1 2
+end elements
+group Bar
+nodes 1 2
+elements 1
+end group
+group Root
+nodes 1
+end group
+group Tip
+nodes 2
+end group
+`)
+	tree := spd(t)
+	set(t, tree, "general", map[string]string{"dimension": "2D"})
+	assign(t, tree, "bars", "Bar", nil)
+	assign(t, tree, "supports", "Root", map[string]string{"fix_rz": "1"})
+	assign(t, tree, "point_loads", "Tip", map[string]string{"fy": "-100", "function": "ramp"})
+	set(t, tree, "analysis", map[string]string{"type": "transient", "dt": "0.01", "steps": "50", "results_every": "10"})
+	model, r := solve(t, m, tree)
+	if s := fmt.Sprint(model["output"]); s != "map[fields:[0.1 0.2 0.3 0.4 0.5]]" {
+		t.Errorf("output %s", s)
+	}
+	if s := fmt.Sprint(model["functions"]); s != "map[ramp:map[t0:0 t1:1 type:ramp]]" {
+		t.Errorf("functions %s", s)
+	}
+	if len(r.Snapshots) != 5 {
+		t.Errorf("%d snapshots", len(r.Snapshots))
+	}
+}
+
+// What the problemtype gets wrong is said.
+func TestErrors(t *testing.T) {
+	m := mesh(t, portal)
+	for _, c := range []struct {
+		name string
+		edit func(*Node)
+		want string
+	}{
+		{"no properties", func(*Node) {}, "no element has properties"},
+		{"unknown case", func(tree *Node) {
+			assign(t, tree, "bars", "Columns", nil)
+			assign(t, tree, "point_loads", "Top", map[string]string{"fx": "1", "case": "Q"})
+		}, `load case "Q"`},
+		{"group not meshed", func(tree *Node) {
+			assign(t, tree, "bars", "Columns", nil)
+			assign(t, tree, "supports", "Missing", nil)
+		}, "generate the mesh again"},
+		{"bad number", func(tree *Node) {
+			assign(t, tree, "bars", "Columns", map[string]string{"divisions": "four"})
+		}, "not a number"},
+	} {
+		tree := spd(t)
+		c.edit(tree)
+		if _, _, _, err := Model(m, tree); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", c.name, err, c.want)
+		}
+	}
+	if _, err := ReadMesh(strings.NewReader("nodes\n")); err == nil {
+		t.Error("a file that is not of the problemtype")
+	}
+	if _, err := ReadMesh(strings.NewReader("femgo-gid 1\nelements\n1 Linear 3 1 2\nend elements\n")); err == nil {
+		t.Error("an element with fewer nodes than it says")
+	}
+}
+
+func TestTclWord(t *testing.T) {
+	for in, want := range map[string]string{"Columns": "Columns", "{Base supports}": "Base supports", `a\ b`: "a b", `"x y"`: "x y"} {
+		if got, err := tclWord(in); err != nil || got != want {
+			t.Errorf("%s: %q %v", in, got, err)
+		}
+	}
+}

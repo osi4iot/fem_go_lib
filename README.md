@@ -13,6 +13,7 @@ It is the solver of the [OSI4IOT](https://github.com/osi4iot/osi4iot) platform, 
 | Package | What it has |
 |---|---|
 | [`fem`](fem) | the model (JSON), its validation, the elements, materials and analyses, the results, the structure of a 3D scene (`FromScene`), and the files of the postprocess of GiD (`WriteGiD`) |
+| [`gidmodel`](gidmodel) | the model of `fem` from the mesh, the groups and the data tree that the problemtype of GiD writes |
 | [`results`](results) | sets of FEM results as Parquet files with a `manifest.json` (format 3): written from the results of `fem` (`ToViewer`), from the files of GiD (`.post.msh` and `.post.res`, also several meshes of bars, shells and solids in one model) or checked when another program wrote them; their content (load cases, modes, histories, sequences, spectra, combinations) and the variables of the states computed together, with the values between them interpolated |
 
 The format of the sets is described in Spanish in
@@ -42,6 +43,9 @@ Files ▸ Open in its postprocess (and `results.ProcessGiDFiles` reads back):
 
 `femgo run -gid` writes them beside the other results.
 
+The problemtype [`gid/femgo.gid`](gid) prepares the models in GiD and calculates them with `femgo gid` (Windows,
+Linux and macOS): see [gid/README.md](gid/README.md). [`gidmodel`](gidmodel) makes the model from what it writes.
+
 ## Command line: `femgo`
 
 ```
@@ -51,6 +55,7 @@ femgo check model.json          # validate the model and estimate its size, with
 femgo run model.json            # solve it and write its results in model_results/
 femgo run -o out -force -timeout 30m -max-memory 8192 -viewer options.json model.json
 femgo run -gid model.json       # also model.post.msh and model.post.res, for the postprocess of GiD
+femgo gid folder/project        # what the problemtype of GiD wrote: the model, solved, back to GiD
 ```
 
 `run` writes, in the folder of the results:

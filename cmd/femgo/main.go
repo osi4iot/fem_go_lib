@@ -3,6 +3,7 @@
 //
 //	femgo run [options] model.json      solve the model and write its results
 //	femgo check [options] model.json    validate the model and estimate its size, without solving it
+//	femgo gid [options] folder/project  calculate what the problemtype femgo of GiD wrote (gid/femgo.gid)
 //	femgo version
 //
 // The exit status is 0 when it went well, 1 when the model is wrong or could not be solved, and 2 for a wrong command.
@@ -32,9 +33,10 @@ const usage = `femgo solves finite element models (github.com/osi4iot/fem_go_lib
 Usage:
   femgo run [options] model.json      solve the model and write its results
   femgo check [options] model.json    validate the model and estimate its size, without solving it
+  femgo gid [options] folder/project  calculate what the problemtype femgo of GiD wrote (gid/femgo.gid)
   femgo version
 
-Run "femgo run -h" or "femgo check -h" for their options.
+Run "femgo run -h", "femgo check -h" or "femgo gid -h" for their options.
 `
 
 // The files that run writes in its folder, besides the folder of the set.
@@ -64,6 +66,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = runCommand(args[1:], stdout, stderr)
 	case "check":
 		err = checkCommand(args[1:], stdout, stderr)
+	case "gid":
+		err = gidCommand(args[1:], stdout, stderr)
 	case "version":
 		fmt.Fprintln(stdout, "femgo", version())
 		fmt.Fprintln(stdout, "solvers:", fem.DirectSolvers())
