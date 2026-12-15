@@ -198,7 +198,7 @@ func (s *system) newThermalRun(ctx context.Context) (*thermalRun, error) {
 	}
 	r.k = s.k
 	s.assembleInto(r.k, s.pieces)
-	r.c = newSkyline[float64](r.k.first)
+	r.c = likeOf[float64](r.k)
 	s.assembleInto(r.c, r.capacity)
 	index := map[[2]int]int{}
 	for which, list := range [][]*piece{s.pieces, r.capacity} {

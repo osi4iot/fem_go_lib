@@ -36,7 +36,7 @@ func (s *system) buckling(ctx context.Context, opt Options) (*Result, error) {
 	}
 	s.staticRHS() // K
 	localMatrix(s.skew, s.k, true)
-	kgF, kgV := newSkyline[float64](s.k.first), newSkyline[float64](s.k.first)
+	kgF, kgV := likeOf[float64](s.k), likeOf[float64](s.k)
 	fixed := false
 	for i := range m.cases {
 		m.loadCase(i)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"math/cmplx"
+	"slices"
 )
 
 type scalar interface{ float64 | complex128 }
@@ -20,12 +21,19 @@ func modulus[T scalar](x T) float64 {
 }
 
 // skyline is a symmetric matrix (not Hermitian when complex) stored by columns,
-// each from its first non-zero row down to the diagonal.
+// each from its first non-zero row down to the diagonal; or, sparse, by the
+// entries of each column that may not be zero (rows), when a direct solver
+// factorises it (mumps_direct.go): the profile of a mesh of solids is mostly
+// zeros. Sparse, first is still the profile (for the estimates and for the code
+// that needs it, which turns the matrix into a profile: toProfile).
 type skyline[T scalar] struct {
 	n     int
 	first []int // first stored row of each column
 	start []int // position in v of the first stored row
 	v     []T
+	// rows, in a sparse matrix: those of column j are rows[start[j]:start[j+1]],
+	// ascending, the last j. nil in a profile.
+	rows []int32
 	// direct: factorised by a sparse direct solver (mumps.go, with -tags mumps), which keeps the factors; v is still
 	// the matrix then.
 	direct *directState
@@ -45,13 +53,97 @@ func newSkyline[T scalar](first []int) *skyline[T] {
 	return s
 }
 
-// column returns the stored part of column j, from row first[j] to the diagonal.
+// newSparse is a sparse matrix of zeros: rows of the columns from start, profile first.
+func newSparse[T scalar](first, start []int, rows []int32) *skyline[T] {
+	return &skyline[T]{n: len(first), first: first, start: start, rows: rows, v: make([]T, len(rows))}
+}
+
+// likeOf is a matrix of zeros stored as s is.
+func likeOf[T, U scalar](s *skyline[U]) *skyline[T] {
+	return &skyline[T]{n: s.n, first: s.first, start: s.start, rows: s.rows, v: make([]T, len(s.v))}
+}
+
+// sameLayout tells whether a and b store their entries at the same places.
+func sameLayout[T, U scalar](a *skyline[T], b *skyline[U]) bool {
+	return a.n == b.n && len(a.v) == len(b.v) && (a.rows == nil) == (b.rows == nil) &&
+		(a.rows == nil || slices.Equal(a.rows, b.rows))
+}
+
+// copyFrom puts the values of from in s, which has its rows and columns; stored
+// alike (one of them may have become a profile).
+func (s *skyline[T]) copyFrom(from *skyline[T]) {
+	if !sameLayout(s, from) {
+		s.toProfile()
+		from.toProfile()
+	}
+	copy(s.v, from.v)
+}
+
+// toProfile stores a sparse matrix as a profile; nothing in a profile.
+func (s *skyline[T]) toProfile() {
+	if s.rows == nil {
+		return
+	}
+	p := newSkyline[T](s.first)
+	for j := range s.n {
+		for k := s.start[j]; k < s.start[j+1]; k++ {
+			p.v[p.start[j]+int(s.rows[k])-s.first[j]] = s.v[k]
+		}
+	}
+	s.start, s.v, s.rows = p.start, p.v, nil
+}
+
+// column returns the stored part of column j: from row first[j] to the diagonal,
+// or, sparse, the values of its rows (colRows).
 func (s *skyline[T]) column(j int) []T { return s.v[s.start[j]:s.start[j+1]] }
 
-// add accumulates on the entry (i, j), which must be inside the profile.
+// colRows are the rows of the stored part of column j: nil in a profile, where
+// they are first[j], first[j]+1… j.
+func (s *skyline[T]) colRows(j int) []int32 {
+	if s.rows == nil {
+		return nil
+	}
+	return s.rows[s.start[j]:s.start[j+1]]
+}
+
+// row is the row of the k-th value of column j.
+func (s *skyline[T]) row(j, k int) int {
+	if s.rows == nil {
+		return s.first[j] + k
+	}
+	return int(s.rows[s.start[j]+k])
+}
+
+// ref is the place of the entry (i, j), nil when it is not stored (it is zero).
+func (s *skyline[T]) ref(i, j int) *T {
+	if i > j {
+		i, j = j, i
+	}
+	if s.rows == nil {
+		if i < s.first[j] {
+			return nil
+		}
+		return &s.v[s.start[j]+i-s.first[j]]
+	}
+	rows := s.rows[s.start[j]:s.start[j+1]]
+	if k, ok := slices.BinarySearch(rows, int32(i)); ok {
+		return &s.v[s.start[j]+k]
+	}
+	return nil
+}
+
+// add accumulates on the entry (i, j), which must be inside the profile. A
+// sparse matrix without it becomes a profile.
 func (s *skyline[T]) add(i, j int, x T) {
 	if i > j {
 		i, j = j, i
+	}
+	if s.rows != nil {
+		if p := s.ref(i, j); p != nil {
+			*p += x
+			return
+		}
+		s.toProfile()
 	}
 	s.v[s.start[j]+i-s.first[j]] += x
 }
@@ -69,11 +161,20 @@ func (s *skyline[T]) clone() *skyline[T] {
 func (s *skyline[T]) mul(x []T) []T {
 	y := make([]T, s.n)
 	for j := 0; j < s.n; j++ {
-		col, f := s.column(j), s.first[j]
+		col := s.column(j)
 		var sum T
-		for k, a := range col[:len(col)-1] {
-			y[f+k] += a * x[j]
-			sum += a * x[f+k]
+		if rows := s.colRows(j); rows != nil {
+			for k, a := range col[:len(col)-1] {
+				i := rows[k]
+				y[i] += a * x[j]
+				sum += a * x[i]
+			}
+		} else {
+			f := s.first[j]
+			for k, a := range col[:len(col)-1] {
+				y[f+k] += a * x[j]
+				sum += a * x[f+k]
+			}
 		}
 		y[j] += sum + col[len(col)-1]*x[j]
 	}
@@ -96,11 +197,10 @@ const pivotTol = 1e-12
 // instead, when the library has it: v keeps the matrix and MUMPS the factors,
 // which solve uses all the same.
 func (s *skyline[T]) factorise(ctx context.Context) (negative int, err error) {
-	if r, ok := any(s).(*skyline[float64]); ok {
-		if negative, done, err := factoriseDirect(r, ctx); done {
-			return negative, err
-		}
+	if negative, done, err := factoriseDirect(s, ctx); done {
+		return negative, err
 	}
+	s.toProfile()
 	for j := 0; j < s.n; j++ {
 		if j%64 == 0 && ctx.Err() != nil {
 			return 0, ctx.Err()
@@ -141,7 +241,7 @@ func (s *skyline[T]) factorise(ctx context.Context) (negative int, err error) {
 // solve overwrites b with the solution; the matrix must be factorised.
 func (s *skyline[T]) solve(b []T) {
 	if s.direct != nil {
-		s.direct.solve(any(s).(*skyline[float64]), any(b).([]float64))
+		directSolveAll(s, [][]T{b})
 		return
 	}
 	for j := 0; j < s.n; j++ {
@@ -175,7 +275,7 @@ func solverFor(first []int) string {
 // direct solver takes them together.
 func (s *skyline[T]) solveAll(bs [][]T) {
 	if s.direct != nil && len(bs) > 1 {
-		s.direct.solveAll(any(s).(*skyline[float64]), any(bs).([][]float64))
+		directSolveAll(s, bs)
 		return
 	}
 	for _, b := range bs {
@@ -196,10 +296,9 @@ type compressed struct {
 func compress(s *skyline[float64]) *compressed {
 	c := &compressed{n: s.n, start: make([]int, s.n+1)}
 	for j := range s.n {
-		f := s.first[j]
 		for k, x := range s.column(j) {
 			if x != 0 {
-				c.row, c.v = append(c.row, int32(f+k)), append(c.v, x)
+				c.row, c.v = append(c.row, int32(s.row(j, k))), append(c.v, x)
 			}
 		}
 		c.start[j+1] = len(c.v)

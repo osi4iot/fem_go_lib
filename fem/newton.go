@@ -122,6 +122,9 @@ type nlSolver struct {
 	// and lets the next ones be longer (the cap doubles, up to 32 times maxStep), and one that does not go down the
 	// energy (nlDescent) is never taken: mu grows until it does
 	downhill bool
+	// inertia: the negative pivots of a tangent that is not symmetric are counted (the stability of the path), which
+	// only the L·U of the skyline gives
+	inertia bool
 	// watchdog: a plain Newton step that the line search rejects gets a chance with a few more (watch)
 	watchdog bool
 	// predictor: each load step starts along the tangent of the last equilibrium (predict), for a problem with
@@ -345,6 +348,7 @@ func (ns *nlSolver) widen(p nlProblem) {
 	if need == nil {
 		return
 	}
+	ns.k.toProfile()
 	first, wider := make([]int, len(need)), false
 	for j, f := range need {
 		first[j] = min(f, ns.k.first[j])
@@ -427,7 +431,7 @@ func (ns *nlSolver) newton(ctx context.Context, p nlProblem, lambda float64, con
 				if !slices.Equal(ns.k.first, k0.first) { // the watchdog fitted the profile to another contact
 					ns.first, ns.k, ns.lu = k0.first, newSkyline[float64](k0.first), nil
 				}
-				copy(ns.k.v, k0.v)
+				ns.k.copyFrom(k0)
 			}
 			for j := 0; j < ns.n; j++ {
 				if ns.scaled {
@@ -587,6 +591,7 @@ func (a *luSkyline) ordered(place []int) *luSkyline {
 func (ns *nlSolver) factorise(ctx context.Context, p nlProblem) (linSolver, int, error) {
 	if sk, ok := p.(nlSkewed); ok && sk.skewed() {
 		ns.widen(p)
+		ns.k.toProfile() // the L·U is a profile, of the same places
 		if ns.lu == nil {
 			ns.lu = newLUSkyline(ns.k.first)
 		}
@@ -602,12 +607,13 @@ func (ns *nlSolver) factorise(ctx context.Context, p nlProblem) (linSolver, int,
 				return &orderedSolver{lu, place}, 0, nil
 			}
 		}
+		ns.lu.exact = ns.inertia || ns.downhill
 		if err := ns.lu.factorise(ctx); err != nil {
 			return nil, 0, err
 		}
 		neg := 0
 		for j := range ns.n {
-			if ns.lu.u[ns.lu.start[j+1]-1] < 0 {
+			if ns.lu.direct == nil && ns.lu.u[ns.lu.start[j+1]-1] < 0 { // (MUMPS does not count them: not asked)
 				neg++
 			}
 		}

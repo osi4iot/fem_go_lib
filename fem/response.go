@@ -506,13 +506,25 @@ func (s *system) harmonic(ctx context.Context) (*Result, error) {
 		if err != nil {
 			return nil, err
 		}
+		// one matrix for all the frequencies: MUMPS keeps its analysis, and the matrix (no copy is needed for the
+		// residual)
+		var a *skyline[complex128]
 		solve = func(w float64) ([]complex128, error) {
-			a := newSkyline[complex128](r.k.first)
+			if !sameLayout(r.k, r.m) {
+				r.k.toProfile()
+				r.m.toProfile()
+			}
+			if a == nil || !sameLayout(a, r.k) {
+				a = likeOf[complex128](r.k)
+			}
 			ck, cm := complex(1, w*ray.Beta), complex(-w*w, w*ray.Alpha)
 			for i := range a.v {
 				a.v[i] = ck*complex(r.k.v[i], 0) + cm*complex(r.m.v[i], 0)
 			}
-			keep := a.clone()
+			keep := a
+			if solverFor(a.first) == "skyline" {
+				keep = a.clone()
+			}
 			var pivot *pivotError
 			if _, err := a.factorise(ctx); errors.As(err, &pivot) {
 				return nil, resonance(w)

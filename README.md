@@ -47,7 +47,8 @@ Linux, Windows and macOS (`GOOS=windows go build ./cmd/femgo`).
 ## MUMPS (optional)
 
 By default the equations are solved by a skyline (L·D·Lᵀ in the profile, pure Go). Built with `-tags mumps`, the large
-ones are factorised by [MUMPS](https://mumps-solver.org) (sequential, with CGO), much faster on meshes of solids:
+ones are factorised by [MUMPS](https://mumps-solver.org) (sequential, with CGO), much faster on meshes of solids, and
+their matrices are kept sparse, without the zeros of the profile:
 
 | Model | Equations | Skyline | MUMPS |
 |---|---|---|---|
@@ -56,6 +57,8 @@ ones are factorised by [MUMPS](https://mumps-solver.org) (sequential, with CGO),
 | HEXA8 40×40×40, factorisation | 201 720 | (some 3·10¹² operations) | 16 s, 3.4 GB |
 | HEXA8 26×26×26, static (`femgo run`) | 59 049 | 76 s | 6.5 s |
 | HEXA8 20×20×20, 10 modes (`femgo run`) | 26 460 | 50 s | 9.7 s |
+| HEXA8 40×40×40, static (`femgo run`) | 201 720 | (7.8 GB of profile) | 25 s, 4.8 GB |
+| HEXA8 50×50×50, static (`femgo run`) | 390 150 | (23 GB of profile) | 70 s, 11.5 GB |
 
 ```
 sudo apt install libmumps-seq-dev libopenblas-dev      # Debian, Ubuntu
@@ -65,16 +68,25 @@ femgo version                                          # solvers: skyline, MUMPS
 
 - A matrix is factorised by MUMPS when the skyline would take `fem.MumpsMinWork` operations or more (10⁸ by default:
   some tenths of a second); the small ones stay in the skyline, whose cost is negligible.
-- It is the symmetric indefinite factorisation (L·D·Lᵀ with pivoting): it counts the negative pivots as the skyline does,
-  so the check of the modes (Sturm) and the stability of Newton are the same. Newton keeps the analysis (the ordering)
-  from one iteration to the next.
+- The symmetric matrices go by the indefinite factorisation (L·D·Lᵀ with pivoting): it counts the negative pivots as the
+  skyline does, so the check of the modes (Sturm) and the stability of Newton are the same. Newton keeps the analysis
+  (the ordering) from one iteration to the next, the harmonic analysis from one frequency to the next.
+- The complex ones (the direct harmonic analysis) by zmumps, complex symmetric.
+- The unsymmetric ones (the nonlinear conduction, the energy-conserving dynamics, the contact with friction, the
+  followers) by the unsymmetric L·U, except where Newton follows the stability of the path, which counts the negative
+  pivots of the tangent: only the L·U of the skyline, without pivoting, gives them.
+- Kept sparse, each matrix holds the entries of the nodes coupled (some 40 a row in a mesh of hexahedra, against
+  thousands in the profile); not with contact, which may couple any nodes of its surfaces. What needs the profile (a
+  mechanism diagnosed by the skyline, an entry outside those) turns the matrix into one, as it was before.
+- `femgo check` estimates the memory with the sparse matrices and the factors (some 0.6 of the profile, less in a thin
+  mesh); the operations it gives are those of the skyline.
 - The factors live in memory of C that the collector of Go does not see: they are freed when the matrix is factorised
   again or collected, and the oldest when all of them would take more than half the memory of the machine.
 - MUMPS is called by one goroutine at a time.
 - A model with a mechanism is reported as before (the same equation and message) when it is not too large; above that,
   MUMPS names one of the degrees of freedom of the mechanism.
-- The skyline still holds the matrix (the estimate of `femgo check` and `-max-memory` count it). The unsymmetric
-  matrices (followers, friction) and the complex ones (harmonic analysis) are still factorised by the skyline.
+- A large mesh gives a large result: `femgo run -max-values` (50 million numbers by default; `fem.Options.MaxValues`,
+  5 million by default in the library).
 - The MUMPS of Debian has neither METIS nor OpenMP: PORD orders the matrix. A MUMPS built with METIS and OpenMP would be
   faster still.
 

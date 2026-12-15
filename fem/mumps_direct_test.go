@@ -5,6 +5,7 @@ package fem
 import (
 	"context"
 	"math"
+	"strings"
 	"testing"
 )
 
@@ -76,4 +77,52 @@ func TestMumpsFactorsMadeAgain(t *testing.T) {
 			t.Error(r)
 		}
 	}
+}
+
+// The harmonic analysis by zmumps (complex symmetric): one analysis for all the frequencies, the same amplitudes and
+// phases as the skyline.
+func TestMumpsHarmonic(t *testing.T) {
+	model := strings.Replace(cantileverBrick(`{"type":"harmonic","method":"direct","frequencies":{"from":10,"to":200,"steps":8},
+		"damping":{"rayleigh":{"alpha":2,"beta":1e-5}}}`), `"loads":`,
+		`"output":{"history":[{"nodes":[0,40],"fields":["ux","uz"]}]},"loads":`, 1)
+	var r [2]*Result
+	withMumps(func(run int) {
+		a, f := mumpsAnalyses, mumpsFactorisations
+		r[run] = solveDyn(t, model)
+		if run == 0 {
+			if a, f = mumpsAnalyses-a, mumpsFactorisations-f; a != 1 || f != 9 {
+				t.Errorf("%d analyses for %d factorisations", a, f)
+			}
+		}
+	})
+	ux := r[1].History[0] // at nodes 0 (held) and 40; uz is round-off
+	if ux.Field != "ux" || len(r[1].Frequencies) != 9 || ux.Amplitude[8][1] == 0 {
+		t.Fatal(ux.Field, len(r[1].Frequencies))
+	}
+	for i := range r[1].Frequencies {
+		near(t, "amplitude", r[0].History[0].Amplitude[i][1], ux.Amplitude[i][1], 1e-9)
+		near(t, "phase", r[0].History[0].Phase[i][1], ux.Phase[i][1], 1e-9)
+	}
+}
+
+// Factorised by MUMPS, the matrices are kept sparse: far fewer values than the profile, and the same results.
+func TestMumpsSparse(t *testing.T) {
+	model := strings.NewReplacer(`"lz":4`, `"lz":1`, `"nx":2,"ny":2,"nz":8`, `"nx":6,"ny":6,"nz":6`).Replace(cantileverBrick(`{"type":"static"}`))
+	m, err := ParseJSON([]byte(model))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ux [2]float64
+	withMumps(func(run int) {
+		e, err := EstimateModel(m, Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := map[int]string{0: "MUMPS", 1: "skyline"}[run]; e.Solver != want || (run == 0) != (e.Entries < e.Profile/2) {
+			t.Errorf("%s: %d values of a profile of %d", e.Solver, e.Entries, e.Profile)
+		}
+		r := solve(t, model)
+		ux[run] = r.Nodes["ux"][len(r.Nodes["ux"])-1]
+	})
+	near(t, "ux", ux[0], ux[1], 1e-9)
 }

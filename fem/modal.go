@@ -42,7 +42,12 @@ func interrupted(err error) error {
 
 // combine returns a·A + b·B, of the same profile.
 func combine(a float64, x *skyline[float64], b float64, y *skyline[float64]) *skyline[float64] {
+	if !sameLayout(x, y) { // one of them became a profile
+		x.toProfile()
+		y.toProfile()
+	}
 	r := *x
+	r.direct = nil
 	r.v = make([]float64, len(x.v))
 	for i := range r.v {
 		r.v[i] = a*x.v[i] + b*y.v[i]
@@ -158,9 +163,10 @@ func denseModes(k, m *skyline[float64], shift float64) ([]eigenpair, error) {
 	for j := range n {
 		mc := m.column(j)
 		for i, v := range k.column(j) {
-			dk.SetSym(k.first[j]+i, j, v+shift*mc[i])
-			dm.Set(k.first[j]+i, j, mc[i])
-			dm.Set(j, k.first[j]+i, mc[i])
+			r := k.row(j, i)
+			dk.SetSym(r, j, v+shift*mc[i])
+			dm.Set(r, j, mc[i])
+			dm.Set(j, r, mc[i])
 		}
 	}
 	// K + σ·M = L·Lᵀ, and L⁻¹·M·L⁻ᵀ·z = μ·z with μ = 1/(λ+σ).
@@ -352,9 +358,9 @@ func subspace(ctx context.Context, fact, k, m *skyline[float64], y [][]float64, 
 func isRigid(k *skyline[float64], p *eigenpair) bool {
 	sum := 0.0
 	for j := 0; j < k.n; j++ {
-		col, f := k.column(j), k.first[j]
+		col := k.column(j)
 		for i, v := range col[:len(col)-1] {
-			sum += 2 * math.Abs(v*p.phi[f+i]*p.phi[j])
+			sum += 2 * math.Abs(v*p.phi[k.row(j, i)]*p.phi[j])
 		}
 		sum += col[len(col)-1] * sq(p.phi[j])
 	}

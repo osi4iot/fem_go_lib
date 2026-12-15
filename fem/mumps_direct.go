@@ -14,8 +14,9 @@ import (
 	"weak"
 )
 
-// The real matrices of MumpsMinWork or more are factorised by MUMPS: symmetric, also indefinite (L·D·Lᵀ with
-// pivoting, sym 2), which counts the negative pivots as the skyline does. The skyline keeps the matrix in v, and its
+// The matrices of MumpsMinWork or more are factorised by MUMPS: symmetric, also indefinite (L·D·Lᵀ with pivoting,
+// sym 2), real (dmumps), which counts the negative pivots as the skyline does, or complex symmetric (zmumps: the
+// harmonic analysis). The skyline keeps the matrix in v, and its
 // directState the factors that MUMPS holds in memory of C, which the collector of Go does not see:
 //   - a matrix factorised again (Newton) keeps the analysis while its entries not zero are among those that it
 //     analysed, which are the union of all it had (an entry may be exactly zero in one iteration and not in the
@@ -58,9 +59,11 @@ type directState struct {
 }
 
 type mumpsFactor struct {
-	m     *mumpsMatrix
-	mb    int // the memory that MUMPS took
-	owner weak.Pointer[skyline[float64]]
+	m  *mumpsMatrix
+	mb int // the memory that MUMPS took
+	// alive tells whether the matrix of the factors is still reachable; detach takes them from it
+	alive  func() bool
+	detach func()
 }
 
 // DirectSolvers names the solvers of linear systems that the library was built with.
@@ -78,7 +81,7 @@ func (d *directState) cloned() *directState {
 }
 
 // factoriseDirect factorises s with MUMPS if it is large enough (done); otherwise it frees the factors that s had.
-func factoriseDirect(s *skyline[float64], ctx context.Context) (negative int, done bool, err error) {
+func factoriseDirect[T scalar](s *skyline[T], ctx context.Context) (negative int, done bool, err error) {
 	big := s.n > 0 && work(s.first) >= MumpsMinWork
 	if !big && s.direct == nil {
 		return 0, false, nil
@@ -106,10 +109,10 @@ func factoriseDirect(s *skyline[float64], ctx context.Context) (negative int, do
 }
 
 // factoriseMumps factorises s, keeping its analysis when its entries not zero are where they were. Called with mumpsMu.
-func factoriseMumps(s *skyline[float64]) (int, error) {
+func factoriseMumps[T scalar](s *skyline[T]) (int, error) {
 	rows, cols, values := mumpsEntries(s)
 	for k, x := range values {
-		if math.IsNaN(x) || math.IsInf(x, 0) { // as the skyline, whose pivot it would make NaN (MUMPS would fail)
+		if m := modulus(x); math.IsNaN(m) || math.IsInf(m, 0) { // as the skyline, whose pivot it would make NaN (MUMPS would fail)
 			if s.direct != nil && s.direct.f != nil {
 				s.direct.f.release()
 			}
@@ -120,11 +123,12 @@ func factoriseMumps(s *skyline[float64]) (int, error) {
 	var f *mumpsFactor
 	if s.direct != nil && s.direct.f != nil {
 		old := s.direct.f.m
-		if r, c := old.pattern(); old.n == s.n && within(rows, cols, values, r, c, old.values()) {
+		key := symmetricKey(s.n)
+		if r, c := old.pattern(); old.n == s.n && within(rows, cols, values, r, c, mumpsValues[T](old)) {
 			f = s.direct.f
 		} else {
 			if old.n == s.n { // an entry not zero now that was before: keep the others where they were
-				rows, cols, values = union(rows, cols, values, r, c)
+				rows, cols, values = union(rows, cols, values, r, c, key)
 			}
 			s.direct.f.release()
 		}
@@ -135,8 +139,14 @@ func factoriseMumps(s *skyline[float64]) (int, error) {
 			rows[i]--
 			cols[i]--
 		}
-		m := newMumps(s.n, rows, cols, values, 2)
-		f = &mumpsFactor{m: m, owner: weak.Make(s)}
+		m := newMumpsOf(s.n, rows, cols, values, 2)
+		owner := weak.Make(s)
+		f = &mumpsFactor{m: m, alive: func() bool { return owner.Value() != nil }}
+		f.detach = func() {
+			if s := owner.Value(); s != nil && s.direct != nil && s.direct.f == f {
+				s.direct.f = nil
+			}
+		}
 		if mumpsOrdering == 4 && len(values) == s.n*(s.n+1)/2 {
 			m.icntl(7, 0) // PORD ends the program on a matrix without zeros; AMD
 		}
@@ -156,19 +166,10 @@ func factoriseMumps(s *skyline[float64]) (int, error) {
 		}, f)
 	}
 	f.used()
-	for try := 0; ; try++ {
-		mumpsFactorisations++
-		err := f.m.factorise()
-		// -9: the room for the delayed pivots was short; -8: the same, in the integer array
-		if e := f.m.infog(1); err != nil && (e == -9 || e == -8) && try < 4 {
-			f.m.icntl(14, 2*f.m.icntlOf(14)+20)
-			continue
-		} else if err != nil {
-			f.release()
-			s.direct = nil
-			return 0, err
-		}
-		break
+	if err := f.factoriseRetrying(); err != nil {
+		f.release()
+		s.direct = nil
+		return 0, err
 	}
 	if f.m.infog(28) > 0 {
 		eq := f.m.pivnul(0) - 1
@@ -179,30 +180,31 @@ func factoriseMumps(s *skyline[float64]) (int, error) {
 	f.mb, _ = f.m.memoryMB()
 	s.direct.f = f
 	f.evict()
+	if f.m.z != 0 {
+		return 0, nil // (the skyline counts the real pivots only)
+	}
 	return f.m.negative(), nil
 }
 
-// solve with the factors of MUMPS, factorising s again when they were freed.
-func (d *directState) solve(s *skyline[float64], b []float64) { d.solveAll(s, [][]float64{b}) }
-
-// solveAll solves for all of bs at once.
-func (d *directState) solveAll(s *skyline[float64], bs [][]float64) {
+// directSolveAll solves for all of bs at once with the factors of MUMPS, factorising s again when they were freed.
+func directSolveAll[T scalar](s *skyline[T], bs [][]T) {
 	mumpsMu.Lock()
 	defer mumpsMu.Unlock()
-	if d.f == nil || s.direct != d {
+	d := s.direct
+	if d.f == nil {
 		if _, err := factoriseMumps(s); err != nil { // it was factorised before: it cannot fail but by memory
 			panic(fmt.Sprintf("fem: MUMPS failed to factorise again a matrix it had factorised: %v", err))
 		}
 		d = s.direct
 	}
 	d.f.used()
-	if err := d.f.m.solveAll(bs); err != nil {
+	if err := mumpsSolveAll(d.f.m, bs); err != nil {
 		panic(fmt.Sprintf("fem: MUMPS failed to solve: %v", err))
 	}
 }
 
 // entries are those of the upper triangle that are not zero, and all of the diagonal, numbered from 1.
-func mumpsEntries(s *skyline[float64]) (rows, cols []int32, values []float64) {
+func mumpsEntries[T scalar](s *skyline[T]) (rows, cols []int32, values []T) {
 	nnz := 0
 	for _, x := range s.v {
 		if x != 0 {
@@ -210,21 +212,26 @@ func mumpsEntries(s *skyline[float64]) (rows, cols []int32, values []float64) {
 		}
 	}
 	nnz += s.n
-	rows, cols, values = make([]int32, 0, nnz), make([]int32, 0, nnz), make([]float64, 0, nnz)
+	rows, cols, values = make([]int32, 0, nnz), make([]int32, 0, nnz), make([]T, 0, nnz)
 	for j := range s.n {
-		col, f := s.column(j), s.first[j]
+		col := s.column(j)
 		for k, x := range col {
 			if x != 0 || k == len(col)-1 {
-				rows, cols, values = append(rows, int32(f+k+1)), append(cols, int32(j+1)), append(values, x)
+				rows, cols, values = append(rows, int32(s.row(j, k)+1)), append(cols, int32(j+1)), append(values, x)
 			}
 		}
 	}
 	return rows, cols, values
 }
 
+// symmetricKey orders the entries of a triangle by column, then row.
+func symmetricKey(n int) func(r, c int32) int64 {
+	return func(r, c int32) int64 { return int64(c)*int64(n+1) + int64(r) }
+}
+
 // within puts the entries (rows, cols, values) in the places of a pattern (r, c) where they all are, zero where
-// they are not, and tells whether they were. All of them are sorted by column, then row.
-func within(rows, cols []int32, values []float64, r, c []int32, to []float64) bool {
+// they are not, and tells whether they were. Both are in the same order (that of their key).
+func within[T scalar](rows, cols []int32, values []T, r, c []int32, to []T) bool {
 	k := 0
 	for i := range r {
 		if k < len(rows) && rows[k] == r[i] && cols[k] == c[i] {
@@ -238,9 +245,9 @@ func within(rows, cols []int32, values []float64, r, c []int32, to []float64) bo
 }
 
 // union are the entries and the places of a pattern (r, c) not among them, with zeros.
-func union(rows, cols []int32, values []float64, r, c []int32) (ur, uc []int32, uv []float64) {
-	less := func(i, j int) bool { return cols[i] < c[j] || (cols[i] == c[j] && rows[i] < r[j]) }
-	ur, uc, uv = make([]int32, 0, len(rows)+len(r)/8), make([]int32, 0, len(rows)+len(r)/8), make([]float64, 0, len(rows)+len(r)/8)
+func union[T scalar](rows, cols []int32, values []T, r, c []int32, key func(r, c int32) int64) (ur, uc []int32, uv []T) {
+	less := func(i, j int) bool { return key(rows[i], cols[i]) < key(r[j], c[j]) }
+	ur, uc, uv = make([]int32, 0, len(rows)+len(r)/8), make([]int32, 0, len(rows)+len(r)/8), make([]T, 0, len(rows)+len(r)/8)
 	i, j := 0, 0
 	for i < len(rows) || j < len(r) {
 		switch {
@@ -256,6 +263,20 @@ func union(rows, cols []int32, values []float64, r, c []int32) (ur, uc []int32, 
 		}
 	}
 	return ur, uc, uv
+}
+
+// factoriseRetrying factorises, with more room for the delayed pivots while they need it.
+func (f *mumpsFactor) factoriseRetrying() error {
+	for try := 0; ; try++ {
+		mumpsFactorisations++
+		err := f.m.factorise()
+		// -9: the room for the delayed pivots was short; -8: the same, in the integer array
+		if e := f.m.infog(1); err != nil && (e == -9 || e == -8) && try < 4 {
+			f.m.icntl(14, 2*f.m.icntlOf(14)+20)
+			continue
+		}
+		return err
+	}
 }
 
 // used makes f the most recently used.
@@ -275,9 +296,7 @@ func (f *mumpsFactor) release() {
 	if i := slices.Index(mumpsFactors, f); i >= 0 {
 		mumpsFactors = slices.Delete(mumpsFactors, i, i+1)
 	}
-	if s := f.owner.Value(); s != nil && s.direct != nil && s.direct.f == f {
-		s.direct.f = nil
-	}
+	f.detach()
 }
 
 // evict frees the factors of the matrices collected, and the oldest others while all of them take more than the
@@ -289,7 +308,7 @@ func (keep *mumpsFactor) evict() {
 	}
 	total := 0
 	for _, f := range slices.Clone(mumpsFactors) {
-		if f.owner.Value() == nil {
+		if !f.alive() {
 			f.release()
 		} else {
 			total += f.mb
@@ -303,5 +322,166 @@ func (keep *mumpsFactor) evict() {
 			total -= f.mb
 			f.release()
 		}
+	}
+}
+
+// The L·U of a matrix that is not symmetric (luSkyline): by MUMPS (sym 0, with pivoting) as the symmetric ones, unless
+// its pivots must count the eigenvalues below zero (exact), which those of MUMPS do not.
+
+// factoriseLUDirect factorises a with MUMPS if it is large enough (done); otherwise it frees the factors that a had.
+func factoriseLUDirect(a *luSkyline, ctx context.Context) (done bool, err error) {
+	big := a.n > 0 && !a.exact && work(a.first) >= MumpsMinWork
+	if !big && a.direct == nil {
+		return false, nil
+	}
+	mumpsMu.Lock()
+	defer mumpsMu.Unlock()
+	if !big {
+		if a.direct.f != nil {
+			a.direct.f.release()
+		}
+		a.direct = nil
+		return false, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return true, err
+	}
+	err = factoriseLUMumps(a)
+	if _, ok := err.(*pivotError); ok && work(a.first) <= mumpsDiagnoseWork {
+		return false, nil // the skyline names the equation, as it always did
+	}
+	if err == nil {
+		err = ctx.Err()
+	}
+	return true, err
+}
+
+// luKey orders the entries of an L·U skyline as it stores them: by column j of U, then row i, the entry (i, j) of
+// U before the (j, i) of L.
+func luKey(n int) func(r, c int32) int64 {
+	return func(r, c int32) int64 {
+		if r <= c {
+			return int64(c)*int64(2*n+2) + 2*int64(r)
+		}
+		return int64(r)*int64(2*n+2) + 2*int64(c) + 1
+	}
+}
+
+// luEntries are those of an L·U skyline that are not zero, and all of the diagonal, numbered from 1, in the order
+// of luKey.
+func luEntries(a *luSkyline) (rows, cols []int32, values []float64) {
+	for j, f := range a.first {
+		for i := f; i <= j; i++ {
+			k := a.start[j] + i - f
+			if u := a.u[k]; u != 0 || i == j {
+				rows, cols, values = append(rows, int32(i+1)), append(cols, int32(j+1)), append(values, u)
+			}
+			if l := a.l[k]; l != 0 && i < j {
+				rows, cols, values = append(rows, int32(j+1)), append(cols, int32(i+1)), append(values, l)
+			}
+		}
+	}
+	return rows, cols, values
+}
+
+// factoriseLUMumps is factoriseMumps for an L·U skyline. Called with mumpsMu.
+func factoriseLUMumps(a *luSkyline) error {
+	rows, cols, values := luEntries(a)
+	drop := func() {
+		if a.direct != nil && a.direct.f != nil {
+			a.direct.f.release()
+		}
+		a.direct = nil
+	}
+	for k, x := range values {
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			drop()
+			return &pivotError{int(max(rows[k], cols[k])) - 1}
+		}
+	}
+	key := luKey(a.n)
+	var f *mumpsFactor
+	if a.direct != nil && a.direct.f != nil {
+		old := a.direct.f.m
+		if r, c := old.pattern(); old.n == a.n && within(rows, cols, values, r, c, old.values()) {
+			f = a.direct.f
+		} else {
+			if old.n == a.n {
+				rows, cols, values = union(rows, cols, values, r, c, key)
+			}
+			a.direct.f.release()
+		}
+	}
+	a.direct = &directState{}
+	if f == nil {
+		for i := range rows {
+			rows[i]--
+			cols[i]--
+		}
+		m := newMumps(a.n, rows, cols, values, 0)
+		owner := weak.Make(a)
+		f = &mumpsFactor{m: m, alive: func() bool { return owner.Value() != nil }}
+		f.detach = func() {
+			if a := owner.Value(); a != nil && a.direct != nil && a.direct.f == f {
+				a.direct.f = nil
+			}
+		}
+		dense := false // A + Aᵀ, which MUMPS orders, without zeros
+		if full := a.n * (a.n + 1) / 2; len(values) >= full {
+			places := map[[2]int32]bool{}
+			for k := range rows {
+				places[[2]int32{min(rows[k], cols[k]), max(rows[k], cols[k])}] = true
+			}
+			dense = len(places) == full
+		}
+		if mumpsOrdering == 4 && dense {
+			m.icntl(7, 0) // PORD ends the program on a matrix without zeros; AMD
+		}
+		m.icntl(14, 30)
+		m.icntl(24, 1)
+		m.cntl(3, pivotTol)
+		mumpsAnalyses++
+		if err := m.analyse(); err != nil {
+			m.free()
+			a.direct = nil
+			return err
+		}
+		mumpsFactors = append(mumpsFactors, f)
+		runtime.AddCleanup(a, func(f *mumpsFactor) {
+			mumpsMu.Lock()
+			defer mumpsMu.Unlock()
+			f.release()
+		}, f)
+	}
+	f.used()
+	if err := f.factoriseRetrying(); err != nil {
+		f.release()
+		a.direct = nil
+		return err
+	}
+	if f.m.infog(28) > 0 {
+		eq := f.m.pivnul(0) - 1
+		f.release()
+		a.direct = nil
+		return &pivotError{eq}
+	}
+	f.mb, _ = f.m.memoryMB()
+	a.direct.f = f
+	f.evict()
+	return nil
+}
+
+// luDirectSolve solves with the factors of MUMPS, factorising a again when they were freed.
+func luDirectSolve(a *luSkyline, b []float64) {
+	mumpsMu.Lock()
+	defer mumpsMu.Unlock()
+	if a.direct.f == nil {
+		if err := factoriseLUMumps(a); err != nil {
+			panic(fmt.Sprintf("fem: MUMPS failed to factorise again a matrix it had factorised: %v", err))
+		}
+	}
+	a.direct.f.used()
+	if err := a.direct.f.m.solve(b); err != nil {
+		panic(fmt.Sprintf("fem: MUMPS failed to solve: %v", err))
 	}
 }

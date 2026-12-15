@@ -109,11 +109,16 @@ func version() string {
 
 // common are the options of both commands.
 type common struct {
-	maxMemoryMB int
+	maxMemoryMB, maxValues int
 }
 
 func (c *common) flags(f *flag.FlagSet) {
 	f.IntVar(&c.maxMemoryMB, "max-memory", 4096, "the most memory, in MB, that the matrices of the model may take")
+	f.IntVar(&c.maxValues, "max-values", 50_000_000, "the most numbers that the result may have")
+}
+
+func (c *common) options() fem.Options {
+	return fem.Options{MaxMemoryMB: c.maxMemoryMB, MaxValues: c.maxValues}
 }
 
 func newFlags(name, args string, stderr io.Writer) *flag.FlagSet {
@@ -175,7 +180,7 @@ func checkCommand(args []string, stdout, stderr io.Writer) error {
 		return err
 	default:
 		answer.Valid = true
-		if answer.Estimate, err = fem.EstimateModel(m, fem.Options{MaxMemoryMB: c.maxMemoryMB}); err != nil {
+		if answer.Estimate, err = fem.EstimateModel(m, c.options()); err != nil {
 			var solve *fem.SolveError
 			if !errors.As(err, &solve) {
 				return errModel{err}
@@ -197,8 +202,11 @@ func checkCommand(args []string, stdout, stderr io.Writer) error {
 			fmt.Fprintln(stdout, "The model is valid.")
 		}
 		if e := answer.Estimate; e != nil {
-			fmt.Fprintf(stdout, "%d equations, profile %d: about %.3g MB (the limit is %d MB), %.3g operations a factorisation.\n",
+			fmt.Fprintf(stdout, "%d equations, profile %d: about %.3g MB (the limit is %d MB), %.3g operations a factorisation by the skyline.\n",
 				e.Equations, e.Profile, e.MemoryMB, e.LimitMB, e.Operations)
+			if e.Solver == "MUMPS" {
+				fmt.Fprintf(stdout, "Factorised by MUMPS, with %d values kept of each matrix.\n", e.Entries)
+			}
 		}
 		if answer.Note != "" {
 			fmt.Fprintln(stdout, answer.Note)
@@ -256,7 +264,7 @@ func runCommand(args []string, stdout, stderr io.Writer) error {
 		defer cancel()
 	}
 	begin := time.Now()
-	export, err := fem.ExportViewer(ctx, m, fem.Options{MaxMemoryMB: c.maxMemoryMB}, options)
+	export, err := fem.ExportViewer(ctx, m, c.options(), options)
 	if err != nil {
 		return errModel{err}
 	}

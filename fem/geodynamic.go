@@ -409,7 +409,7 @@ func (s *system) geoTransient(ctx context.Context) (*Result, error) {
 		}
 		caseLoads[c] = f
 	}
-	ns := &nlSolver{n: n, first: s.k.first, k: newSkyline[float64](s.k.first), tol: m.geo.tol, maxIter: m.geo.maxIter, maxStep: 1,
+	ns := &nlSolver{n: n, first: s.k.first, k: likeOf[float64](s.k), tol: m.geo.tol, maxIter: m.geo.maxIter, maxStep: 1,
 		what: "nonlinear dynamics"}
 	if dl, ok := ctx.Deadline(); ok {
 		ns.soft = begin.Add(dl.Sub(begin) * 85 / 100)

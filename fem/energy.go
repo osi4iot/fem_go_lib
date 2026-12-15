@@ -522,12 +522,11 @@ func (ec *ecDynamics) addMass(a *luSkyline, k float64) {
 		return
 	}
 	for j := 0; j < ec.n; j++ {
-		col, f := ec.m.column(j), ec.m.first[j]
-		for i, v := range col {
-			if v != 0 {
-				a.add(f+i, j, k*v)
-				if f+i != j {
-					a.add(j, f+i, k*v)
+		for i, v := range ec.m.column(j) {
+			if r := ec.m.row(j, i); v != 0 {
+				a.add(r, j, k*v)
+				if r != j {
+					a.add(j, r, k*v)
 				}
 			}
 		}
@@ -778,6 +777,10 @@ type luSkyline struct {
 	first []int
 	start []int
 	u, l  []float64
+	// direct: factorised by MUMPS (with -tags mumps), which keeps the factors; u and l are still the matrix then
+	direct *directState
+	// exact: factorised by the skyline, whose pivots count the eigenvalues below zero (those of MUMPS do not)
+	exact bool
 }
 
 func newLUSkyline(first []int) *luSkyline {
@@ -799,6 +802,9 @@ func (a *luSkyline) add(i, j int, x float64) {
 }
 
 func (a *luSkyline) factorise(ctx context.Context) error {
+	if done, err := factoriseLUDirect(a, ctx); done {
+		return err
+	}
 	for j := 0; j < a.n; j++ {
 		if j%64 == 0 && ctx.Err() != nil {
 			return ctx.Err()
@@ -832,6 +838,10 @@ func (a *luSkyline) factorise(ctx context.Context) error {
 
 // solve overwrites b with the solution.
 func (a *luSkyline) solve(b []float64) {
+	if a.direct != nil {
+		luDirectSolve(a, b)
+		return
+	}
 	for i := 0; i < a.n; i++ {
 		fi, si := a.first[i], a.start[i]
 		sum := 0.0

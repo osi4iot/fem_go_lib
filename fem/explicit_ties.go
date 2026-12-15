@@ -236,7 +236,7 @@ func (s *system) explicitStatic(ctx context.Context, p *geoProblem, loads, facto
 		p.F = F
 		copy(p.fixed, fixed)
 	}()
-	st := &nlSolver{n: s.k.n, first: s.k.first, k: newSkyline[float64](s.k.first), tol: m.geo.tol, maxIter: m.geo.maxIter, maxStep: 1, what: "nonlinear",
+	st := &nlSolver{n: s.k.n, first: s.k.first, k: likeOf[float64](s.k), tol: m.geo.tol, maxIter: m.geo.maxIter, maxStep: 1, what: "nonlinear",
 		maxLoad: 1 / float64(max(1, m.geo.increments)), scaled: true, energy: true, watchdog: true}
 	st.after = func(lam float64) *branchStart { // the plastic strains are those of each load step reached
 		p.evaluate(lam)

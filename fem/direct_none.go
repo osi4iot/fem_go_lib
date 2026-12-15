@@ -10,11 +10,13 @@ const mumpsLinked = false
 
 type directState struct{}
 
-func factoriseDirect(*skyline[float64], context.Context) (int, bool, error) { return 0, false, nil }
+func factoriseDirect[T scalar](*skyline[T], context.Context) (int, bool, error) { return 0, false, nil }
 
-func (*directState) solve(*skyline[float64], []float64) {}
+func directSolveAll[T scalar](*skyline[T], [][]T) {}
 
-func (*directState) solveAll(*skyline[float64], [][]float64) {}
+func factoriseLUDirect(*luSkyline, context.Context) (bool, error) { return false, nil }
+
+func luDirectSolve(*luSkyline, []float64) {}
 
 func (*directState) cloned() *directState { return nil }
 

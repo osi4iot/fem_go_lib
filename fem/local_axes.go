@@ -265,14 +265,17 @@ func localMatrix[T scalar](sk skewSet, a *skyline[T], keepDiag bool) {
 	if len(sk) == 0 {
 		return
 	}
-	at := func(i, j int) *T {
-		if i > j {
-			i, j = j, i
+	at := a.ref
+	put := func(i, j int, x T) {
+		if p := at(i, j); p != nil {
+			*p = x
+		} else if modulus(x) != 0 {
+			if a.rows == nil {
+				panic("fem: a turn of the equations outside the profile")
+			}
+			a.toProfile() // a sparse matrix without that entry
+			*at(i, j) = x
 		}
-		if i < a.first[j] {
-			return nil
-		}
-		return &a.v[a.start[j]+i-a.first[j]]
 	}
 	for _, t := range sk {
 		n := len(t.eqs)
@@ -289,11 +292,7 @@ func localMatrix[T scalar](sk skewSet, a *skyline[T], keepDiag bool) {
 			mulSmall(t.a, v, w)
 			for c, e := range t.eqs {
 				if e >= 0 {
-					if p := at(o, e); p != nil {
-						*p = w[c]
-					} else if modulus(w[c]) != 0 {
-						panic("fem: a turn of the equations outside the profile")
-					}
+					put(o, e, w[c])
 				}
 			}
 		}
@@ -327,11 +326,7 @@ func localMatrix[T scalar](sk skewSet, a *skyline[T], keepDiag bool) {
 						}
 					}
 				}
-				if p := at(t.eqs[i], t.eqs[j]); p != nil {
-					*p = x
-				} else if modulus(x) != 0 {
-					panic("fem: a turn of the equations outside the profile")
-				}
+				put(t.eqs[i], t.eqs[j], x)
 			}
 		}
 	}

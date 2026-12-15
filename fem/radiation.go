@@ -181,7 +181,7 @@ func (p *radProblem) outOfBalance() float64      { return math.Sqrt(dotf(p.r, p.
 func (p *radProblem) outOfBalanceOn(r []float64) { copy(r, p.r) }
 
 func (p *radProblem) tangent(k *skyline[float64]) {
-	copy(k.v, p.a.v)
+	k.copyFrom(p.a)
 	for _, t := range p.terms {
 		if e := p.s.eq[t.node]; e >= 0 {
 			_, dq := p.heat(t, p.x[e])
@@ -324,7 +324,7 @@ func (r *thermalRun) radiate(b []float64) []float64 {
 		if r.radM == nil {
 			r.radM = r.a.clone()
 		} else {
-			copy(r.radM.v, r.a.v)
+			r.radM.copyFrom(r.a)
 		}
 		for e, v := range d {
 			r.radM.add(e, e, v)

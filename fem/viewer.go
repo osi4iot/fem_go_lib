@@ -797,11 +797,22 @@ func (s *system) clearLoads() {
 
 func (x *viewerExporter) checkSize() error {
 	vertices := 0
+	if x.m.Dim == 3 { // the solids are drawn by their faces that no other one shares, the nodes once
+		on := map[int]bool{}
+		for _, f := range x.m.freeFaces() {
+			for _, n := range f.nodes {
+				on[n] = true
+			}
+		}
+		vertices += len(on)
+	}
 	for k, el := range x.m.elems {
 		switch {
 		case el.hidden():
 		case el.typ.kind == kindSolid:
-			vertices += 60
+			if x.m.Dim != 3 {
+				vertices += 60
+			}
 		case el.typ.kind == kindShell:
 			vertices += 3
 		case x.s.frames[k] != nil:

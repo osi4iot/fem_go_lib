@@ -2,63 +2,96 @@
 
 package fem
 
-// A binding of MUMPS (sequential, real double precision): the factorisations of mumps_direct.go and the test that
-// compares it with the skyline (mumps_bench_test.go). Built only with -tags mumps; it needs the library of MUMPS
-// without MPI (on Debian and Ubuntu, libmumps-seq-dev).
+// A binding of MUMPS (sequential; real and complex double precision, dmumps and zmumps): the factorisations of
+// mumps_direct.go and the test that compares it with the skyline (mumps_bench_test.go). Built only with -tags mumps;
+// it needs the library of MUMPS without MPI (on Debian and Ubuntu, libmumps-seq-dev).
 
 /*
 #cgo CFLAGS: -I/usr/include/mumps_seq
-#cgo LDFLAGS: -ldmumps_seq -lmumps_common_seq -lmpiseq_seq -lpord_seq
+#cgo LDFLAGS: -ldmumps_seq -lzmumps_seq -lmumps_common_seq -lmpiseq_seq -lpord_seq
 #include <stdlib.h>
 #include <dmumps_c.h>
+#include <zmumps_c.h>
 
-static DMUMPS_STRUC_C *mumps_new(int sym) {
-	DMUMPS_STRUC_C *id = calloc(1, sizeof(DMUMPS_STRUC_C));
-	id->comm_fortran = -987654; // USE_COMM_WORLD of the sequential library
-	id->par = 1;
-	id->sym = sym;
-	id->job = -1;
-	dmumps_c(id);
+// The structures of dmumps and zmumps have the same fields; z chooses which one id is.
+#define D(id) ((DMUMPS_STRUC_C *)(id))
+#define Z(id) ((ZMUMPS_STRUC_C *)(id))
+#define GET(z, id, f) ((z) ? Z(id)->f : D(id)->f)
+#define SET(z, id, f, v) do { if (z) Z(id)->f = (v); else D(id)->f = (v); } while (0)
+
+static void mumps_call(int z, void *id) {
+	if (z)
+		zmumps_c(Z(id));
+	else
+		dmumps_c(D(id));
+}
+
+static void *mumps_new(int z, int sym) {
+	void *id = z ? calloc(1, sizeof(ZMUMPS_STRUC_C)) : calloc(1, sizeof(DMUMPS_STRUC_C));
+	SET(z, id, comm_fortran, -987654); // USE_COMM_WORLD of the sequential library
+	SET(z, id, par, 1);
+	SET(z, id, sym, sym);
+	SET(z, id, job, -1);
+	mumps_call(z, id);
 	return id;
 }
 
-static void mumps_matrix(DMUMPS_STRUC_C *id, int n, long long nnz) {
-	id->n = n;
-	id->nnz = nnz;
-	id->irn = malloc(nnz * sizeof(MUMPS_INT));
-	id->jcn = malloc(nnz * sizeof(MUMPS_INT));
-	id->a = malloc(nnz * sizeof(double));
-	id->rhs = malloc(n * sizeof(double));
-	id->nrhs = 1;
-	id->lrhs = n;
-}
+static size_t mumps_size(int z) { return z ? sizeof(mumps_double_complex) : sizeof(double); }
 
-static void mumps_job(DMUMPS_STRUC_C *id, int job) { id->job = job; dmumps_c(id); }
-static void mumps_icntl(DMUMPS_STRUC_C *id, int i, int v) { id->icntl[i - 1] = v; }
-// mumps_rhs makes room for nrhs right-hand sides (grow: more than before).
-static void mumps_rhs(DMUMPS_STRUC_C *id, int nrhs, int grow) {
-	if (grow) {
-		free(id->rhs);
-		id->rhs = malloc((size_t)id->n * nrhs * sizeof(double));
+static void mumps_matrix(int z, void *id, int n, long long nnz) {
+	SET(z, id, n, n);
+	SET(z, id, nnz, nnz);
+	SET(z, id, irn, malloc(nnz * sizeof(MUMPS_INT)));
+	SET(z, id, jcn, malloc(nnz * sizeof(MUMPS_INT)));
+	if (z) {
+		Z(id)->a = malloc(nnz * sizeof(mumps_double_complex));
+		Z(id)->rhs = malloc(n * sizeof(mumps_double_complex));
+	} else {
+		D(id)->a = malloc(nnz * sizeof(double));
+		D(id)->rhs = malloc(n * sizeof(double));
 	}
-	id->nrhs = nrhs;
-	id->lrhs = id->n;
+	SET(z, id, nrhs, 1);
+	SET(z, id, lrhs, n);
 }
 
-static void mumps_cntl(DMUMPS_STRUC_C *id, int i, double v) { id->cntl[i - 1] = v; }
-static int mumps_icntl_of(DMUMPS_STRUC_C *id, int i) { return id->icntl[i - 1]; }
-static int mumps_pivnul(DMUMPS_STRUC_C *id, int k) { return id->pivnul_list[k]; }
-static const char *mumps_version(void) { return MUMPS_VERSION; }
-static int mumps_infog(DMUMPS_STRUC_C *id, int i) { return id->infog[i - 1]; }
-static double mumps_rinfog(DMUMPS_STRUC_C *id, int i) { return id->rinfog[i - 1]; }
+static int *mumps_irn(int z, void *id) { return GET(z, id, irn); }
+static int *mumps_jcn(int z, void *id) { return GET(z, id, jcn); }
+static void *mumps_a(int z, void *id) { return z ? (void *)Z(id)->a : (void *)D(id)->a; }
+static void *mumps_rhsp(int z, void *id) { return z ? (void *)Z(id)->rhs : (void *)D(id)->rhs; }
 
-static void mumps_free(DMUMPS_STRUC_C *id) {
-	id->job = -2;
-	dmumps_c(id);
-	free(id->irn);
-	free(id->jcn);
-	free(id->a);
-	free(id->rhs);
+// mumps_rhs makes room for nrhs right-hand sides (grow: more than before).
+static void mumps_rhs(int z, void *id, int nrhs, int grow) {
+	int n = GET(z, id, n);
+	if (grow) {
+		void *p = malloc((size_t)n * nrhs * mumps_size(z));
+		if (z) {
+			free(Z(id)->rhs);
+			Z(id)->rhs = p;
+		} else {
+			free(D(id)->rhs);
+			D(id)->rhs = p;
+		}
+	}
+	SET(z, id, nrhs, nrhs);
+	SET(z, id, lrhs, n);
+}
+
+static void mumps_job(int z, void *id, int job) { SET(z, id, job, job); mumps_call(z, id); }
+static void mumps_icntl(int z, void *id, int i, int v) { SET(z, id, icntl[i - 1], v); }
+static int mumps_icntl_of(int z, void *id, int i) { return GET(z, id, icntl[i - 1]); }
+static void mumps_cntl(int z, void *id, int i, double v) { SET(z, id, cntl[i - 1], v); }
+static int mumps_pivnul(int z, void *id, int k) { return GET(z, id, pivnul_list[k]); }
+static int mumps_infog(int z, void *id, int i) { return GET(z, id, infog[i - 1]); }
+static double mumps_rinfog(int z, void *id, int i) { return GET(z, id, rinfog[i - 1]); }
+static const char *mumps_version(void) { return MUMPS_VERSION; }
+
+static void mumps_free(int z, void *id) {
+	SET(z, id, job, -2);
+	mumps_call(z, id);
+	free(GET(z, id, irn));
+	free(GET(z, id, jcn));
+	free(mumps_a(z, id));
+	free(mumps_rhsp(z, id));
 	free(id);
 }
 */
@@ -73,40 +106,45 @@ import (
 // Debian has no METIS, and its SCOTCH takes some 25 times longer to order than PORD for factors of the same size.
 var mumpsOrdering = 4
 
-// mumpsMatrix is a symmetric matrix given to MUMPS by the entries of one of its triangles (from 0), its factors and
-// what MUMPS tells of them.
+// mumpsMatrix is a matrix given to MUMPS by its entries (of one of its triangles when symmetric), real or complex,
+// its factors and what MUMPS tells of them.
 type mumpsMatrix struct {
-	id     *C.DMUMPS_STRUC_C
-	n      int
-	rhsCap int // the right-hand sides that id.rhs has room for
+	id     unsafe.Pointer
+	z      C.int // complex (zmumps)
+	n, nnz int
+	rhsCap int // the right-hand sides that rhs has room for
 }
 
-// newMumps gives MUMPS a matrix: sym 1 positive definite, 2 symmetric (also indefinite). The entries are copied.
+// newMumps gives MUMPS a real matrix: sym 0 unsymmetric, 1 positive definite, 2 symmetric (also indefinite). The
+// entries, numbered from 0, are copied.
 func newMumps(n int, rows, cols []int32, values []float64, sym int) *mumpsMatrix {
-	id := C.mumps_new(C.int(sym))
-	C.mumps_matrix(id, C.int(n), C.longlong(len(values)))
-	copy(unsafe.Slice((*int32)(unsafe.Pointer(id.irn)), len(rows)), rows)
-	copy(unsafe.Slice((*int32)(unsafe.Pointer(id.jcn)), len(cols)), cols)
-	copy(unsafe.Slice((*float64)(unsafe.Pointer(id.a)), len(values)), values)
-	m := &mumpsMatrix{id: id, n: n, rhsCap: 1}
-	// silent; the ordering MUMPS chooses (SCOTCH, PORD or METIS, those that it was built with)
-	for i, v := range map[int]int{1: -1, 2: -1, 3: -1, 4: 0, 7: mumpsOrdering} {
-		C.mumps_icntl(id, C.int(i), C.int(v))
+	return newMumpsOf(n, rows, cols, values, sym)
+}
+
+// newMumpsOf gives MUMPS a real or complex matrix (complex symmetric, not Hermitian, with sym 2).
+func newMumpsOf[T scalar](n int, rows, cols []int32, values []T, sym int) *mumpsMatrix {
+	var z C.int
+	if _, ok := any(values).([]complex128); ok {
+		z = 1
 	}
-	// MUMPS numbers from 1
-	r := unsafe.Slice((*int32)(unsafe.Pointer(id.irn)), len(rows))
-	c := unsafe.Slice((*int32)(unsafe.Pointer(id.jcn)), len(cols))
-	for k := range r {
-		r[k]++
-		c[k]++
+	m := &mumpsMatrix{id: C.mumps_new(z, C.int(sym)), z: z, n: n, nnz: len(values), rhsCap: 1}
+	C.mumps_matrix(z, m.id, C.int(n), C.longlong(len(values)))
+	r, c := m.pattern()
+	for k := range rows { // MUMPS numbers from 1
+		r[k], c[k] = rows[k]+1, cols[k]+1
+	}
+	copy(mumpsValues[T](m), values)
+	// silent
+	for i, v := range map[int]int{1: -1, 2: -1, 3: -1, 4: 0, 7: mumpsOrdering} {
+		m.icntl(i, v)
 	}
 	return m
 }
 
 func (m *mumpsMatrix) job(job int) error {
-	C.mumps_job(m.id, C.int(job))
-	if e := C.mumps_infog(m.id, 1); e < 0 {
-		return fmt.Errorf("MUMPS job %d: INFOG(1) = %d, INFOG(2) = %d", job, int(e), int(C.mumps_infog(m.id, 2)))
+	C.mumps_job(m.z, m.id, C.int(job))
+	if e := m.infog(1); e < 0 {
+		return fmt.Errorf("MUMPS job %d: INFOG(1) = %d, INFOG(2) = %d", job, e, m.infog(2))
 	}
 	return nil
 }
@@ -117,17 +155,17 @@ func (m *mumpsMatrix) analyse() error { return m.job(1) }
 // factorise makes the factors.
 func (m *mumpsMatrix) factorise() error { return m.job(2) }
 
-// solve solves with the factors, in place.
-func (m *mumpsMatrix) solve(b []float64) error { return m.solveAll([][]float64{b}) }
+// solve solves a real system with the factors, in place.
+func (m *mumpsMatrix) solve(b []float64) error { return mumpsSolveAll(m, [][]float64{b}) }
 
-// solveAll solves for all of bs at once, in place.
-func (m *mumpsMatrix) solveAll(bs [][]float64) error {
+// mumpsSolveAll solves for all of bs at once, in place.
+func mumpsSolveAll[T scalar](m *mumpsMatrix, bs [][]T) error {
 	grow := 0
 	if len(bs) > m.rhsCap {
 		grow, m.rhsCap = 1, len(bs)
 	}
-	C.mumps_rhs(m.id, C.int(len(bs)), C.int(grow))
-	rhs := unsafe.Slice((*float64)(unsafe.Pointer(m.id.rhs)), m.n*len(bs))
+	C.mumps_rhs(m.z, m.id, C.int(len(bs)), C.int(grow))
+	rhs := unsafe.Slice((*T)(C.mumps_rhsp(m.z, m.id)), m.n*len(bs))
 	for i, b := range bs {
 		copy(rhs[i*m.n:], b)
 	}
@@ -140,31 +178,34 @@ func (m *mumpsMatrix) solveAll(bs [][]float64) error {
 	return nil
 }
 
-// values are the entries that MUMPS keeps: changed in place, the next factorisation takes them (same pattern, same
-// analysis).
-func (m *mumpsMatrix) values() []float64 {
-	return unsafe.Slice((*float64)(unsafe.Pointer(m.id.a)), int(m.id.nnz))
+// mumpsValues are the entries that MUMPS keeps: changed in place, the next factorisation takes them (same pattern,
+// same analysis). complex128 is laid out as MUMPS's complex (r, i).
+func mumpsValues[T scalar](m *mumpsMatrix) []T {
+	return unsafe.Slice((*T)(C.mumps_a(m.z, m.id)), m.nnz)
 }
 
-func (m *mumpsMatrix) icntl(i, v int)        { C.mumps_icntl(m.id, C.int(i), C.int(v)) }
-func (m *mumpsMatrix) icntlOf(i int) int     { return int(C.mumps_icntl_of(m.id, C.int(i))) }
-func (m *mumpsMatrix) cntl(i int, v float64) { C.mumps_cntl(m.id, C.int(i), C.double(v)) }
-func (m *mumpsMatrix) pivnul(k int) int      { return int(C.mumps_pivnul(m.id, C.int(k))) }
-func mumpsVersion() string                   { return C.GoString(C.mumps_version()) }
+// values are those of a real matrix.
+func (m *mumpsMatrix) values() []float64 { return mumpsValues[float64](m) }
 
 // pattern is where the entries are, numbered from 1.
 func (m *mumpsMatrix) pattern() (rows, cols []int32) {
-	nnz := int(m.id.nnz)
-	return unsafe.Slice((*int32)(unsafe.Pointer(m.id.irn)), nnz), unsafe.Slice((*int32)(unsafe.Pointer(m.id.jcn)), nnz)
+	return unsafe.Slice((*int32)(unsafe.Pointer(C.mumps_irn(m.z, m.id))), m.nnz),
+		unsafe.Slice((*int32)(unsafe.Pointer(C.mumps_jcn(m.z, m.id))), m.nnz)
 }
 
-func (m *mumpsMatrix) infog(i int) int      { return int(C.mumps_infog(m.id, C.int(i))) }
-func (m *mumpsMatrix) rinfog(i int) float64 { return float64(C.mumps_rinfog(m.id, C.int(i))) }
+func (m *mumpsMatrix) icntl(i, v int)        { C.mumps_icntl(m.z, m.id, C.int(i), C.int(v)) }
+func (m *mumpsMatrix) icntlOf(i int) int     { return int(C.mumps_icntl_of(m.z, m.id, C.int(i))) }
+func (m *mumpsMatrix) cntl(i int, v float64) { C.mumps_cntl(m.z, m.id, C.int(i), C.double(v)) }
+func (m *mumpsMatrix) pivnul(k int) int      { return int(C.mumps_pivnul(m.z, m.id, C.int(k))) }
+func (m *mumpsMatrix) infog(i int) int       { return int(C.mumps_infog(m.z, m.id, C.int(i))) }
+func (m *mumpsMatrix) rinfog(i int) float64  { return float64(C.mumps_rinfog(m.z, m.id, C.int(i))) }
+func mumpsVersion() string                   { return C.GoString(C.mumps_version()) }
 
-// negative is the number of negative pivots of the factors (sym 2): the eigenvalues below 0, as the skyline counts.
+// negative is the number of negative pivots of the factors (real, sym 2): the eigenvalues below 0, as the skyline
+// counts.
 func (m *mumpsMatrix) negative() int { return m.infog(12) }
 
 // memoryMB is the memory that the factorisation took, all of it (INFOG(19)), and what the analysis estimated (17).
 func (m *mumpsMatrix) memoryMB() (used, estimated int) { return m.infog(19), m.infog(17) }
 
-func (m *mumpsMatrix) free() { C.mumps_free(m.id) }
+func (m *mumpsMatrix) free() { C.mumps_free(m.z, m.id) }

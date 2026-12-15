@@ -20,6 +20,8 @@ type Options struct {
 	// KeepForViewer keeps the solution, for the next export to the viewer of the same model (kept.go), with the steps
 	// of a static path for its animation
 	KeepForViewer bool
+	// MaxValues bounds the numbers of a result (5 000 000 by default)
+	MaxValues int
 	// estimate: number only fills it, and stops before taking any memory (EstimateModel)
 	estimate *Estimate
 }
@@ -165,8 +167,8 @@ func runSolve(ctx context.Context, m *Model, opt Options) (s *system, r *Result,
 	if len(m.combos) > 0 && m.Analysis == "static" && !m.superposed {
 		v *= 5 // the envelope: least, greatest and their combinations
 	}
-	if v > maxValues {
-		return nil, nil, &SolveError{fmt.Sprintf("the result would have about %d values and the limit is %d: use fewer divisions or stations", v, maxValues)}
+	if limit := opt.maxValues(); v > limit {
+		return nil, nil, &SolveError{fmt.Sprintf("the result would have about %d values and the limit is %d: use fewer divisions or stations", v, limit)}
 	}
 	var hidden map[int]vec3
 	var used []ImperfectionUsed
@@ -243,8 +245,15 @@ func runSolve(ctx context.Context, m *Model, opt Options) (s *system, r *Result,
 	return s, r, nil
 }
 
-// maxValues bounds the numbers of a result.
+// maxValues bounds the numbers of a result, by default.
 const maxValues = 5_000_000
+
+func (o Options) maxValues() int {
+	if o.MaxValues > 0 {
+		return o.MaxValues
+	}
+	return maxValues
+}
 
 // finite tells whether every number of a result can be written as JSON.
 func finite(v reflect.Value) bool {
@@ -516,15 +525,29 @@ func (s *system) number(ctx context.Context, opt Options) error {
 	if limit <= 0 {
 		limit = 512
 	}
+	// MUMPS factorises the matrices kept sparse, by the entries of the nodes
+	// coupled; not with contact, which may couple any nodes of its surfaces.
+	solver := solverFor(first)
+	var start []int
+	var rows []int32
+	stored := s.profile
+	if solver == "MUMPS" && len(s.contactGroups()) == 0 && len(m.contacts) == 0 {
+		start, rows = s.sparsePattern(adj)
+		stored = len(rows)
+	}
 	// The matrices kept at once, and the modes.
-	values := 2 * s.profile
+	values := 2 * stored
 	if m.Analysis == "thermalTransient" {
-		values = 3 * s.profile
+		values = 3 * stored
 	} else if m.Analysis != "static" {
-		values = 4*s.profile + 4*len(first)*(m.dyn.modes+8)
+		values = 4*stored + 4*len(first)*(m.dyn.modes+8)
+	}
+	if solver == "MUMPS" { // its factors, which take some half of the profile in a mesh of solids, less in a thin one
+		values += int(0.6 * float64(s.profile))
 	}
 	if opt.estimate != nil {
-		*opt.estimate = Estimate{Equations: len(first), Profile: s.profile, MemoryMB: float64(values) * 8 / (1 << 20), Operations: work(first), LimitMB: limit}
+		*opt.estimate = Estimate{Equations: len(first), Profile: s.profile, Entries: stored, Solver: solver,
+			MemoryMB: float64(values) * 8 / (1 << 20), Operations: work(first), LimitMB: limit}
 		return errEstimated
 	}
 	if mb := float64(values) * 8 / (1 << 20); mb > float64(limit) {
@@ -540,9 +563,47 @@ func (s *system) number(ctx context.Context, opt Options) error {
 	if deadline, ok := ctx.Deadline(); ok && solverFor(first) == "skyline" && work(first) > 2e10*time.Until(deadline).Seconds() {
 		return &SolveError{fmt.Sprintf("the model is too large for the time limit (%d equations, profile %d)", len(first), s.profile)}
 	}
-	s.k = newSkyline[float64](first)
+	if rows != nil {
+		s.k = newSparse[float64](first, start, rows)
+	} else {
+		s.k = newSkyline[float64](first)
+	}
 	s.setSkew()
 	return nil
+}
+
+// sparsePattern gives, for each equation, the equations before it of the nodes coupled with its node (adj) and of
+// its node, ascending, itself the last: the entries of a column that may not be zero.
+func (s *system) sparsePattern(adj [][]int) (start []int, rows []int32) {
+	n := len(s.dofOf)
+	eqsOf := make([][]int32, s.nodes)
+	for e, d := range s.dofOf { // ascending
+		eqsOf[d/s.per] = append(eqsOf[d/s.per], int32(e))
+	}
+	size := 0
+	for node, eqs := range eqsOf {
+		near := len(eqs)
+		for _, q := range adj[node] {
+			near += len(eqsOf[q])
+		}
+		size += len(eqs) * (near + 1) / 2
+	}
+	start, rows = make([]int, n+1), make([]int32, 0, size+n)
+	for j := range n {
+		node := s.dofOf[j] / s.per
+		from := len(rows)
+		for _, q := range append(adj[node], node) {
+			for _, e := range eqsOf[q] {
+				if int(e) > j {
+					break
+				}
+				rows = append(rows, e)
+			}
+		}
+		slices.Sort(rows[from:])
+		start[j+1] = len(rows)
+	}
+	return start, slices.Clip(rows)
 }
 
 // assign gives the equations in the order of the nodes, and returns the first
@@ -644,7 +705,11 @@ func (s *system) static(ctx context.Context) error {
 	if f := s.m.reuse; linear && f != nil && f.k.n == s.k.n { // a combination after the first: the same stiffness
 		s.k, a = f.k, f.a
 	} else {
-		a = s.k.clone()
+		if solverFor(s.k.first) == "MUMPS" {
+			a = s.k // which keeps the matrix: MUMPS has the factors
+		} else {
+			a = s.k.clone()
+		}
 		_, err := s.k.factorise(ctx)
 		if pivot, ok := errors.AsType[*pivotError](err); ok {
 			return &SolveError{s.free(s.dofOf[pivot.eq])}

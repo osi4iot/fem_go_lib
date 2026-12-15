@@ -996,6 +996,7 @@ func (s *system) geometric(ctx context.Context, opt Options) (*Result, error) {
 	var st *stability
 	plastic := m.plasticRun()
 	if fixedReached == 1 && !plastic && s.con == nil {
+		ns.inertia = true
 		st = newStability(ctx, ns, p, m.geo.branch)
 		ns.after = st.after
 	} else {

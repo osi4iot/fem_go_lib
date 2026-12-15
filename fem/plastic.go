@@ -595,7 +595,7 @@ func (p *plasticProblem) outOfBalanceOn(r []float64) { copy(r, p.r) }
 
 func (p *plasticProblem) tangent(k *skyline[float64]) {
 	s := p.s
-	copy(k.v, p.global.v)
+	k.copyFrom(p.global)
 	add := func(dofs []int, kk func(i, j int) float64) {
 		for i, di := range dofs {
 			ei := s.eq[di]

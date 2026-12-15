@@ -297,7 +297,7 @@ func (s *system) matrices() (k, mass *skyline[float64]) {
 	s.mass = s.massPieces()
 	k = s.k
 	s.assembleInto(k, s.stiffness())
-	mass = newSkyline[float64](k.first)
+	mass = likeOf[float64](k)
 	s.assembleInto(mass, s.mass)
 	if len(s.skew) > 0 {
 		s.globalMass = mass.clone()

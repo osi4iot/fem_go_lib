@@ -95,7 +95,7 @@ func (s *system) newHotStructure(r *response) *hotStructure {
 	m := s.m
 	h := &hotStructure{s: s, m: m, conv: &Convergence{Stages: 1}, twoWay: m.twoWay}
 	h.p = s.newGeoProblem()
-	h.ns = &nlSolver{n: s.k.n, first: s.k.first, k: newSkyline[float64](s.k.first), tol: m.geo.tol, maxIter: m.geo.maxIter, maxStep: 1, what: "thermomechanical",
+	h.ns = &nlSolver{n: s.k.n, first: s.k.first, k: likeOf[float64](s.k), tol: m.geo.tol, maxIter: m.geo.maxIter, maxStep: 1, what: "thermomechanical",
 		scaled: true, energy: true, watchdog: true}
 	s.con = newContactRun(m, len(s.u))
 	h.p.addDual(h.ns)

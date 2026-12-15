@@ -11,12 +11,16 @@ type Estimate struct {
 	Equations int `json:"equations"`
 	// Profile is the number of values of the matrix kept in skyline form, after the nodes are numbered again
 	Profile int `json:"profile"`
+	// Entries is the number of values kept of each matrix: the profile, or fewer when it is kept sparse for MUMPS
+	Entries int `json:"entries"`
+	// Solver is the one that factorises it: skyline or MUMPS (with -tags mumps)
+	Solver string `json:"solver"`
 	// MemoryMB is the memory of the matrices kept at once (and of the modes of a dynamic analysis)
 	MemoryMB float64 `json:"memoryMB"`
 	// LimitMB is the limit it is compared with (Options.MaxMemoryMB, 512 by default)
 	LimitMB int `json:"limitMB"`
-	// Operations is the number of multiplications of one factorisation: a nonlinear analysis makes one in each
-	// iteration, a modal one several
+	// Operations is the number of multiplications of one factorisation by the skyline (MUMPS makes far fewer): a
+	// nonlinear analysis makes one in each iteration, a modal one several
 	Operations float64 `json:"operations"`
 }
 
