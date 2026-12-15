@@ -74,7 +74,10 @@ femgo version                                          # solvers: skyline, MUMPS
 - The complex ones (the direct harmonic analysis) by zmumps, complex symmetric.
 - The unsymmetric ones (the nonlinear conduction, the energy-conserving dynamics, the contact with friction, the
   followers) by the unsymmetric L·U, except where Newton follows the stability of the path, which counts the negative
-  pivots of the tangent: only the L·U of the skyline, without pivoting, gives them.
+  pivots of the tangent: only the L·U of the skyline, without pivoting, gives them. That is the static analysis with
+  geometry nonlinear and follower loads, without plasticity or contact: its tangent stays in the profile, with U and L
+  beside it, and `femgo check` counts them so. (The external moments in 3D do not make it so: their part that is not
+  symmetric enters by Woodbury's formula, with the factors of the symmetric part.)
 - Kept sparse, each matrix holds the entries of the nodes coupled (some 40 a row in a mesh of hexahedra, against
   thousands in the profile); not with contact, which may couple any nodes of its surfaces. What needs the profile (a
   mechanism diagnosed by the skyline, an entry outside those) turns the matrix into one, as it was before.

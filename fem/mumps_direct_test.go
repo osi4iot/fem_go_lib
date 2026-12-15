@@ -126,3 +126,26 @@ func TestMumpsSparse(t *testing.T) {
 	})
 	near(t, "ux", ux[0], ux[1], 1e-9)
 }
+
+// With follower loads Newton counts the negative pivots of a tangent that is not symmetric, which only the L·U of the
+// skyline gives: the estimate says so, with the profile and U and L beside it.
+func TestMumpsEstimateFollowers(t *testing.T) {
+	defer func(w float64) { MumpsMinWork = w }(MumpsMinWork)
+	MumpsMinWork = 0
+	model := `{"problem":"structural","elemType":"FRAME3D","nodes":[[0,0,0],[1,0,0]],"elements":[[0,1]],
+		"materials":{"m":{"E":1e4,"nu":0.3}},"sections":{"s":{"A":100,"Iz":1e-4,"Iy":1e-4,"J":1e-4}},
+		"supports":[{"nodes":0,"fix":"fixed"}],"loads":[{"nodes":1,"fy":3,"follower":true}],
+		"analysis":{"type":"static","geometry":"nonlinear","frameDivisions":40,"increments":4}}`
+	m, err := ParseJSON([]byte(model))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := EstimateModel(m, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.Solver != "skyline" || e.Entries != e.Profile || math.Abs(e.MemoryMB-float64(3*e.Profile)*8/(1<<20)) > 1e-9 {
+		t.Errorf("%+v", e)
+	}
+	solve(t, model)
+}

@@ -528,6 +528,14 @@ func (s *system) number(ctx context.Context, opt Options) error {
 	// MUMPS factorises the matrices kept sparse, by the entries of the nodes
 	// coupled; not with contact, which may couple any nodes of its surfaces.
 	solver := solverFor(first)
+	// With follower loads the tangent is not symmetric, and where Newton follows the
+	// stability of the path (no plasticity, no contact) its negative pivots are
+	// counted: only the L·U of the skyline gives them, in the profile, U and L
+	// beside the symmetric part.
+	exactLU := m.geo.on && m.Analysis == "static" && len(m.follows) > 0 && !m.plasticRun() && len(m.contacts) == 0
+	if exactLU {
+		solver = "skyline"
+	}
 	var start []int
 	var rows []int32
 	stored := s.profile
@@ -537,6 +545,9 @@ func (s *system) number(ctx context.Context, opt Options) error {
 	}
 	// The matrices kept at once, and the modes.
 	values := 2 * stored
+	if exactLU {
+		values = 3 * stored
+	}
 	if m.Analysis == "thermalTransient" {
 		values = 3 * stored
 	} else if m.Analysis != "static" {
@@ -560,7 +571,7 @@ func (s *system) number(ctx context.Context, opt Options) error {
 	s.release = release
 	// What cannot end in time, however fast the machine, is not begun (by the
 	// skyline: MUMPS takes far fewer operations).
-	if deadline, ok := ctx.Deadline(); ok && solverFor(first) == "skyline" && work(first) > 2e10*time.Until(deadline).Seconds() {
+	if deadline, ok := ctx.Deadline(); ok && solver == "skyline" && work(first) > 2e10*time.Until(deadline).Seconds() {
 		return &SolveError{fmt.Sprintf("the model is too large for the time limit (%d equations, profile %d)", len(first), s.profile)}
 	}
 	if rows != nil {
