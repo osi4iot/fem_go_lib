@@ -14,6 +14,17 @@ namespace eval femgo::post {
     variable playing ""   ;# the "after" of the animation, "" when stopped
     variable frame 0
     variable deformed 0 ;# on the deformed geometry (off each time the postprocess opens)
+    variable scale 1.0  ;# the deformation, times the scale GiD chooses (the slider)
+    variable factor ""  ;# the factor of the deformation drawn: that scale times GiD's, or what was typed
+    variable loop 0     ;# the animation starts again at its end
+    variable position 0 ;# where the animation is: the step, or the frame of the swing of a shape (the slider)
+    variable redraw ""  ;# the "after" of a redraw asked by a slider
+    variable autos {}   ;# the factor of the deformation that GiD chooses, by analysis
+}
+
+# Frames of the swing of a mode or buckling shape.
+proc femgo::post::Swing { } {
+    return 24
 }
 
 # Catalog: the results of femgo and how each is shown. Each line: the group in the tree, the label, the result of GiD,
@@ -95,9 +106,9 @@ proc femgo::post::Catalog { } {
         [list "Solids//Strains" ${e}xx Solids//Strains Eps_xx contour] \
         [list "Solids//Strains" ${e}yy Solids//Strains Eps_yy contour] \
         [list "Solids//Strains" ${e}zz Solids//Strains Eps_zz contour] \
-        [list "Solids//Strains" "${e}xy = ${g}xy/2" Solids//Strains Eps_xy contour] \
-        [list "Solids//Strains" "${e}yz = ${g}yz/2" Solids//Strains Eps_yz contour] \
-        [list "Solids//Strains" "${e}xz = ${g}xz/2" Solids//Strains Eps_xz contour] \
+        [list "Solids//Strains" ${g}xy Solids//Gamma_xy "" contour] \
+        [list "Solids//Strains" ${g}yz Solids//Gamma_yz "" contour] \
+        [list "Solids//Strains" ${g}xz Solids//Gamma_xz "" contour] \
         [list "Solids//Strains" ${e}1 Solids//Strains Si-Strains contour] \
         [list "Solids//Strains" ${e}2 Solids//Strains Sii-Strains contour] \
         [list "Solids//Strains" ${e}3 Solids//Strains Siii-Strains contour] \
@@ -111,7 +122,7 @@ proc femgo::post::Catalog { } {
         [list "2D continuum//Stresses" "Principal directions" Stresses All vectors] \
         [list "2D continuum//Strains" ${e}xx Strains Eps_xx contour] \
         [list "2D continuum//Strains" ${e}yy Strains Eps_yy contour] \
-        [list "2D continuum//Strains" "${e}xy = ${g}xy/2" Strains Eps_xy contour] \
+        [list "2D continuum//Strains" ${g}xy Gamma_xy "" contour] \
         [list "2D continuum//Strains" ${e}zz Strains Eps_zz contour] \
         [list "2D continuum//Strains" ${e}1 Eps_1 "" contour] \
         [list "2D continuum//Strains" ${e}2 Eps_2 "" contour] \
@@ -270,9 +281,7 @@ proc femgo::post::Show { result component view } {
     set select [list Mescape Results AnalysisSel $analysis $step]
     variable deformed
     if { $deformed } {
-        set shape [Shape]
-        set factor [GiD_Info postprocess get main_geom_factor $analysis $last $shape]
-        GiD_Process {*}$select Geometry Deformation $shape $factor escape
+        GiD_Process {*}$select Geometry Deformation [Shape] [Factor] escape
     } else {
         GiD_Process {*}$select Geometry Original escape
     }
@@ -310,6 +319,76 @@ proc femgo::post::Show { result component view } {
 # Shape is the result that deforms the geometry: the mode of a mode or buckling shape, else the displacements.
 proc femgo::post::Shape { } {
     return [expr { [Components Mode] ne "" ? "Mode" : "Displacements" }]
+}
+
+# Auto is the factor of the deformation that GiD chooses for the analysis: its largest displacement (of the last step)
+# drawn as a tenth of the diagonal of the model. It is calculated here, as GiD does: GiD gives the factor drawn once a
+# deformation is drawn, and 1 for some analyses that are not the one shown.
+proc femgo::post::Auto { } {
+    variable analysis
+    variable autos
+    if { [dict exists $autos $analysis] } {
+        return [dict get $autos $analysis]
+    }
+    set auto 1.0
+    lassign [GiD_Info bounding_box] x1 y1 z1 x0 y0 z0
+    set diagonal [expr { sqrt(($x1 - $x0) ** 2 + ($y1 - $y0) ** 2 + ($z1 - $z0) ** 2) }]
+    set last [lindex [Steps $analysis] end]
+    if { ![catch { GiD_Result get -array [list [Shape] $analysis $last] } got] } {
+        set columns [lindex [lindex $got 3] 1]
+        set largest 0.0
+        foreach x [lindex $columns 0] y [lindex $columns 1] z [lindex $columns 2] {
+            set sum 0.0
+            foreach v [list $x $y $z] {
+                if { [string is double -strict $v] && abs($v) < 1e38 } { ;# -3.4e38: no value there
+                    set sum [expr { $sum + $v * $v }]
+                }
+            }
+            set largest [expr { max($largest, sqrt($sum)) }]
+        }
+        if { $largest > 0 && $diagonal > 0 } {
+            set auto [expr { 0.1 * $diagonal / $largest }]
+        }
+    }
+    dict set autos $analysis $auto
+    return $auto
+}
+
+# Factor is the factor of the deformation drawn: the scale of the slider times GiD's.
+proc femgo::post::Factor { } {
+    variable scale
+    variable factor
+    set factor [format %.4g [expr { $scale * [Auto] }]]
+    return $factor
+}
+
+# Scaled: the slider of the scale moved; the drawing follows it once the slider rests a moment.
+proc femgo::post::Scaled { args } {
+    variable redraw
+    variable playing
+    variable factor
+    catch { set factor [format %.4g [expr { $::femgo::post::scale * [Auto] }]] }
+    after cancel $redraw
+    if { $playing eq "" } {
+        set redraw [after 150 femgo::post::Again]
+    }
+}
+
+# Typed: a factor was typed (1: the true size of the displacements); the slider takes it, beyond its end too.
+proc femgo::post::Typed { } {
+    variable factor
+    variable scale
+    variable w
+    set auto [Auto]
+    if { ![string is double -strict $factor] || $factor < 0 || $auto <= 0 } {
+        Factor
+        return
+    }
+    set scale [expr { $factor / $auto }]
+    if { $scale > [$w.scale.slider cget -to] } {
+        $w.scale.slider configure -to [expr { ceil($scale) }]
+    }
+    Again
 }
 
 # Again draws the item drawn last in the analysis and step chosen now, if it is there; else the first item.
@@ -357,7 +436,8 @@ proc femgo::post::Animated { } {
     return ""
 }
 
-# Animate starts or stops the animation of the analysis chosen, with what is drawn.
+# Animate starts or stops the animation of the analysis chosen, with what is drawn, from where its slider is (from the
+# start when it is at the end and does not loop).
 proc femgo::post::Animate { } {
     variable playing
     if { $playing ne "" } {
@@ -368,19 +448,29 @@ proc femgo::post::Animate { } {
     if { $kind eq "" } {
         return
     }
-    variable frame 0
+    variable position
+    variable loop
+    if { $position >= [Length] - 1 && !$loop } {
+        set position 0
+    }
     if { $kind eq "shape" } {
-        variable analysis
-        variable step
         variable shown
-        set result [Shape]
-        variable base [GiD_Info postprocess get main_geom_factor $analysis $step $result]
-        variable shapeOf $result
+        variable shapeOf [Shape]
+        variable base [Factor]
         if { $shown eq "" } {
-            Show $result |$result| contour
+            Show $shapeOf |$shapeOf| contour
         }
     }
     Frame $kind
+}
+
+# Length is how many positions the animation has: the steps, or the frames of a swing.
+proc femgo::post::Length { } {
+    variable analysis
+    if { [Animated] eq "shape" } {
+        return [Swing]
+    }
+    return [expr { max(1, [llength [Steps $analysis]]) }]
 }
 
 proc femgo::post::Stop { } {
@@ -395,29 +485,87 @@ proc femgo::post::Stop { } {
     UpdateButtons
 }
 
-# Frame draws the next frame of the animation and asks for the one after it.
-proc femgo::post::Frame { kind } {
-    variable playing
-    after cancel $playing
-    variable frame
+# Draw draws the position of the animation: a step, or the shape swung that far.
+proc femgo::post::Draw { kind } {
+    variable position
     variable analysis
     variable step
     if { $kind eq "shape" } {
         variable base
         variable shapeOf
-        set f [expr { $base * sin(2.0 * acos(-1) * $frame / 24.0) }]
+        set f [expr { $base * sin(2.0 * acos(-1) * $position / [Swing]) }]
         GiD_Process Mescape Results AnalysisSel $analysis $step Geometry Deformation $shapeOf $f escape escape escape
         GiD_Redraw
-        set wait 50
     } else {
-        set steps [Steps $analysis]
-        set step [lindex $steps [expr { $frame % [llength $steps] }]]
+        set step [lindex [Steps $analysis] $position]
         Again
-        set wait 120
     }
-    incr frame
-    set playing [after $wait [list femgo::post::Frame $kind]]
+}
+
+# Frame draws the position of the animation and asks for the next; without Loop it stops at the end (a shape swings
+# once and is left still, the steps stay at the last).
+proc femgo::post::Frame { kind } {
+    variable playing
+    variable position
+    variable loop
+    after cancel $playing
+    set playing ""
+    set n [Length]
+    if { $position >= $n } {
+        if { !$loop } {
+            set position [expr { $kind eq "shape" ? 0 : $n - 1 }]
+            Stop
+            UpdateSlider $position
+            return
+        }
+        set position 0
+    }
+    Draw $kind
+    UpdateSlider $position
+    incr position
+    set playing [after [expr { $kind eq "shape" ? 50 : 120 }] [list femgo::post::Frame $kind]]
     UpdateButtons
+}
+
+# Moved: the slider of the animation was moved by hand: the animation stops and draws there.
+proc femgo::post::Moved { value } {
+    variable position
+    variable playing
+    variable redraw
+    set at [expr { int(round($value)) }]
+    if { $playing ne "" } {
+        after cancel $playing
+        set playing ""
+    } elseif { $at == $position } {
+        return
+    }
+    set position $at
+    set kind [Animated]
+    if { $kind eq "" } {
+        return
+    }
+    if { $kind eq "shape" } {
+        variable shapeOf [Shape]
+        variable base [Factor]
+    }
+    after cancel $redraw
+    set redraw [after 60 [list femgo::post::DrawAt $kind]]
+}
+
+proc femgo::post::DrawAt { kind } {
+    Draw $kind
+    UpdateButtons
+}
+
+# UpdateSlider puts the slider of the animation at a position without telling Moved.
+proc femgo::post::UpdateSlider { at } {
+    variable w
+    if { [info commands winfo] eq "" || ![winfo exists $w] } {
+        return
+    }
+    $w.anim.slider configure -command {}
+    $w.anim.slider set $at
+    $w.anim.slider configure -command femgo::post::Moved
 }
 
 # Graphable: the item drawn last can be followed in time, when the analysis has several steps and the result is on the
@@ -452,6 +600,10 @@ proc femgo::post::Open { } {
         return
     }
     variable deformed 0
+    variable scale 1.0
+    variable position 0
+    variable autos [dict create]
+    Factor
     Window
 }
 
@@ -554,8 +706,15 @@ proc femgo::post::Window { } {
         ttk::label $w.top.value
         grid x $w.top.value -sticky w -padx 2
         ttk::checkbutton $w.top.deformed -text [= "Deformed shape"] -variable ::femgo::post::deformed \
-            -command { if { $::femgo::post::playing eq "" } { femgo::post::Again } }
-        grid $w.top.deformed - -sticky w -padx 2 -pady {2 4}
+            -command { femgo::post::UpdateButtons; if { $::femgo::post::playing eq "" } { femgo::post::Again } }
+        grid $w.top.deformed - -sticky w -padx 2 -pady {2 0}
+        ttk::frame $w.scale
+        ttk::label $w.scale.label -text [= "Scale"]
+        ttk::scale $w.scale.slider -from 0 -to 3 -variable ::femgo::post::scale -command femgo::post::Scaled
+        ttk::entry $w.scale.factor -textvariable ::femgo::post::factor -width 9
+        bind $w.scale.factor <Return> femgo::post::Typed
+        grid $w.scale.label $w.scale.slider $w.scale.factor -sticky ew -padx 2 -pady {0 4}
+        grid columnconfigure $w.scale 1 -weight 1
         grid configure $w.top.analysis $w.top.step -sticky ew
         grid columnconfigure $w.top 1 -weight 1
         bind $w.top.analysis <<ComboboxSelected>> { femgo::post::Stop; femgo::post::Select $::femgo::post::analysis; femgo::post::Fill; femgo::post::Again }
@@ -565,6 +724,12 @@ proc femgo::post::Window { } {
         ttk::scrollbar $w.scroll -orient vertical -command [list $w.tree yview]
         bind $w.tree <<TreeviewSelect>> femgo::post::Picked
 
+        ttk::frame $w.anim
+        ttk::label $w.anim.label -text [= "Animation"]
+        ttk::scale $w.anim.slider -from 0 -to 1 -command femgo::post::Moved
+        ttk::checkbutton $w.anim.loop -text [= "Loop"] -variable ::femgo::post::loop
+        grid $w.anim.label $w.anim.slider $w.anim.loop -sticky ew -padx 2 -pady {4 0}
+        grid columnconfigure $w.anim 1 -weight 1
         ttk::frame $w.buttons
         ttk::button $w.buttons.animate -text [= "Animate"] -command femgo::post::Animate
         ttk::button $w.buttons.graph -text [= "Graph"] -command femgo::post::Graph
@@ -575,9 +740,11 @@ proc femgo::post::Window { } {
 
         grid $w.head - -sticky ew -pady {2 0}
         grid $w.top - -sticky ew
+        grid $w.scale - -sticky ew
         grid $w.tree $w.scroll -sticky nsew
+        grid $w.anim - -sticky ew
         grid $w.buttons - -sticky ew
-        grid rowconfigure $w 2 -weight 1
+        grid rowconfigure $w 3 -weight 1
         grid columnconfigure $w 0 -weight 1
 
         set pw [Panes]
@@ -631,6 +798,24 @@ proc femgo::post::UpdateButtons { } {
     $w.buttons.animate configure -text [expr { $playing ne "" ? [= "Stop"] : [= "Animate"] }] \
         -state [expr { [Animated] ne "" ? "normal" : "disabled" }]
     $w.buttons.graph configure -state [expr { [Graphable] ? "normal" : "disabled" }]
+    set kind [Animated]
+    if { $kind eq "" } {
+        $w.anim.slider state disabled
+        $w.anim.loop state disabled
+    } else {
+        $w.anim.slider state !disabled
+        $w.anim.loop state !disabled
+        $w.anim.slider configure -to [expr { [Length] - 1 }]
+        if { $playing eq "" && $kind eq "steps" } { ;# at the step chosen
+            variable analysis
+            variable step
+            variable position [expr { max(0, [lsearch -exact [Steps $analysis] $step]) }]
+            UpdateSlider $position
+        }
+    }
+    foreach part [list $w.scale.slider $w.scale.factor] {
+        $part state [expr { $::femgo::post::deformed ? "!disabled" : "disabled" }]
+    }
 }
 
 proc femgo::post::Picked { } {

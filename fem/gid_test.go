@@ -89,7 +89,7 @@ func TestGiDLoadSteps(t *testing.T) {
 		t.Errorf("%d steps of the displacements", n)
 	}
 	for _, want := range []string{`Result "Displacements" "Static" 0.3 Vector`, `ComponentNames "Eps_xx", "Eps_yy", "Eps_xy", "Eps_zz"`,
-		`Result "Eps_2" "Static" 1 Scalar`, `Result "Stress_1" "Static" 1 Scalar`, `Result "Reactions_by_axis//Fy" "Static" 1 Vector`} {
+		`Result "Eps_2" "Static" 1 Scalar`, `Result "Gamma_xy" "Static" 1 Scalar`, `Result "Stress_1" "Static" 1 Scalar`, `Result "Reactions_by_axis//Fy" "Static" 1 Vector`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %s", want)
 		}

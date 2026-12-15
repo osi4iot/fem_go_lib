@@ -278,7 +278,8 @@ func (g *gidWriter) state(w *bufio.Writer, s gidState) {
 		}
 	}
 	// the stresses and the strains of the continuum, as a tensor GiD knows: the shear strains of the tensor are half the
-	// engineering ones (γxy = 2·εxy), else the principal strains that GiD calculates from it would be wrong
+	// engineering ones (γxy = 2·εxy), else the principal strains that GiD calculates from it would be wrong; the
+	// engineering ones are written apart (Gamma_xy…)
 	tensors := [][]string{{"sxx", "syy", "szz", "sxy", "syz", "sxz"}, {"exx", "eyy", "ezz", "gxy", "gyz", "gxz"}}
 	plane := [][]string{{"sxx", "syy", "sxy", "szz"}, {"exx", "eyy", "gxy", "ezz"}}
 	names := [][]string{{"Sxx", "Syy", "Szz", "Sxy", "Syz", "Sxz"}, {"Eps_xx", "Eps_yy", "Eps_zz", "Eps_xy", "Eps_yz", "Eps_xz"}}
@@ -295,6 +296,11 @@ func (g *gidWriter) state(w *bufio.Writer, s gidState) {
 		case all(s.nodes, full):
 			g.tensor(w, header, end, "Solids//"+name, "Matrix", s.nodes, full, names[t], half)
 			mark(used, full)
+			if t == 1 { // the engineering shear strains, as they are usually shown
+				for _, c := range []string{"xy", "yz", "xz"} {
+					g.scalar(w, header, end, "Solids//Gamma_"+c, s.nodes["g"+c])
+				}
+			}
 		case all(s.nodes, flat[:3]):
 			cols := flat
 			if s.nodes[flat[3]] == nil {
@@ -304,6 +310,9 @@ func (g *gidWriter) state(w *bufio.Writer, s gidState) {
 			mark(used, flat)
 			// the principal values in the plane: those that GiD calculates sort zz among them (0 in plane stress),
 			// so its second one is 0 where the first is a tension and the other a compression
+			if t == 1 {
+				g.scalar(w, header, end, "Gamma_xy", s.nodes["gxy"])
+			}
 			p1, p2 := planePrincipal(s.nodes[flat[0]], s.nodes[flat[1]], s.nodes[flat[2]], half(flat[2]))
 			prefix := []string{"Stress_", "Eps_"}[t]
 			g.scalar(w, header, end, prefix+"1", p1)
