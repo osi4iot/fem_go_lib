@@ -148,6 +148,7 @@ func gidCommon(series []*gidSeries, several bool) (items, displacements []*gidIt
 				add(d[0], again, gidItem{series: s, derived: &gidDerived{d[1], of}, linear: true})
 			}
 		case solids && gidSolidMore.MatchString(path): // calculated from the stresses
+		case solids && s.kind == "scalar" && strings.EqualFold(path, "solids//von_mises"): // that of femgo: from the stresses too
 		case s.kind == "matrix" && gidFaceStress.MatchString(path):
 			stresses = append(stresses, s)
 		case s.kind == "scalar" && strings.HasPrefix(strings.ToLower(path), "shells//") && gidMises.MatchString(path) && gidFaceSide.MatchString(path):

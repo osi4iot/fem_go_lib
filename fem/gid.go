@@ -27,7 +27,7 @@ import (
 // (the jumps of a point load are taken on the side of the end); on the shells their forces and moments per unit length
 // and the stresses of their faces, at their corners, in the local axes of each element. The names are those that
 // results.ProcessGiDFiles knows: Displacements, Rotations, Reactions, M_Reactions, Beams//Axial_Force…, Shells//…,
-// Solids//Stresses.
+// Solids//Stresses, and the von Mises stress (Solids//Von_Mises, or Von_Mises in 2D), which GiD does not calculate.
 
 // WriteGiD writes the mesh of m in msh and the results r of its analysis in res, its nodes and elements numbered from 1
 // in their order.
@@ -289,8 +289,13 @@ func (g *gidWriter) state(w *bufio.Writer, s gidState) {
 		default:
 			continue
 		}
-		if t == 0 {
-			used["vonMises"] = true // GiD calculates it from the tensor
+		if t == 0 && s.nodes["vonMises"] != nil { // GiD does not calculate it from the tensor
+			used["vonMises"] = true
+			vm := "Von_Mises"
+			if all(s.nodes, full) {
+				vm = "Solids//Von_Mises"
+			}
+			g.scalar(w, header, end, vm, s.nodes["vonMises"])
 		}
 	}
 	var rest []string

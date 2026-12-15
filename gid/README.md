@@ -49,6 +49,15 @@ folder `exec`; else with the one in the PATH or in the bin folder of Go.
 5. Postprocess, with the nodes and the elements numbered as in the preprocess (also in the summary of the `.log`): the
    displacements, reactions, forces of the bars along them, forces and stresses of the shells and
    stresses of the continuum; the snapshots of a transient as its steps, each mode and buckling shape as an analysis.
+   The window **femgo results** opens with a tree of what the calculation gave, by kind of element, and each item is
+   drawn the way it is usually seen with one click: the deformed shape (or the mode shape) coloured by the
+   displacement; the reactions as vectors; the axial and shear forces, torsion and bending moments as diagrams along
+   the bars; the forces, moments and stresses of the shells and the stresses and strains of the continuum as contours,
+   with their principal directions as vectors. Components that are only noise beside the others of their kind (uz of
+   a plane model, My of bars that bend only about z) are left out. Above, the analysis and the step (with the
+   frequency of a mode, the factor of a buckling shape or the time of a transient); below, Animate (a mode or buckling
+   shape swings; a transient or a path goes through its steps, at the scale of the last), Graph (the evolution in time
+   of the item at the nodes that are picked, in the graphs of GiD) and Summary (that of the `.log`).
 
 The model is in SI units. With Calculation ▸ Results for OSI4IOT, femgo also leaves `<project>_results/results.zip`,
 which the 3D Model panel of OSI4IOT loads.
@@ -58,7 +67,8 @@ which the 3D Model panel of OSI4IOT loads.
 `femgo.tcl` only writes what GiD has (the mesh, the groups of the conditions, the tree); the package
 [`gidmodel`](../gidmodel) of this module makes the model from them, so that its rules are tested with `go test`
 (`gidmodel/model_test.go` uses `femgo.spd`; `cmd/femgo/gid_test.go` runs `femgo.tcl` with GiD imitated in Tcl).
-`femgo.unix.bat` (Linux, macOS) and `femgo.win.bat` (Windows, CRLF) only run the program. On Windows GiD does not run
+`femgo_post.tcl` is the window of the results: its catalog says how each result of femgo is shown, and only the
+window itself needs Tk. `femgo.unix.bat` (Linux, macOS) and `femgo.win.bat` (Windows, CRLF) only run the program. On Windows GiD does not run
 the `.bat` with `cmd.exe` but with its own interpreter (`scripts/command.tcl` of GiD), which knows few commands (no
 `%~1`, no `set /p`, and a program it runs is waited for): `femgo.win.bat` gives the work to its command `tcl`, which runs
 the rest of the file as Tcl with the arguments in `rargv`. So it does not run in `cmd.exe`; `cmd/femgo/gid_test.go`

@@ -95,6 +95,9 @@ func TestFemWriteGiD(t *testing.T) {
 			for _, s := range got.States {
 				states = append(states, s.Name)
 			}
+			if slices.Contains(names, "Von_Mises_2") {
+				t.Errorf("von Mises twice: %v", names)
+			}
 			for _, w := range c.want {
 				if !slices.Contains(names, w) {
 					t.Errorf("no %s in %v", w, names)

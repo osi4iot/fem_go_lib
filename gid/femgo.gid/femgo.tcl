@@ -9,6 +9,10 @@
 proc GiD_Event_InitProblemtype { dir } {
     femgo::SetDir $dir
     GiD_RegisterEvent GiD_Event_AfterWriteCalculationFile femgo::AfterWriteCalculationFile PROBLEMTYPE femgo
+    source [file join $dir femgo_post.tcl]
+    GiD_RegisterEvent GiD_Event_InitGIDPostProcess femgo::post::Open PROBLEMTYPE femgo
+    GiD_RegisterEvent GiD_Event_AfterLoadResults femgo::post::Loaded PROBLEMTYPE femgo
+    GiD_RegisterEvent GiD_Event_EndGIDPostProcess femgo::post::Close PROBLEMTYPE femgo
     if { ![GidUtils::IsTkDisabled] } {
         GidUtils::OpenWindow CUSTOMLIB
     }
