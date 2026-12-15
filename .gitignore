@@ -1,0 +1,5 @@
+# binaries of the CLI and of the tests
+/femgo
+/dist/
+*.test
+*.out

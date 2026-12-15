@@ -1,6 +1,6 @@
 # `fem` model and result format (F0)
 
-Specification of the input and output of the `pipelines/fem` package, exposed to Function nodes as `go.fem` (`function_library/fem.go`) and to the AI agents as tools. It is also used by the AI agents that choose `fem_solver` (`nodes/aiAgentFem.go`), whose skill `fem-modelling` sums up this format: a change here must reach it. There is a guide with examples in [GUIDE.md](GUIDE.md).
+Specification of the input and output of the `fem` package of fem_go_lib. In OSI4IOT it is exposed to the Function nodes as `go.fem` (`images/pipelines/function_library/fem.go`) and to the AI agents that choose `fem_solver` (`images/pipelines/nodes/aiAgentFem.go`), whose skill `fem-modelling` sums up this format: a change here must reach it. There is a guide with examples of `go.fem` in OSI4IOT, [`images/pipelines/function_library/fem_guide.md`](https://github.com/osi4iot/osi4iot/blob/master/images/pipelines/function_library/fem_guide.md).
 
 - [1. Principles](#1-principles)
 - [2. The model](#2-the-model)

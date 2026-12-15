@@ -11,8 +11,8 @@ import (
 )
 
 // The materials, for who only gives a name: {"steel": "S275"}. materials.csv is the only
-// source: from it also comes the skill materials of admin_api (builtinMaterialsSkill.ts,
-// see TestMaterialsSkill). Its columns, besides the properties:
+// source: from it also comes the skill materials of OSI4IOT (KnownMaterials, Row and
+// AdditionalMaterialsCSV). Its columns, besides the properties:
 //   - E_rep_GPa, nu_rep: the values to calculate with, where there is a range;
 //   - G_rep_GPa: of those that are not isotropic. Without it they have no G;
 //   - default_for: the generic names that choose it ("steel"); aliases: its other names.
@@ -20,6 +20,26 @@ import (
 //
 //go:embed materials.csv
 var materialsCSV string
+
+// Other properties by family (creep, kmod, fatigue, soils…), only to be read: no calculation uses them.
+//
+//go:embed materials_additional.csv
+var additionalMaterialsCSV string
+
+// KnownMaterials are the rows of materials.csv, in its order.
+func KnownMaterials() []*KnownMaterial { return knownMaterials }
+
+// Row is the row of materials.csv of the material, as it is written, by the name of its column.
+func (k *KnownMaterial) Row() map[string]string {
+	row := make(map[string]string, len(k.row))
+	for c, v := range k.row {
+		row[c] = v
+	}
+	return row
+}
+
+// AdditionalMaterialsCSV is materials_additional.csv as it is written.
+func AdditionalMaterialsCSV() string { return additionalMaterialsCSV }
 
 // wideRange is the ratio of the extremes of E from which the range is told.
 const wideRange = 1.5
