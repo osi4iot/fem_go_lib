@@ -38,6 +38,24 @@ func (s *system) massPieces() []*piece {
 		out = append(out, p)
 		s.elementMass = append(s.elementMass, p)
 	}
+	// those of the continuum and the shells, the costly ones, by groups of elements among several goroutines (each
+	// writes only its own): the same pieces as one by one
+	own := make([]*piece, len(m.elems))
+	parallelFor(len(m.elems), 32, func(k int) {
+		el := m.elems[k]
+		rho := el.mat.Rho
+		if math.IsNaN(rho) {
+			rho = 0
+		}
+		switch {
+		case el.typ.kind == kindSolid && el.typ.dim == 3:
+			own[k] = m.solid3Mass(el, rho, 3)
+		case el.typ.kind == kindSolid:
+			own[k] = m.solidMass(el, rho*el.sec.T)
+		case el.typ.kind == kindShell:
+			own[k] = m.shellMass(el)
+		}
+	})
 	for k, el := range m.elems {
 		rho := el.mat.Rho
 		if math.IsNaN(rho) {
@@ -49,13 +67,9 @@ func (s *system) massPieces() []*piece {
 		}
 		switch el.typ.kind {
 		case kindSolid:
-			if el.typ.dim == 3 {
-				element(m.solid3Mass(el, rho, 3))
-				break
-			}
-			element(m.solidMass(el, rho*el.sec.T))
+			element(own[k])
 		case kindShell:
-			element(s.onHidden(el, m.shellMass(el)))
+			element(s.onHidden(el, own[k]))
 		case kindBar:
 			element(m.barMass(el, line))
 		case kindTruss:

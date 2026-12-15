@@ -80,6 +80,23 @@ func report(w io.Writer, r *fem.Result, num numbers) {
 		}
 		line("Combination %s: %s%s", c.Name, c.Expression, state)
 	}
+	if c := r.Contact; c != nil {
+		for k, p := range c.Pairs {
+			slipping := ""
+			if p.Slipping > 0 {
+				slipping = fmt.Sprintf(", %d slipping", p.Slipping)
+			}
+			reach := ""
+			if p.OutOfReach > 0 {
+				reach = fmt.Sprintf(", %d out of reach", p.OutOfReach)
+			}
+			line("Contact %d: %d of %d slave nodes in contact%s%s; largest pressure %.5g; force of the master on the slave (%.5g, %.5g, %.5g)",
+				k+1, p.Active, p.Nodes, slipping, reach, p.MaxPressure, p.Force[0], p.Force[1], p.Force[2])
+			if p.MaxWear > 0 {
+				line("Contact %d: deepest wear %.4g, volume worn %.4g", k+1, p.MaxWear, p.WornVolume)
+			}
+		}
+	}
 	if s := r.Summary; s != nil {
 		if s.CriticalFactor != nil && len(r.Buckling) == 0 {
 			line("Critical load factor: %.5g", *s.CriticalFactor)

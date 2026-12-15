@@ -659,18 +659,26 @@ func (p *geoProblem) tangent(k *skyline[float64]) {
 	p.each(p.lam, true, func(dofs [6]int, _ [6]float64, kt *[36]float64) {
 		add(dofs[:], func(i, j int) float64 { return kt[i*6+j] })
 	})
-	for _, c := range p.corots {
-		m := c.size()
+	// the tangents of the co-rotational elements and of the continuum, by groups of elements among several goroutines,
+	// added in their order (the same matrix as one by one)
+	inGroups(len(p.corots), 64, func(k int) []float64 {
+		m := p.corots[k].size()
 		kt := make([]float64, m*m)
-		p.corot(c, p.lam, kt)
-		add(corotDofs(c), func(i, j int) float64 { return kt[i*m+j] })
-	}
-	for _, e := range p.solids {
-		m := len(e.dofs)
+		p.corot(p.corots[k], p.lam, kt)
+		return kt
+	}, func(k int, kt []float64) {
+		m := p.corots[k].size()
+		add(corotDofs(p.corots[k]), func(i, j int) float64 { return kt[i*m+j] })
+	})
+	inGroups(len(p.solids), 32, func(k int) []float64 {
+		m := len(p.solids[k].dofs)
 		kt := make([]float64, m*m)
-		p.solid(e, p.lam, kt)
-		add(e.dofs, func(i, j int) float64 { return kt[i*m+j] })
-	}
+		p.solid(p.solids[k], p.lam, kt)
+		return kt
+	}, func(k int, kt []float64) {
+		m := len(p.solids[k].dofs)
+		add(p.solids[k].dofs, func(i, j int) float64 { return kt[i*m+j] })
+	})
 	for _, sp := range s.linearSprings() {
 		add(sp.dofs, func(i, j int) float64 { return sp.k[i*sp.n+j] })
 	}

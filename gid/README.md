@@ -38,6 +38,11 @@ folder `exec`; else with the one in the PATH or in the bin folder of Go.
    - Supports: the displacements and rotations held (at 0 or at a value), springs, temperatures.
    - Loads: on points, along bars, on shells, on the faces of solids and the edges of the 2D continuum, the weight,
      temperature changes, masses, and the thermal ones. Each may name a load case and a time function.
+   - Contact: Contact surfaces (lines of the 2D continuum, faces of solids, shells) with their pair and role (slave,
+     master, or self), and in Pairs the method (auto, penalty, dual), friction, search distance, penalty, wear and,
+     for the heat, conductance. Two bodies at the same place with their own nodes: give each surface its body (the
+     group of its elements). In static analyses and in transient ones with geometry nonlinear; the contact pressure
+     is in the postprocess.
    - Load cases, combinations (ULS and SLS of EN 1990, or their factors), time functions and the analysis.
 3. Mesh: each line of bars as one element (femgo divides the frames inside: Divisions); shells with linear triangles.
 4. Calculate. GiD writes `<project>.dat` (the mesh and the groups), `<project>-tree.xml` (the tree) and

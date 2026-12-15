@@ -85,6 +85,7 @@ func (b *builder) build() {
 	b.supports()
 	b.structuralLoads()
 	b.thermalLoads()
+	b.contacts()
 	b.loadCases()
 	b.timeFunctions()
 	b.analysis()
@@ -618,16 +619,20 @@ func fix(fixed map[string]float64, all []string) any {
 	for _, v := range fixed {
 		zero = zero && v == 0
 	}
-	translations := 0
+	translations, allTranslations := 0, 0 // held, and of the dimension (2 in 2D, where all is ux uy rz)
 	for _, d := range all {
-		if _, ok := fixed[d]; ok && d[0] == 'u' {
+		if d[0] != 'u' {
+			continue
+		}
+		allTranslations++
+		if _, ok := fixed[d]; ok {
 			translations++
 		}
 	}
 	if zero && len(fixed) == len(all) {
 		return "fixed"
 	}
-	if zero && translations == len(fixed) && translations == len(all)/2 {
+	if zero && translations == len(fixed) && translations == allTranslations {
 		return "pinned"
 	}
 	if zero {
@@ -993,4 +998,172 @@ func (b *builder) run() Run {
 		return Run{}
 	}
 	return Run{MaxMemoryMB: int(number(r, "max_memory", 0)), TimeoutMin: number(r, "timeout", 0), ResultsSet: flag(r, "results_set")}
+}
+
+// contacts makes the pairs of contact: the groups of Contact surfaces of each pair, by their role, as its slave and
+// master (or its self surface), with the values of the pair. A surface of shells is their elements; one of the
+// continuum the free sides or faces on its nodes, of the elements of its body if one is given.
+func (b *builder) contacts() {
+	roles := map[string]map[string][]*Node{} // pair → role → groups
+	var order []string
+	for _, g := range b.groups("contact_surfaces") {
+		pair, role := g.value("pair"), or(g.value("role"), "slave")
+		if pair == "" {
+			fail("%s has no contact pair: create one in Contact ▸ Pairs", where(g))
+		}
+		if roles[pair] == nil {
+			roles[pair] = map[string][]*Node{}
+			order = append(order, pair)
+		}
+		roles[pair][role] = append(roles[pair][role], g)
+	}
+	if len(order) == 0 {
+		return
+	}
+	pairs := map[string]*Node{}
+	for _, p := range b.blocks("pair") {
+		pairs[p.Attrs["name"]] = p
+	}
+	var out []any
+	for _, name := range order {
+		p := pairs[name]
+		if p == nil {
+			fail("the contact pair %q of the contact surfaces is not among the pairs of Contact", name)
+		}
+		r := roles[name]
+		c := map[string]any{}
+		switch {
+		case len(r["self"]) > 0 && (len(r["slave"]) > 0 || len(r["master"]) > 0):
+			fail("the contact pair %q has a self surface and slave or master ones: self contact is of one surface alone", name)
+		case len(r["self"]) > 0:
+			c["self"] = b.contactSurface(name, "self", r["self"])
+		case len(r["slave"]) == 0 || len(r["master"]) == 0:
+			fail("the contact pair %q needs a slave surface and a master one (or a self surface)", name)
+		default:
+			c["slave"] = b.contactSurface(name, "slave", r["slave"])
+			c["master"] = b.contactSurface(name, "master", r["master"])
+		}
+		if m := or(p.value("method"), "auto"); m != "auto" {
+			c["method"] = m
+		}
+		if f := number(p, "friction", 0); f != 0 {
+			if f < 0 {
+				fail("the friction of the contact pair %q must be 0 or more", name)
+			}
+			c["friction"] = f
+		}
+		for _, k := range []string{"search", "penalty", "wear", "gapConductivity"} {
+			if v := number(p, k, 0); v != 0 {
+				if v < 0 {
+					fail("%s of the contact pair %q must be positive", k, name)
+				}
+				c[k] = v
+			}
+		}
+		if h := b.conductance(p); h != nil {
+			c["conductance"] = h
+		} else if b.problem == "thermal" {
+			fail("in a thermal problem the contact pair %q needs a conductance: the heat that goes through it", name)
+		}
+		if b.problem == "thermal" {
+			delete(c, "friction")
+			delete(c, "wear")
+		}
+		out = append(out, c)
+	}
+	b.model["contacts"] = out
+}
+
+// contactSurface is the surface of a role of a pair, from its groups.
+func (b *builder) contactSurface(pair, role string, groups []*Node) map[string]any {
+	name := fmt.Sprintf("contact %s %s", pair, role)
+	var shells, others []int
+	var bodies []*Node
+	for _, g := range groups {
+		for _, id := range b.group(g).Elements {
+			k, ok := b.elemIndex[id]
+			if !ok {
+				continue
+			}
+			if b.elemType[id] == "SHELL3D" {
+				shells = append(shells, k)
+			} else {
+				others = append(others, k)
+			}
+		}
+		if body := g.value("body"); body != "" {
+			bodies = append(bodies, &Node{Tag: "group", Attrs: map[string]string{"n": body}})
+		}
+	}
+	if len(shells) > 0 {
+		if len(bodies) > 0 {
+			fail("the %s surface of the contact pair %q is of shells: it has no body", role, pair)
+		}
+		sort.Ints(shells)
+		b.elemSets[name] = slices.Compact(shells)
+		return map[string]any{"elements": name}
+	}
+	var list []int
+	for _, g := range groups {
+		for _, id := range b.group(g).Nodes {
+			if i, ok := b.nodeIndex[id]; ok {
+				list = append(list, i)
+			}
+		}
+	}
+	if len(list) == 0 {
+		fail("the %s surface of the contact pair %q has no nodes of the elements of the model (mesh it)", role, pair)
+	}
+	sort.Ints(list)
+	b.nodeSets[name] = slices.Compact(list)
+	out := map[string]any{"boundary": name}
+	if len(bodies) > 0 {
+		var elems []int
+		for _, g := range bodies {
+			if b.mesh.Groups[g.Attrs["n"]] == nil {
+				fail("the body %q of the %s surface of the contact pair %q is not a group with a condition (give it the properties of its elements)", g.Attrs["n"], role, pair)
+			}
+			for _, id := range b.group(g).Elements {
+				if k, ok := b.elemIndex[id]; ok {
+					elems = append(elems, k)
+				}
+			}
+		}
+		if len(elems) == 0 {
+			fail("the body of the %s surface of the contact pair %q has no elements of the model", role, pair)
+		}
+		sort.Ints(elems)
+		set := name + " body"
+		b.elemSets[set] = slices.Compact(elems)
+		out["elements"] = set
+	}
+	return out
+}
+
+// conductance is that of a pair: a number, or a table "pressure h; pressure h; …"; nil when not given.
+func (b *builder) conductance(p *Node) any {
+	v := strings.TrimSpace(p.value("conductance"))
+	if v == "" {
+		return nil
+	}
+	if f, err := strconv.ParseFloat(strings.ReplaceAll(v, ",", "."), 64); err == nil {
+		if f <= 0 {
+			fail("the conductance of the contact pair %q must be positive", p.Attrs["name"])
+		}
+		return f
+	}
+	var table []any
+	for _, row := range strings.FieldsFunc(v, func(r rune) bool { return r == ';' || r == '\n' }) {
+		f := strings.Fields(row)
+		if len(f) != 2 {
+			fail("each row of the conductance of the contact pair %q is a pressure and h: %q", p.Attrs["name"], row)
+		}
+		pr, e1 := strconv.ParseFloat(f[0], 64)
+		h, e2 := strconv.ParseFloat(f[1], 64)
+		if e1 != nil || e2 != nil {
+			fail("the conductance of the contact pair %q has %q, which is not two numbers", p.Attrs["name"], row)
+		}
+		table = append(table, []float64{pr, h})
+	}
+	return table
 }

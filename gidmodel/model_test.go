@@ -263,6 +263,103 @@ end group
 	}
 }
 
+// Contact: a block pressed on another one, the two at the same place on y = 1 with their own nodes. The slave is
+// given with its body; the pressure goes through the contact.
+func TestContact(t *testing.T) {
+	m := mesh(t, `femgo-gid 1
+nodes
+1 0 0 0
+2 1 0 0
+3 2 0 0
+4 0 1 0
+5 1 1 0
+6 2 1 0
+7 0 1 0
+8 1 1 0
+9 2 1 0
+10 0 2 0
+11 1 2 0
+12 2 2 0
+end nodes
+elements
+1 Quadrilateral 4 1 2 5 4
+2 Quadrilateral 4 2 3 6 5
+3 Quadrilateral 4 7 8 11 10
+4 Quadrilateral 4 8 9 12 11
+end elements
+group Lower
+nodes 1 2 3 4 5 6
+elements 1 2
+end group
+group Upper
+nodes 7 8 9 10 11 12
+elements 3 4
+end group
+group Base
+nodes 1 2 3
+end group
+group Corner
+nodes 10
+end group
+group Top
+nodes 10 11 12
+end group
+group Below
+nodes 4 5 6 7 8 9
+end group
+group Above
+nodes 4 5 6 7 8 9
+end group
+`)
+	tree := spd(t)
+	set(t, tree, "general", map[string]string{"dimension": "2D", "planeType": "planeStrain"})
+	assign(t, tree, "plane", "Lower", nil)
+	assign(t, tree, "plane", "Upper", nil)
+	assign(t, tree, "supports", "Base", nil)
+	assign(t, tree, "supports", "Corner", map[string]string{"fix_uy": "0"})
+	assign(t, tree, "boundary_loads", "Top", map[string]string{"p": "1e6"})
+	if _, _, _, err := Model(m, tree); err != nil {
+		t.Fatalf("without contact the model is made (and then is a mechanism): %v", err)
+	}
+	// the two surfaces have the nodes of both bodies there: each says its body
+	assign(t, tree, "contact_surfaces", "Above", map[string]string{"role": "slave", "body": "Upper"})
+	if _, _, _, err := Model(m, tree); err == nil || !strings.Contains(err.Error(), "slave surface and a master") {
+		t.Fatalf("a pair without master: %v", err)
+	}
+	assign(t, tree, "contact_surfaces", "Below", map[string]string{"role": "master", "body": "Lower"})
+	model, r := solve(t, m, tree)
+	// in 2D a support of ux alone is not "pinned" (ux and uy)
+	if fix := model["supports"].([]any)[1].(map[string]any)["fix"]; fmt.Sprint(fix) != "[ux]" {
+		t.Errorf("the corner holds %v, want [ux]", fix)
+	}
+	contacts := model["contacts"].([]any)
+	c := contacts[0].(map[string]any)
+	if c["slave"].(map[string]any)["elements"] != "contact Contact 1 slave body" || c["master"].(map[string]any)["boundary"] != "contact Contact 1 master" {
+		t.Errorf("contacts %v", contacts)
+	}
+	// 1 MPa on 2 m (per unit thickness) goes through the contact to the base
+	if r.Contact == nil || len(r.Contact.Pairs) != 1 {
+		t.Fatalf("contact %+v", r.Contact)
+	}
+	if fy := r.Contact.Pairs[0].Force[1]; math.Abs(fy-2e6) > 1 {
+		t.Errorf("force of the master on the slave %g, want 2e6", fy)
+	}
+	if fy := r.Summary.Reactions["fy"]; math.Abs(fy-2e6) > 1 {
+		t.Errorf("Σ reactions fy %g", fy)
+	}
+	// a pair of the conditions that is not among the pairs, and a self surface with a slave
+	assign(t, tree, "contact_surfaces", "Top", map[string]string{"role": "self"})
+	if _, _, _, err := Model(m, tree); err == nil || !strings.Contains(err.Error(), "self contact is of one surface") {
+		t.Fatalf("self with slave and master: %v", err)
+	}
+	c2 := tree.find("condition", "contact_surfaces")
+	c2.Children = c2.Children[:len(c2.Children)-1]
+	assign(t, tree, "contact_surfaces", "Top", map[string]string{"pair": "Contact 2", "role": "self"})
+	if _, _, _, err := Model(m, tree); err == nil || !strings.Contains(err.Error(), "not among the pairs") {
+		t.Fatalf("an unknown pair: %v", err)
+	}
+}
+
 // Shells: triangles only; the modes of a plate.
 func TestShellModes(t *testing.T) {
 	m := mesh(t, `femgo-gid 1

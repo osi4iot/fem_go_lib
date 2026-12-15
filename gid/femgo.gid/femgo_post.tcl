@@ -46,6 +46,8 @@ proc femgo::post::Catalog { } {
         [list Accelerations ax Ax "" contour] \
         [list Accelerations ay Ay "" contour] \
         [list Accelerations az Az "" contour] \
+        [list Contact Pressure Contact_Pressure "" contour] \
+        [list Contact "Wear depth" Wear "" contour] \
         [list "" Temperature Temperature "" contour] \
         [list "" Potential Potential "" contour] \
         [list Bars "Axial force N" Beams//Axial_Force "" diagram] \

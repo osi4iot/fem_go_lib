@@ -304,6 +304,22 @@ func (p *geoProblem) corotForces(lam float64) [][]float64 {
 	return out
 }
 
+// inGroups evaluates eval(0) … eval(n−1) by parallelFor, a part of them at a time (so that only the results of a part
+// are kept, not those of all the elements: the tangents of a large model), and gives each result to use, in order, in
+// the goroutine of the caller.
+func inGroups(n, block int, eval func(k int) []float64, use func(k int, x []float64)) {
+	part := 64 * block
+	got := make([][]float64, min(n, part))
+	for start := 0; start < n; start += part {
+		end := min(n, start+part)
+		parallelFor(end-start, block, func(i int) { got[i] = eval(start + i) })
+		for i := range end - start {
+			use(start+i, got[i])
+			got[i] = nil
+		}
+	}
+}
+
 // parallelFor calls do(0) … do(n−1), each on its own data, among several goroutines when there are many: each takes the
 // next block when it ends one, as the cores may not be alike. A panic goes to the caller, where the analysis recovers it
 // (panics.go).

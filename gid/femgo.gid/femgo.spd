@@ -192,6 +192,25 @@
     </condition>
   </container>
 
+  <container n="contact" pn="Contact" help="Surfaces that may touch, with or without friction: in the static analysis (geometry linear or nonlinear) and the transient one with geometry nonlinear; the heat through them in thermal and thermomechanical problems. Not in modal or buckling analyses.">
+    <condition n="contact_surfaces" pn="Contact surfaces" ov="line,surface" ovm="node" help="Lines of the 2D continuum, faces of the solids or shells (their surfaces) of a contact pair: the slave (the softer body, or the finer mesh), the master, or a surface that may touch itself (self). Several groups may share a pair and a role.">
+      <value n="pair" pn="Pair" v="Contact 1" values="[femgo::Names pair]" editable="0"/>
+      <value n="role" pn="Role" v="slave" values="slave,master,self" dict="slave,Slave,master,Master,self,Self contact"/>
+      <value n="body" pn="Body (group)" v="" help="Only for two bodies at the same place (their surfaces on each other, with their own nodes): the group whose elements are this body, so that its faces there are told from those of the other one."/>
+    </condition>
+    <container n="pairs" pn="Pairs" help="Right button: copy one to make another.">
+      <blockdata n="pair" name="Contact 1" sequence="1" editable_name="unique" morebutton="0">
+        <value n="method" pn="Method" v="auto" values="auto,penalty,dual" dict="auto,Auto (exact without friction),penalty,Penalty,dual,Dual multipliers (exact, geometry nonlinear)" help="auto: the exact dual mortar without friction in a static analysis with geometry linear, else the penalty. dual: exact, with friction and large sliding (geometry nonlinear)."/>
+        <value n="friction" pn="Friction μ" v="0"/>
+        <value n="search" pn="Search distance (m)" v="" help="How far along the normal a slave node is paired with the master. Empty: the mean size of the faces."/>
+        <value n="penalty" pn="Penalty" v="" help="Of the penalty method: ε = penalty·E/h (empty: 100)."/>
+        <value n="wear" pn="Wear k (m²/N)" v="" help="Archard's law: the depth worn grows by k·p·slip (steel on steel dry about 1e-13)."/>
+        <value n="conductance" pn="Conductance (W/m²·K)" v="" help="Thermal and thermomechanical: the heat through the contact, h·(Ts − Tm). A number, or a table pressure h; pressure h; …"/>
+        <value n="gapConductivity" pn="Gap conductivity (W/m·K)" v="" help="Of what fills the gap while it is open (with conductance)."/>
+      </blockdata>
+    </container>
+  </container>
+
   <container n="cases" pn="Load cases" help="Right button: copy one to make another. A load names its case; when some do, all must (the weight too). Only the cases that loads name are used.">
     <blockdata n="case" name="G" sequence="1" editable_name="unique" morebutton="0">
       <value n="type" pn="Type" v="permanent" values="permanent,variable"/>

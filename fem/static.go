@@ -359,19 +359,14 @@ func newSystem(m *Model) *system {
 	if m.structural() {
 		s.lineHingeNodes(hidden)
 	}
+	own := m.elementPieces()
 	for k, el := range m.elems {
 		var p *piece
 		switch {
-		case el.typ.kind == kindSolid:
-			p = m.solidPiece(el)
 		case el.typ.kind == kindShell:
-			p = s.onHidden(el, m.shellPiece(el))
-		case !m.structural():
-			p = m.fieldLine(el)
-		case el.typ.kind == kindBar:
-			p = m.barPiece(el)
-		case el.typ.kind == kindTruss:
-			p = m.trussPiece(el)
+			p = s.onHidden(el, own[k])
+		case own[k] != nil:
+			p = own[k]
 		case el.typ.kind == kindFrame:
 			f := m.frame(k, hidden)
 			s.frames[k] = f
@@ -408,6 +403,30 @@ func newSystem(m *Model) *system {
 		copy(s.nodal[6*i:6*i+6], m.nodal[i][:])
 	}
 	return s
+}
+
+// elementPieces are the stiffness and the loads of each element that is its own (not a frame, whose sub-elements share
+// hidden nodes; a shell's still in its own nodes), among several goroutines when they are many: each element reads
+// only the model and writes only its piece, so the pieces, and the matrix added from them in their order, are the
+// same as one by one.
+func (m *Model) elementPieces() []*piece {
+	out := make([]*piece, len(m.elems))
+	parallelFor(len(m.elems), 32, func(k int) {
+		el := m.elems[k]
+		switch {
+		case el.typ.kind == kindSolid:
+			out[k] = m.solidPiece(el)
+		case el.typ.kind == kindShell:
+			out[k] = m.shellPiece(el)
+		case !m.structural():
+			out[k] = m.fieldLine(el)
+		case el.typ.kind == kindBar:
+			out[k] = m.barPiece(el)
+		case el.typ.kind == kindTruss:
+			out[k] = m.trussPiece(el)
+		}
+	})
+	return out
 }
 
 // number numbers the equations, with RCM if it gives a smaller profile, and
