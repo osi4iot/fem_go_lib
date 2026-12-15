@@ -84,6 +84,28 @@ func TestFemSetZip(t *testing.T) {
 	}
 }
 
+// Two sets written without a name or a date of their own (as femgo writes them) have each their folder, which the
+// browsers keep by its name; the same results, the same folder.
+func TestFemSetFolderOfContent(t *testing.T) {
+	write := func(results map[string]any) string {
+		raw, err := json.Marshal(results)
+		if err != nil {
+			t.Fatal(err)
+		}
+		set, err := WriteFemResultsSet(raw, FemResultsZipFile, t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return set
+	}
+	one := write(testContent())
+	other := testContent()
+	other["note"] = "another model"
+	if two := write(other); two == one || write(testContent()) != one || !strings.HasPrefix(one, "set_") {
+		t.Fatal(one, two)
+	}
+}
+
 // rewrite writes a file of a set again with DuckDB: "t" is its present table
 func rewrite(t *testing.T, files map[string][]byte, name, query, options string) {
 	t.Helper()

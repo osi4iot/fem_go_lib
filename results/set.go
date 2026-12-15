@@ -2,7 +2,9 @@ package results
 
 import (
 	"archive/zip"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -57,6 +59,7 @@ func WriteFemResultsSet(results []byte, fileName, dir string) (string, error) {
 		return "", err
 	}
 	fr := NewFemResultsProcessor(dir, fileName, "")
+	fr.contentSum = contentSum(results)
 	if err := fr.process(&data, nil); err != nil {
 		return "", err
 	}
@@ -83,6 +86,7 @@ func FemResultsZip(results, glb []byte, out io.Writer) error {
 		return err
 	}
 	fr := NewFemResultsProcessor(dir, "results.json", "")
+	fr.contentSum = contentSum(results, glb)
 	if err := fr.process(&data, nil); err != nil {
 		return err
 	}
@@ -92,6 +96,16 @@ func FemResultsZip(results, glb []byte, out io.Writer) error {
 		}
 	}
 	return fr.zipSet(out)
+}
+
+// contentSum is a hash of some files, each with its length so that two lists of them do not have the same.
+func contentSum(files ...[]byte) string {
+	h := sha256.New()
+	for _, f := range files {
+		fmt.Fprintf(h, "%d|", len(f))
+		h.Write(f)
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // zipSet puts the set that was written, its manifest and its 3D model, if there is one, in a .zip

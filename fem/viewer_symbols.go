@@ -2,6 +2,7 @@ package fem
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"sort"
@@ -938,7 +939,9 @@ func (x *viewerExporter) supportSymbols(s symbolMesh, size float64) {
 		}
 	}
 	sides, round, rows := rollerSides(rolling)
-	for n, dofs := range supports {
+	// by their nodes, so that the same model gives the same file
+	for _, n := range slices.Sorted(maps.Keys(supports)) {
+		dofs := supports[n]
 		held := func(list []int) (count int) {
 			for _, d := range list {
 				if _, ok := dofs[d]; ok {

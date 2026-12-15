@@ -190,7 +190,10 @@ type FemResultsProcessor struct {
 	jsonFileLastModified string
 	fileBytes            int64
 	chunkBytes           int64
-	fileColumns          int
+	// contentSum: a hash of the results themselves, when their name and date do not tell one from another
+	// (WriteFemResultsSet, FemResultsZip): the folder of the set changes with them
+	contentSum  string
+	fileColumns int
 }
 
 func NewFemResultsProcessor(femResultsDir string, jsonFileName string, jsonFileLastModified string) *FemResultsProcessor {
@@ -238,11 +241,15 @@ func FemResultsPath(manifest []byte) string {
 	return m.Path
 }
 
-// path is the folder of the set: the same for the same JSON
+// path is the folder of the set: the same for the same JSON, another for other results (the browsers keep the files of
+// a set by its folder)
 func (fr *FemResultsProcessor) path() string {
 	key := fmt.Sprintf("%d|%s|%s", FemResultsFormat, fr.jsonFileName, fr.jsonFileLastModified)
 	if strings.HasSuffix(strings.ToLower(fr.jsonFileName), ".zip") { // (the browsers keep the files of a set)
 		key += fmt.Sprintf("|%d", gidReader)
+	}
+	if fr.contentSum != "" {
+		key += "|" + fr.contentSum
 	}
 	sum := sha256.Sum256([]byte(key))
 	return "set_" + hex.EncodeToString(sum[:6])
