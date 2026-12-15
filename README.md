@@ -13,9 +13,13 @@ It is the solver of the [OSI4IOT](https://github.com/osi4iot/osi4iot) platform, 
 | Package | What it has |
 |---|---|
 | [`fem`](fem) | the model (JSON), its validation, the elements, materials and analyses, the results, and the structure of a 3D scene (`FromScene`) |
+| [`results`](results) | sets of FEM results as Parquet files with a `manifest.json` (format 3): written from the results of `fem` (`ToViewer`), from the files of GiD (`.post.msh` and `.post.res`, also several meshes of bars, shells and solids in one model) or checked when another program wrote them; their content (load cases, modes, histories, sequences, spectra, combinations) and the variables of the states computed together, with the values between them interpolated |
 
-More will come: the writer and reader of the results as Parquet, the files of GiD, a command line program
-(`femgo`) that solves a data file, and a sparse direct solver (MUMPS) behind a build tag.
+The format of the sets is described in Spanish in
+[`docs/formato_resultados_fem.md`](https://github.com/osi4iot/osi4iot/blob/master/docs/formato_resultados_fem.md) of OSI4IOT.
+
+More will come: a command line program (`femgo`) that solves a data file, the writer of the files of GiD, and a sparse
+direct solver (MUMPS) behind a build tag.
 
 ## Use
 
@@ -36,6 +40,9 @@ The format of the models and of the results is described in [`fem/FORMAT.md`](fe
 ```
 go test ./...
 ```
+
+The tests of `results` read the Parquet files they write with DuckDB (`github.com/duckdb/duckdb-go`, only in the tests),
+which needs CGO.
 
 The scenes used by the tests are in `fem/testdata`. The table of materials (`fem/materials.csv`) is also the source of
 the built-in skill `materials` of OSI4IOT, written from it by a test of that repository.
