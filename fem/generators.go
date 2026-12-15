@@ -11,7 +11,8 @@ import (
 // The generators return the mesh of a model as plain data (nodes, elements, sets
 // and elemType), to be completed with materials, supports, loads…
 
-const maxGenerated = 500_000
+// (a variable only so that the comparison with MUMPS, mumps_bench_test.go, can make larger meshes)
+var maxGenerated = 500_000
 
 // Generate runs a generator by its name: beam, frame, truss, rect or box.
 func Generate(name string, args any) (_ map[string]any, err error) {
