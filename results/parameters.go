@@ -253,6 +253,11 @@ func (c *FemContent) familyPoints(f *FemFamily) [][]float64 {
 // CheckPoints compares the points of the steps of a sequence with its families: they must be different and of some
 // family. missing are the points of the families without a step, as text.
 func (c *FemContent) CheckPoints(s *FemSequence, points [][]float64) (missing []string, err error) {
+	return c.checkNamedPoints(s, points, func(k int) string { return fmt.Sprintf("the step %d", k+1) })
+}
+
+// checkNamedPoints is CheckPoints, with what each step is in its errors.
+func (c *FemContent) checkNamedPoints(s *FemSequence, points [][]float64, step func(k int) string) (missing []string, err error) {
 	if len(points) != s.Last-s.First+1 {
 		return nil, fmt.Errorf("the sequence %s has %d steps and %d points", s.Name, s.Last-s.First+1, len(points))
 	}
@@ -271,7 +276,7 @@ func (c *FemContent) CheckPoints(s *FemSequence, points [][]float64) (missing []
 			}
 		}
 		if before, again := steps[key(p)]; again {
-			return nil, fmt.Errorf("the sequence %s: the steps %d and %d are the same point (%s)", s.Name, before+1, k+1, c.PointText(p))
+			return nil, fmt.Errorf("the sequence %s: %s and %s are the same point (%s)", s.Name, step(before), step(k), c.PointText(p))
 		}
 		steps[key(p)] = k
 	}
@@ -288,7 +293,7 @@ func (c *FemContent) CheckPoints(s *FemSequence, points [][]float64) (missing []
 		}
 	}
 	if k := slices.Index(used, false); k >= 0 {
-		return nil, fmt.Errorf("the sequence %s: the step %d (%s) is of no family", s.Name, k+1, c.PointText(points[k]))
+		return nil, fmt.Errorf("the sequence %s: %s (%s) is of no family", s.Name, step(k), c.PointText(points[k]))
 	}
 	return missing, nil
 }

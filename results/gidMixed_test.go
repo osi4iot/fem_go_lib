@@ -196,7 +196,7 @@ End GaussPoints
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, drawn, _, err := gidSimulationData(g, r)
+	_, drawn, _, err := gidSimulationData(g, r, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}

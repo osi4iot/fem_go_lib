@@ -66,3 +66,21 @@ func TestFemResultsZip(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestFemResultsZipStates(t *testing.T) {
+	// the states.json of the project goes with its two files
+	states := `{ "states": [ { "analysis": "Mode_2", "name": "G", "kind": "load" } ] }`
+	dir, err := processTestZip(t, map[string]string{"Project.post.msh": testGidMesh, "Project.post.res": testGidResults, "Project.states.json": states}, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, FemManifest))
+	if err != nil || !strings.Contains(string(raw), `"name":"G","kind":"load"`) {
+		t.Errorf("%v %s", err, raw)
+	}
+	// and an error in it is an error of the whole
+	if _, err := processTestZip(t, map[string]string{"Project.post.msh": testGidMesh, "Project.post.res": testGidResults, "Project.states.json": `{ "states": [ { "analysis": "X", "name": "G" } ] }`}, 1<<20); err == nil ||
+		!strings.Contains(err.Error(), `Project.states.json: states[0]: there is no analysis "X"`) {
+		t.Error(err)
+	}
+}

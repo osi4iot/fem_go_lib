@@ -14,7 +14,7 @@ It is the solver of the [OSI4IOT](https://github.com/osi4iot/osi4iot) platform, 
 |---|---|
 | [`fem`](fem) | the model (JSON), its validation, the elements, materials and analyses, the results, the structure of a 3D scene (`FromScene`), and the files of the postprocess of GiD (`WriteGiD`) |
 | [`gidmodel`](gidmodel) | the model of `fem` from the mesh, the groups and the data tree that the problemtype of GiD writes |
-| [`results`](results) | sets of FEM results as Parquet files with a `manifest.json` (format 3): written from the results of `fem` (`ToViewer`), from the files of GiD (`.post.msh` and `.post.res`, also several meshes of bars, shells and solids in one model) or checked when another program wrote them; their content (load cases, modes, histories, sequences, spectra, combinations) and the variables of the states computed together, with the values between them interpolated |
+| [`results`](results) | sets of FEM results as Parquet files with a `manifest.json` (format 3): written from the results of `fem` (`ToViewer`), from the files of GiD (`.post.msh` and `.post.res`, also several meshes of bars, shells and solids in one model, with a `<project>.states.json` that says the variables of each analysis or step and the names of the load states) or checked when another program wrote them; their content (load cases, modes, histories, sequences, spectra, combinations) and the variables of the states computed together, with the values between them interpolated |
 
 The format of the sets is described in Spanish in
 [`docs/formato_resultados_fem.md`](https://github.com/osi4iot/osi4iot/blob/master/docs/formato_resultados_fem.md) of OSI4IOT.

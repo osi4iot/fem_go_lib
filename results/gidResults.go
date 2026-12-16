@@ -27,6 +27,19 @@ const gidReader = 3
 // An analysis with one step is a state: an independent load case, whatever GiD calls it. One with several is a sequence.
 // The combinations are not in the file: the pipeline writes them.
 func (fr *FemResultsProcessor) ProcessGiDFiles(mshPath, resPath string) error {
+	return fr.ProcessGiDProject(mshPath, resPath, "")
+}
+
+// ProcessGiDProject is ProcessGiDFiles with the <project>.states.json that says what the analyses are (gidStates.go);
+// statesPath "" when there is none. An error in it is an error of the whole: nothing is written.
+func (fr *FemResultsProcessor) ProcessGiDProject(mshPath, resPath, statesPath string) error {
+	var spec *gidStatesFile
+	if statesPath != "" {
+		var err error
+		if spec, err = readGidStates(statesPath); err != nil {
+			return err
+		}
+	}
 	msh, err := os.Open(mshPath)
 	if err != nil {
 		return err
@@ -48,8 +61,15 @@ func (fr *FemResultsProcessor) ProcessGiDFiles(mshPath, resPath string) error {
 	if len(results.series) == 0 {
 		return fmt.Errorf("%s has no results that can be read. %s", filepath.Base(resPath), strings.Join(results.warnings, ". "))
 	}
-	data, drawn, warnings, err := gidSimulationData(meshes, results)
+	project := filepath.Base(mshPath)
+	if strings.HasSuffix(strings.ToLower(project), ".post.msh") {
+		project = project[:len(project)-len(".post.msh")]
+	}
+	data, drawn, warnings, err := gidSimulationData(meshes, results, spec, project)
 	if err != nil {
+		if spec != nil {
+			return fmt.Errorf("%s: %w", filepath.Base(statesPath), err)
+		}
 		return err
 	}
 	if err := fr.process(data, warnings); err != nil {
@@ -283,24 +303,49 @@ func gidItems(series []*gidSeries, several bool) (items []*gidItem, displacement
 	return append(common, items...), displacements, warnings
 }
 
-func gidSimulationData(meshes *gidMeshes, results *gidResults) (*simulationData, []*gidDrawn, []string, error) {
+// spec: the states.json of the project, or nil.
+func gidSimulationData(meshes *gidMeshes, results *gidResults, spec *gidStatesFile, project string) (*simulationData, []*gidDrawn, []string, error) {
+	content, entry, steps, err := gidContent(results.frames, spec, project)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	states := content.States
 	meshes.leaveParts(results.places.found)
 	results.merge()
-	states, sequences, entry := gidContent(results.frames)
-	items, displacements, warnings := gidItems(results.series, len(states) > 1)
+	// (the steps of a sequence of variables are mixed when they are interpolated, as the states are added up)
+	items, displacements, warnings := gidItems(results.series, len(states) > 1 || len(steps) > 0)
 	warnings = append(slices.Concat(meshes.warnings, results.warnings), warnings...)
 	if len(states) > FemMaxStates {
 		return nil, nil, nil, fmt.Errorf("there are %d load cases, more than %d", len(states), FemMaxStates)
 	}
-	entries := len(results.frames)
+	entries := 0
+	for _, k := range entry {
+		if k > 0 {
+			entries++
+		}
+	}
 
 	metadata := map[string]any{
 		"version":   1,
 		"source":    map[string]any{"program": "GiD", "reader": gidReader},
 		"states":    states,
-		"sequences": sequences,
+		"sequences": content.Sequences,
 		// the model is drawn with y up (glb)
 		"axes": [][]float64{{1, 0, 0}, {0, 0, -1}, {0, 1, 0}},
+	}
+	if spec != nil {
+		if len(content.Parameters) > 0 {
+			metadata["parameters"] = content.Parameters
+		}
+		if len(content.Histories) > 0 {
+			metadata["histories"] = content.Histories
+		}
+		if len(content.Combinations) > 0 {
+			metadata["combinations"] = content.Combinations
+		}
+		if content.DefaultCombination != "" {
+			metadata["defaultCombination"] = content.DefaultCombination
+		}
 	}
 	if len(displacements) > 0 {
 		var names []string
@@ -340,6 +385,9 @@ func gidSimulationData(meshes *gidMeshes, results *gidResults) (*simulationData,
 			field := ResultField{NumberOfModes: entries, ResultLocation: "OnGaussPoints", ModalValues: map[string]ModalValue{}}
 			some := false
 			for frame := range i.series.values {
+				if entry[frame] == 0 {
+					continue
+				}
 				values, onPoints := d.result(i, frame, slices.Contains(displacements, i), results.barDisplacement)
 				if values == nil {
 					continue
@@ -406,68 +454,14 @@ func gidSimulationData(meshes *gidMeshes, results *gidResults) (*simulationData,
 		}
 		data.Metadata[key] = raw
 	}
+	if spec != nil {
+		more, err := gidCheckStates(data.Metadata, entries, steps)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		warnings = append(warnings, more...)
+	}
 	return data, drawn, warnings, nil
-}
-
-// gidContent makes a state of each analysis with one step, and a sequence of each one with several. entry is the k of
-// each frame, as "<result>__<k>": the states first.
-func gidContent(frames []gidFrame) (states []FemState, sequences []FemSequence, entry []int) {
-	var order []string
-	of := map[string][]int{}
-	for i, f := range frames {
-		if of[f.analysis] == nil {
-			order = append(order, f.analysis)
-		}
-		of[f.analysis] = append(of[f.analysis], i)
-	}
-	var alone, several []string
-	for _, analysis := range order {
-		if len(of[analysis]) == 1 {
-			alone = append(alone, analysis)
-		} else {
-			several = append(several, analysis)
-		}
-	}
-	gidSortNumbered(alone)
-	used := map[string]bool{}
-	name := func(analysis string) (string, string) {
-		clean := strings.Trim(gidNotInName.ReplaceAllString(analysis, "_"), "_")
-		if clean == "" {
-			clean = "state"
-		}
-		clean = clean[:min(len(clean), 50)]
-		out := clean
-		for n := 2; used[out]; n++ {
-			out = fmt.Sprintf("%s_%d", clean, n)
-		}
-		used[out] = true
-		if out == analysis {
-			return out, ""
-		}
-		return out, analysis
-	}
-	entry = make([]int, len(frames))
-	next := 1
-	for _, analysis := range alone {
-		s := FemState{ID: next}
-		s.Name, s.Label = name(analysis)
-		states = append(states, s)
-		entry[of[analysis][0]] = next
-		next++
-	}
-	for _, analysis := range several {
-		in := of[analysis]
-		sort.Slice(in, func(i, j int) bool { return frames[in[i]].step < frames[in[j]].step })
-		s := FemSequence{Axis: "time", Entries: []int{next, next + len(in) - 1}}
-		s.Name, s.Label = name(analysis)
-		for _, i := range in {
-			s.Values = append(s.Values, frames[i].step)
-			entry[i] = next
-			next++
-		}
-		sequences = append(sequences, s)
-	}
-	return states, sequences, entry
 }
 
 var (

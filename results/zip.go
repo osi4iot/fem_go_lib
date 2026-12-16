@@ -11,8 +11,9 @@ import (
 	"strings"
 )
 
-// The .zip of FEM results. Either the two text files of GiD (<project>.post.msh and <project>.post.res), which the viewer
-// puts together when they are chosen, so that they arrive at once and are one version; or a set of Parquet files with
+// The .zip of FEM results. Either the two text files of GiD (<project>.post.msh and <project>.post.res), with the
+// <project>.states.json that says what their analyses are when there is one (gidStates.go), which the viewer puts
+// together when they are chosen, so that they arrive at once and are one version; or a set of Parquet files with
 // their manifest.json (set.go).
 
 // what the files of a .zip may take once decompressed: a .zip of a few MB can say that it has any size
@@ -38,11 +39,13 @@ func (fr *FemResultsProcessor) processZip(zipPath, workDir string, maxBytes int6
 			return fr.processSet(archive.File, workDir, maxBytes)
 		}
 	}
-	var msh, res *zip.File
+	var msh, res, states *zip.File
 	for _, f := range archive.File {
 		name := strings.ToLower(entryName(f))
 		var into **zip.File
 		switch {
+		case strings.HasSuffix(name, GidStatesSuffix):
+			into = &states
 		case strings.HasSuffix(name, ".post.msh"):
 			into = &msh
 		case strings.HasSuffix(name, ".post.res"):
@@ -60,8 +63,11 @@ func (fr *FemResultsProcessor) processZip(zipPath, workDir string, maxBytes int6
 	if msh == nil || res == nil {
 		return errors.New("the .zip has no results: it must have the two files of GiD, <project>.post.msh and <project>.post.res, or manifest.json and its Parquet files")
 	}
-	var paths []string
-	for _, f := range []*zip.File{msh, res} {
+	paths := []string{"", "", ""}
+	for i, f := range []*zip.File{msh, res, states} {
+		if f == nil {
+			continue
+		}
 		// (the name of the project is in the messages)
 		p := filepath.Join(workDir, entryName(f))
 		n, err := extract(f, p, maxBytes)
@@ -69,9 +75,9 @@ func (fr *FemResultsProcessor) processZip(zipPath, workDir string, maxBytes int6
 			return err
 		}
 		maxBytes -= n
-		paths = append(paths, p)
+		paths[i] = p
 	}
-	return fr.ProcessGiDFiles(paths[0], paths[1])
+	return fr.ProcessGiDProject(paths[0], paths[1], paths[2])
 }
 
 // entryName is the name of a file of a .zip without its folders, which may say that it goes anywhere; "" for a folder, and
