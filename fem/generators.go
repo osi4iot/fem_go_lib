@@ -552,9 +552,22 @@ func brickMesh(o *object) map[string]any {
 	}
 	var origin vec3
 	copy(origin[:], o.vector("origin", 3))
+	// the nodes and elements it will make, each at most maxGenerated: the corners of the cells, and TETRA10 the whole grid
+	// twice as fine (the middles of the edges, faces and cells), PYRA5 the centres of the cells
 	cells := n[0] * n[1] * n[2]
-	if cells > maxGenerated/27 {
-		o.fail("nx", "there are too many cells (nx·ny·nz is limited to %d)", maxGenerated/27)
+	made := (n[0] + 1) * (n[1] + 1) * (n[2] + 1)
+	perCell := map[string]int{"WEDGE6": 2, "PYRA5": 6, "TETRA4": 6, "TETRA10": 6}[t.name]
+	switch t.name {
+	case "TETRA10":
+		made = (2*n[0] + 1) * (2*n[1] + 1) * (2*n[2] + 1)
+	case "PYRA5":
+		made += cells
+	}
+	if perCell == 0 {
+		perCell = 1
+	}
+	if made > maxGenerated || perCell*cells > maxGenerated {
+		o.fail("nx", "the mesh is too large: %d nodes and %d elements of %s, at most %d of each", made, perCell*cells, t.name, maxGenerated)
 		return nil
 	}
 	// the points on a grid twice as fine, where TETRA10 has its middle nodes and PYRA5 its centres; only those used are numbered
