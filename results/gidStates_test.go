@@ -78,7 +78,7 @@ const testGidStudyStates = `{
     { "name": "frontal", "grid": { "p_int": [200, 300], "w_front": [0, 100] } },
     { "name": "lateral", "grid": { "p_int": [200, 300], "w_lat": [0, 100] } }
   ],
-  "cases": [
+  "points": [
     { "analysis": "Inflation", "stepAs": "p_int", "stepValues": [200, 300] },
     { "analysis": "Frontal_200", "parameters": { "p_int": 200, "w_front": 100 } },
     { "analysis": "Frontal_300", "parameters": { "p_int": 300, "w_front": 100 } },
@@ -129,10 +129,10 @@ func TestGiDStates(t *testing.T) {
 }
 
 func TestGiDStatesWithoutFamilies(t *testing.T) {
-	// the cases are a family of points; the analyses that are not named follow the rules without the file
+	// the points are one family; the analyses that are not named follow the rules without the file
 	steps := []testGidStep{{"A", 1, 1}, {"B", 1, 2}, {"C", 1, 3}, {"Wind", 1, 4}, {"Wind", 2, 5}}
 	_, m, err := processGidStates(t, steps, `{ "name": "study", "parameters": [ { "name": "x", "default": 1 }, { "name": "y" } ],
-	  "cases": [ { "analysis": "A", "parameters": { "x": 0 } }, { "analysis": "B", "parameters": { "x": 2, "y": 1 } } ] }`)
+	  "points": [ { "analysis": "A", "parameters": { "x": 0 } }, { "analysis": "B", "parameters": { "x": 2, "y": 1 } } ] }`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestGiDStatesWithoutFamilies(t *testing.T) {
 		t.Fatalf("states %+v, sequences %+v", m.States, m.Sequences)
 	}
 	f := m.Sequences[0].Families
-	if len(f) != 1 || f[0].Name != "cases" || fmt.Sprint(f[0].Points) != "[map[x:0 y:0] map[x:2 y:1]]" {
+	if len(f) != 1 || f[0].Name != "points" || fmt.Sprint(f[0].Points) != "[map[x:0 y:0] map[x:2 y:1]]" {
 		t.Errorf("families %+v", f)
 	}
 }
@@ -189,18 +189,18 @@ func TestGiDStatesErrors(t *testing.T) {
 	two := []testGidStep{{"A", 1, 1}, {"B", 1, 2}, {"C", 1, 3}, {"C", 2, 4}}
 	params := `"parameters": [ { "name": "x" } ]`
 	for _, c := range []struct{ what, states, want string }{
-		{"not JSON", `{ "cases": [`, "hangar.states.json is not valid"},
+		{"not JSON", `{ "points": [`, "hangar.states.json is not valid"},
 		{"an unknown word", `{ "case": [] }`, `unknown field "case"`},
-		{"no analysis", `{ ` + params + `, "cases": [ { "analysis": "D", "parameters": { "x": 1 } } ] }`, `there is no analysis "D" in the results: they are A, B, C`},
-		{"no step", `{ ` + params + `, "cases": [ { "analysis": "C", "step": 3, "parameters": { "x": 1 } } ] }`, `the analysis "C" has no step 3: it has 1, 2`},
-		{"a step twice", `{ ` + params + `, "cases": [ { "analysis": "A", "parameters": { "x": 1 } } ], "states": [ { "analysis": "A", "name": "a" } ] }`,
+		{"no analysis", `{ ` + params + `, "points": [ { "analysis": "D", "parameters": { "x": 1 } } ] }`, `there is no analysis "D" in the results: they are A, B, C`},
+		{"no step", `{ ` + params + `, "points": [ { "analysis": "C", "step": 3, "parameters": { "x": 1 } } ] }`, `the analysis "C" has no step 3: it has 1, 2`},
+		{"a step twice", `{ ` + params + `, "points": [ { "analysis": "A", "parameters": { "x": 1 } } ], "states": [ { "analysis": "A", "name": "a" } ] }`,
 			"A and A are the same step of the results"},
-		{"the same point", `{ ` + params + `, "cases": [ { "analysis": "A", "parameters": { "x": 1 } }, { "analysis": "C", "step": 2, "parameters": { "x": 1 } } ] }`,
+		{"the same point", `{ ` + params + `, "points": [ { "analysis": "A", "parameters": { "x": 1 } }, { "analysis": "C", "step": 2, "parameters": { "x": 1 } } ] }`,
 			"A and C, step 2 are the same point (x = 1)"},
 		{"of no family", `{ ` + params + `, "families": [ { "name": "f", "grid": { "x": [1, 2] } } ],
-		  "cases": [ { "analysis": "A", "parameters": { "x": 1 } }, { "analysis": "B", "parameters": { "x": 3 } } ] }`, "B (x = 3) is of no family"},
-		{"unknown variable", `{ ` + params + `, "cases": [ { "analysis": "A", "parameters": { "y": 1 } } ] }`, `there is no parameter "y"`},
-		{"stepValues", `{ ` + params + `, "cases": [ { "analysis": "C", "stepAs": "x", "stepValues": [1, 2, 3] } ] }`, "it has 2 steps and 3 stepValues"},
+		  "points": [ { "analysis": "A", "parameters": { "x": 1 } }, { "analysis": "B", "parameters": { "x": 3 } } ] }`, "B (x = 3) is of no family"},
+		{"unknown variable", `{ ` + params + `, "points": [ { "analysis": "A", "parameters": { "y": 1 } } ] }`, `there is no parameter "y"`},
+		{"stepValues", `{ ` + params + `, "points": [ { "analysis": "C", "stepAs": "x", "stepValues": [1, 2, 3] } ] }`, "it has 2 steps and 3 stepValues"},
 		{"no state", `{ "states": [ { "analysis": "A", "name": "a" } ], "histories": [ { "name": "h", "states": ["b"], "axis": "time", "values": [0] } ] }`,
 			`there is no state "b"`},
 		{"families alone", `{ ` + params + `, "families": [ { "name": "f", "grid": { "x": [1, 2] } } ] }`, "there are none"},
@@ -211,7 +211,7 @@ func TestGiDStatesErrors(t *testing.T) {
 	}
 	// a point of a family without results is only a warning
 	_, m, err := processGidStates(t, two, `{ `+params+`, "families": [ { "name": "f", "grid": { "x": [1, 2, 3] } } ],
-	  "cases": [ { "analysis": "A", "parameters": { "x": 1 } }, { "analysis": "B", "parameters": { "x": 3 } } ] }`)
+	  "points": [ { "analysis": "A", "parameters": { "x": 1 } }, { "analysis": "B", "parameters": { "x": 3 } } ] }`)
 	if err != nil || !strings.Contains(strings.Join(m.Warnings, " "), "no results of some points of its families: x = 2") {
 		t.Errorf("%v %q", err, m.Warnings)
 	}

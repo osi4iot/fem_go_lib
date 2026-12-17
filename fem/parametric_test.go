@@ -25,8 +25,8 @@ func testStudy(t *testing.T, s string) any {
 }
 
 // The points of two families that share those without wind: each once.
-func TestStudyCases(t *testing.T) {
-	points, err := Cases(testStudy(t, testHangarStudy))
+func TestStudyPoints(t *testing.T) {
+	points, err := Points(testStudy(t, testHangarStudy))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +37,7 @@ func TestStudyCases(t *testing.T) {
 		t.Errorf("%v %v %v", points[0], points[1], points[12])
 	}
 	// a family of points, and the fixed values of the others
-	points, err = Cases(testStudy(t, `{"parameters": [{"name": "x"}, {"name": "y", "default": 5}],
+	points, err = Points(testStudy(t, `{"parameters": [{"name": "x"}, {"name": "y", "default": 5}],
 		"families": [{"name": "f", "points": [{"x": 1}, {"x": 2}], "fixed": {"y": 7}}, {"name": "g", "grid": {"y": [1, 5]}}]}`))
 	if err != nil || fmt.Sprint(points) != "[map[x:1 y:7] map[x:2 y:7] map[x:0 y:1] map[x:0 y:5]]" {
 		t.Errorf("%v %v", points, err)
@@ -52,15 +52,15 @@ func TestStudyCases(t *testing.T) {
 		"seven":     {`{"parameters": [{"name": "a"}, {"name": "b"}, {"name": "c"}, {"name": "d"}, {"name": "e"}, {"name": "f"}, {"name": "g"}], "families": [{"name": "f", "grid": {"a": [1], "b": [1], "c": [1], "d": [1], "e": [1], "f": [1], "g": [1]}}]}`, "more than 6"},
 		"no family": {`{"parameters": [{"name": "x"}], "families": []}`, "families"},
 	} {
-		if _, err := Cases(testStudy(t, c.study)); err == nil || !strings.Contains(err.Error(), c.want) {
+		if _, err := Points(testStudy(t, c.study)); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want %q", what, err, c.want)
 		}
 	}
 }
 
-func exportParametric(t *testing.T, study, cases, options string) (*ParametricExport, error) {
+func exportParametric(t *testing.T, study, points, options string) (*ParametricExport, error) {
 	t.Helper()
-	c, err := decodeJSON([]byte(cases))
+	c, err := decodeJSON([]byte(points))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestParametricNonlinear(t *testing.T) {
 	study := `{"name": "cantilever", "label": "Modulus and load", "play": "P",
 		"parameters": [{"name": "E", "units": "GPa", "default": 2}, {"name": "P", "units": "N"}],
 		"families": [{"name": "all", "grid": {"E": [2, 3], "P": [0, 200, 400]}}]}`
-	points, err := Cases(testStudy(t, study))
+	points, err := Points(testStudy(t, study))
 	if err != nil || len(points) != 6 {
 		t.Fatal(points, err)
 	}
@@ -128,7 +128,7 @@ func TestParametricNonlinear(t *testing.T) {
 	if s.Name != "cantilever" || s.Label != "Modulus and load" || s.Axis != "parameters" || fmt.Sprint(s.Entries) != "[1 6]" || s.Play != "P" || len(s.Families) != 1 || len(s.Points) != 6 {
 		t.Errorf("sequence %+v", s)
 	}
-	for k, c := range x.Cases {
+	for k, c := range x.Points {
 		if c.Step == nil || *c.Step != k || c.Problem != "" {
 			t.Errorf("case %d: %+v", k, c)
 		}
@@ -162,23 +162,23 @@ func TestParametricLeftOut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c := x.Cases[1]; c.Step != nil || c.Problem == "" || x.Cases[2].Step == nil || *x.Cases[2].Step != 1 {
-		t.Errorf("cases %+v", x.Cases)
+	if c := x.Points[1]; c.Step != nil || c.Problem == "" || x.Points[2].Step == nil || *x.Points[2].Step != 1 {
+		t.Errorf("points %+v", x.Points)
 	}
 	if s := x.Results.Metadata.Sequences[0]; fmt.Sprint(s.Entries, s.Points) != "[1 2] [map[P:100] map[P:300]]" {
 		t.Errorf("sequence %+v", s)
 	}
 }
 
-// An inflated sphere for two pressures: membranes are cases too.
+// An inflated sphere for two pressures: membranes are points too.
 func TestParametricMembrane(t *testing.T) {
 	study := `{"parameters": [{"name": "p", "units": "Pa"}], "families": [{"name": "inflation", "grid": {"p": [1000, 2000]}}]}`
-	var cases []string
+	var points []string
 	for _, p := range []float64{1000, 2000} {
 		data, _ := json.Marshal(sphereModel(1, 1e6, 0.3, p, false, 0))
-		cases = append(cases, fmt.Sprintf(`{"parameters": {"p": %g}, "model": %s}`, p, data))
+		points = append(points, fmt.Sprintf(`{"parameters": {"p": %g}, "model": %s}`, p, data))
 	}
-	x, err := exportParametric(t, study, "["+strings.Join(cases, ",")+"]", `{}`)
+	x, err := exportParametric(t, study, "["+strings.Join(points, ",")+"]", `{}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,19 +201,19 @@ func TestParametricMembrane(t *testing.T) {
 func TestParametricErrors(t *testing.T) {
 	study := `{"parameters": [{"name": "P"}], "families": [{"name": "f", "grid": {"P": [100, 200]}}]}`
 	beam := func(p map[string]float64) string { return bigDeflection(map[string]float64{"E": 2, "P": p["P"]}) }
-	for what, c := range map[string]struct{ cases, options, want string }{
+	for what, c := range map[string]struct{ points, options, want string }{
 		"of no family": {caseList([]map[string]float64{{"P": 150}}, beam), `{}`, "P = 150 is of no family"},
-		"twice":        {caseList([]map[string]float64{{"P": 100}, {"P": 100}}, beam), `{}`, "is the point of cases[0]"},
+		"twice":        {caseList([]map[string]float64{{"P": 100}, {"P": 100}}, beam), `{}`, "is that of points[0]"},
 		"unknown":      {caseList([]map[string]float64{{"Q": 100}}, beam), `{}`, "there is no such parameter"},
 		"other mesh": {caseList([]map[string]float64{{"P": 100}, {"P": 200}}, func(p map[string]float64) string {
 			return strings.Replace(beam(p), `"nx":10`, fmt.Sprintf(`"nx":%d`, int(p["P"]/10)), 1)
-		}), `{}`, "the nodes and elements of the first case"},
+		}), `{}`, "the nodes and elements of the first point"},
 		"modal": {caseList([]map[string]float64{{"P": 100}}, func(p map[string]float64) string {
 			return strings.Replace(beam(p), `"analysis":{"type":"static","geometry":"nonlinear"}`, `"analysis":{"type":"modal","modes":2}`, 1)
-		}), `{}`, `an analysis "modal" is not a case`},
+		}), `{}`, `an analysis "modal" is not a point`},
 		"animation": {caseList([]map[string]float64{{"P": 100}}, beam), `{"animation": true}`, "is not used in a parametric model"},
 	} {
-		if _, err := exportParametric(t, study, c.cases, c.options); err == nil || !strings.Contains(err.Error(), c.want) {
+		if _, err := exportParametric(t, study, c.points, c.options); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want %q", what, err, c.want)
 		}
 	}

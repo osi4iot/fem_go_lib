@@ -8,7 +8,7 @@ package fem
 //	        families: [{name, label, grid: {p: [...]} | points: [{p: 1}], fixed, interpolate, order}]}
 //
 // A family is the variables that change together, the actions that may be concomitant; the others keep their fixed
-// value. Cases gives the points of the families, each once; ExportParametric analyses the model of each one and writes
+// value. Points gives the points of the families, each once; ExportParametric analyses the model of each one and writes
 // them as the steps of a sequence with the axis "parameters".
 
 import (
@@ -25,9 +25,9 @@ import (
 )
 
 const (
-	maxParametricCases = 500
-	maxStudyVariables  = 6 // of a family: interpolating in it reads 2ⁿ steps
-	maxStudyPoints     = 100_000
+	maxParametricPoints = 500
+	maxStudyVariables   = 6 // of a family: interpolating in it reads 2ⁿ steps
+	maxStudyPoints      = 100_000
 )
 
 var studyName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,60}$`)
@@ -62,8 +62,8 @@ type Study struct {
 	Families   []StudyFamily    `json:"families"`
 }
 
-// ParametricCase is what a case gave: its step in the file, or why it is not there.
-type ParametricCase struct {
+// ParametricPoint is what a point gave: its step in the file, or why it is not there.
+type ParametricPoint struct {
 	Parameters map[string]float64 `json:"parameters"`
 	Label      string             `json:"label,omitempty"`
 	Step       *int               `json:"step,omitempty"` // from 0
@@ -72,10 +72,10 @@ type ParametricCase struct {
 
 // ParametricExport is a parametric model with its files for the viewer.
 type ParametricExport struct {
-	GLB     string           `json:"glb"` // base64
-	Results *ViewerResults   `json:"results"`
-	Layout  ViewerLayout     `json:"layout"`
-	Cases   []ParametricCase `json:"cases"`
+	GLB     string            `json:"glb"` // base64
+	Results *ViewerResults    `json:"results"`
+	Layout  ViewerLayout      `json:"layout"`
+	Points  []ParametricPoint `json:"points"`
 }
 
 // ReadStudy reads and checks a study.
@@ -304,15 +304,15 @@ func (s *Study) Points() []map[string]float64 {
 	return out
 }
 
-// Cases reads a study and gives its points (Study.Points).
-func Cases(study any) ([]map[string]float64, error) {
+// Points reads a study and gives its points (Study.Points), each once.
+func Points(study any) ([]map[string]float64, error) {
 	s, err := ReadStudy(study)
 	if err != nil {
 		return nil, err
 	}
 	points := s.Points()
-	if len(points) > maxParametricCases {
-		return nil, &ValidationError{[]FieldError{{"study.families", fmt.Sprintf("give %d points, and a parametric model takes at most %d", len(points), maxParametricCases)}}}
+	if len(points) > maxParametricPoints {
+		return nil, &ValidationError{[]FieldError{{"study.families", fmt.Sprintf("give %d points, and a parametric model takes at most %d", len(points), maxParametricPoints)}}}
 	}
 	return points, nil
 }
@@ -323,17 +323,17 @@ type parametricInput struct {
 	point []float64
 }
 
-// notParametric tells why a model cannot be a case.
+// notParametric tells why a model cannot be a point of a parametric model.
 func (m *Model) notParametric() string {
 	switch {
 	case m.mem != nil && m.mem.dyn != nil:
-		return "the membrane dynamics is not a case: each case is one equilibrium (the transients with variables come later)"
+		return "the membrane dynamics is not a point of a parametric model: each point is one equilibrium (the transients with variables come later)"
 	case m.mem != nil:
 		return ""
 	case m.Analysis != "static":
-		return fmt.Sprintf("an analysis %q is not a case: each case is one static equilibrium, linear or not", m.Analysis)
+		return fmt.Sprintf("an analysis %q is not a point of a parametric model: each point is one static equilibrium, linear or not", m.Analysis)
 	case len(m.combos) > 0:
-		return "goes without combinations: each case is one point"
+		return "goes without combinations: each point is one analysis"
 	}
 	return ""
 }
@@ -358,12 +358,12 @@ func (m *Model) sameMembrane(o *Model) bool {
 	return true
 }
 
-// readParametricCases reads [{parameters, model, label}]: each a point of a family, once.
-func readParametricCases(s *Study, v any) ([]parametricInput, error) {
+// readParametricPoints reads [{parameters, model, label}]: each a point of a family, once.
+func readParametricPoints(s *Study, v any) ([]parametricInput, error) {
 	e := &errorList{}
 	list, ok := asPlain(v).([]any)
-	if !ok || len(list) == 0 || len(list) > maxParametricCases {
-		return nil, &ValidationError{[]FieldError{{"cases", fmt.Sprintf("must be a list of 1 to %d cases: [{parameters: {p_int: 300}, model}] (fem.Cases gives the points)", maxParametricCases)}}}
+	if !ok || len(list) == 0 || len(list) > maxParametricPoints {
+		return nil, &ValidationError{[]FieldError{{"points", fmt.Sprintf("must be a list of 1 to %d points: [{parameters: {p_int: 300}, model}] (fem.Points gives them)", maxParametricPoints)}}}
 	}
 	inFamily := map[string]bool{}
 	for i := range s.Families {
@@ -374,7 +374,7 @@ func readParametricCases(s *Study, v any) ([]parametricInput, error) {
 	seen := map[string]int{}
 	var in []parametricInput
 	for i, c := range list {
-		o := newObject(fmt.Sprintf("cases[%d]", i), asPlain(c), e)
+		o := newObject(fmt.Sprintf("points[%d]", i), asPlain(c), e)
 		if o.m == nil {
 			return nil, e.err()
 		}
@@ -391,7 +391,7 @@ func readParametricCases(s *Study, v any) ([]parametricInput, error) {
 		one.point = s.point(nil, given)
 		key := pointKey(one.point)
 		if before, again := seen[key]; again {
-			o.fail("parameters", "is the point of cases[%d] (%s)", before, s.pointText(one.point))
+			o.fail("parameters", "is that of points[%d] (%s)", before, s.pointText(one.point))
 		} else if !inFamily[key] {
 			o.fail("parameters", "%s is of no family of the study", s.pointText(one.point))
 		}
@@ -405,15 +405,15 @@ func readParametricCases(s *Study, v any) ([]parametricInput, error) {
 		} else if err != nil {
 			return nil, err
 		}
-		if err := e.err(); err != nil { // the first case with mistakes: the others often have the same
+		if err := e.err(); err != nil { // the first point with mistakes: the others often have the same
 			return nil, err
 		}
 		if why := m.notParametric(); why != "" {
 			o.fail("model", "%s", why)
 		} else if i > 0 && (m.mem == nil) != (in[0].m.mem == nil) {
-			o.fail("model", "must be of the kind of the first case: all membranes, or none")
+			o.fail("model", "must be of the kind of the first point: all membranes, or none")
 		} else if i > 0 && (m.mem != nil && !m.sameMembrane(in[0].m) || m.mem == nil && !m.sameMesh(in[0].m)) {
-			o.fail("model", "must have the nodes and elements of the first case: the variables are its loads, materials, sections or supports, not its shape")
+			o.fail("model", "must have the nodes and elements of the first point: the variables are its loads, materials, sections or supports, not its shape")
 		}
 		one.m = m
 		in = append(in, one)
@@ -424,10 +424,10 @@ func readParametricCases(s *Study, v any) ([]parametricInput, error) {
 	return in, nil
 }
 
-// ExportParametric analyses the model of each case, [{parameters, model, label}], and writes them for the viewer as the
-// steps of a sequence with the axis "parameters". A case that does not converge is left out (Cases says why), and the
+// ExportParametric analyses the model of each point, [{parameters, model, label}], and writes them for the viewer as the
+// steps of a sequence with the axis "parameters". A point that does not converge is left out (Points says why), and the
 // file has no step of its point; the others go on.
-func ExportParametric(ctx context.Context, study, cases any, opt Options, options any) (_ *ParametricExport, err error) {
+func ExportParametric(ctx context.Context, study, points any, opt Options, options any) (_ *ParametricExport, err error) {
 	opt.Budget = opt.Budget.scoped()
 	defer caught(&err, opt.Budget)
 	s, err := ReadStudy(study)
@@ -445,7 +445,7 @@ func ExportParametric(ctx context.Context, study, cases any, opt Options, option
 	if err != nil {
 		return nil, err
 	}
-	in, err := readParametricCases(s, cases)
+	in, err := readParametricPoints(s, points)
 	if err != nil {
 		return nil, err
 	}
@@ -468,8 +468,8 @@ func ExportParametric(ctx context.Context, study, cases any, opt Options, option
 	var results []*Result
 	var kept []parametricInput
 	for i, c := range in {
-		one := ParametricCase{Parameters: s.values(c.point), Label: c.label}
-		at := fmt.Sprintf("cases[%d] (%s)", i, s.pointText(c.point))
+		one := ParametricPoint{Parameters: s.values(c.point), Label: c.label}
+		at := fmt.Sprintf("points[%d] (%s)", i, s.pointText(c.point))
 		var sys *system
 		var r *Result
 		var err error
@@ -498,7 +498,7 @@ func ExportParametric(ctx context.Context, study, cases any, opt Options, option
 			if sys != nil {
 				sys.release()
 			}
-			out.Cases = append(out.Cases, one)
+			out.Points = append(out.Points, one)
 			continue
 		}
 		if sys != nil {
@@ -506,12 +506,12 @@ func ExportParametric(ctx context.Context, study, cases any, opt Options, option
 		}
 		step := len(kept)
 		one.Step = &step
-		out.Cases = append(out.Cases, one)
+		out.Points = append(out.Points, one)
 		kept = append(kept, c)
 		results = append(results, r)
 	}
 	if len(kept) == 0 {
-		return nil, &SolveError{fmt.Sprintf("no case could be calculated: %s", out.Cases[0].Problem)}
+		return nil, &SolveError{fmt.Sprintf("no point could be calculated: %s", out.Points[0].Problem)}
 	}
 
 	var x *viewerExporter
@@ -526,7 +526,7 @@ func ExportParametric(ctx context.Context, study, cases any, opt Options, option
 			x.addState(r)
 			for k, f := range x.s.frames {
 				if f != nil && len(r.Elements.X[k]) != len(x.states[0].r.Elements.X[k]) {
-					return nil, &ValidationError{[]FieldError{{"cases.model.loads", "the point loads inside the bars must be at the same places in all the cases"}}}
+					return nil, &ValidationError{[]FieldError{{"points.model.loads", "the point loads inside the bars must be at the same places in all the points"}}}
 				}
 			}
 		}
@@ -543,7 +543,7 @@ func ExportParametric(ctx context.Context, study, cases any, opt Options, option
 		x.coefs[n-1] = 1
 		x.build()
 	}
-	// each case is a whole result, shown alone: the size of the displacement and von Mises are its own
+	// each point is a whole result, shown alone: the size of the displacement and von Mises are its own
 	x.shots, x.plain = true, len(kept) == 1
 	res, err := x.write()
 	if err != nil {

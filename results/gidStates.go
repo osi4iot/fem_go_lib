@@ -25,14 +25,14 @@ import (
 const GidStatesSuffix = ".states.json"
 
 type gidStatesFile struct {
-	// of the sequence that the cases make (the name of the project, by default)
+	// of the sequence that the points make (the name of the project, by default)
 	Name  string `json:"name"`
 	Label string `json:"label"`
 	Play  string `json:"play"`
 
-	Parameters []FemParameter `json:"parameters"`
-	Families   []FemFamily    `json:"families"` // none: the cases are one family of points
-	Cases      []gidCase      `json:"cases"`
+	Parameters []FemParameter  `json:"parameters"`
+	Families   []FemFamily     `json:"families"` // none: the points are one family
+	Points     []gidStudyPoint `json:"points"`
 
 	States             []gidNamedState  `json:"states"`
 	Histories          []gidHistory     `json:"histories"`
@@ -40,9 +40,9 @@ type gidStatesFile struct {
 	DefaultCombination string           `json:"defaultCombination"`
 }
 
-// gidCase is a step of an analysis (the last, if Step is missing), a point of the variables; or, with StepAs, every step
+// gidStudyPoint is a step of an analysis (the last, if Step is missing), a point of the variables; or, with StepAs, every step
 // of the analysis, whose steps (or StepValues) are the values of that variable.
-type gidCase struct {
+type gidStudyPoint struct {
 	Analysis   string             `json:"analysis"`
 	Step       *float64           `json:"step"`
 	Parameters map[string]float64 `json:"parameters"`
@@ -95,8 +95,8 @@ func readGidStates(path string) (*gidStatesFile, error) {
 
 // gidContent makes the content of the frames of the files. Without spec: a state of each analysis with one step, and a
 // sequence of each one with several. With it, first the states it names, then those of the other analyses, the sequence
-// of its cases and the sequences of the other analyses. entry is the k of each frame, as "<result>__<k>", or 0 for a step
-// that is not used (one of an analysis named in spec, not chosen). steps say what each step of the cases is, for the
+// of its points and the sequences of the other analyses. entry is the k of each frame, as "<result>__<k>", or 0 for a step
+// that is not used (one of an analysis named in spec, not chosen). steps say what each step of the points is, for the
 // messages.
 func gidContent(frames []gidFrame, spec *gidStatesFile, project string) (c FemContent, entry []int, steps []string, err error) {
 	var order []string
@@ -127,7 +127,7 @@ func gidContent(frames []gidFrame, spec *gidStatesFile, project string) (c FemCo
 		used[s.Name] = true
 	}
 	studyName := ""
-	if len(spec.Cases) > 0 {
+	if len(spec.Points) > 0 {
 		if studyName = spec.Name; studyName == "" {
 			if studyName = gidClean(project); studyName == "" {
 				studyName = "study"
@@ -215,9 +215,9 @@ func gidContent(frames []gidFrame, spec *gidStatesFile, project string) (c FemCo
 		values map[string]float64
 	}
 	var points []point
-	for n, k := range spec.Cases {
+	for n, k := range spec.Points {
 		fail := func(format string, a ...any) error {
-			return fmt.Errorf("cases[%d] (%s): %s", n, k.Analysis, fmt.Sprintf(format, a...))
+			return fmt.Errorf("points[%d] (%s): %s", n, k.Analysis, fmt.Sprintf(format, a...))
 		}
 		var in []int
 		switch {
@@ -261,8 +261,8 @@ func gidContent(frames []gidFrame, spec *gidStatesFile, project string) (c FemCo
 			points = append(points, point{i, values})
 		}
 	}
-	if len(spec.Cases) == 0 && (len(spec.Families) > 0 || spec.Play != "") {
-		return c, nil, nil, errors.New("families and play are for the cases, and there are none")
+	if len(spec.Points) == 0 && (len(spec.Families) > 0 || spec.Play != "") {
+		return c, nil, nil, errors.New("families and play are for the points, and there are none")
 	}
 
 	entry = make([]int, len(frames))
@@ -301,7 +301,7 @@ func gidContent(frames []gidFrame, spec *gidStatesFile, project string) (c FemCo
 			next++
 		}
 		if len(s.Families) == 0 {
-			s.Families = []FemFamily{gidCasesFamily(s.Points, spec.Parameters)}
+			s.Families = []FemFamily{gidPointsFamily(s.Points, spec.Parameters)}
 		}
 		c.Sequences = append(c.Sequences, s)
 	}
@@ -337,16 +337,16 @@ func gidContent(frames []gidFrame, spec *gidStatesFile, project string) (c FemCo
 	return c, entry, steps, nil
 }
 
-// gidCasesFamily is the family of the cases when the file does not give any: their points, each with every variable that
-// some case gives (its default, when it does not).
-func gidCasesFamily(points []map[string]float64, parameters []FemParameter) FemFamily {
+// gidPointsFamily is the family of the points when the file does not give any: each with every variable that some point
+// gives (its default, when it does not).
+func gidPointsFamily(points []map[string]float64, parameters []FemParameter) FemFamily {
 	given := map[string]bool{}
 	for _, p := range points {
 		for name := range p {
 			given[name] = true
 		}
 	}
-	f := FemFamily{Name: "cases"}
+	f := FemFamily{Name: "points"}
 	for _, p := range points {
 		q := maps.Clone(p)
 		for _, parameter := range parameters {

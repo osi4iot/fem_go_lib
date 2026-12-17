@@ -282,7 +282,7 @@ func TestFemSpectrumValues(t *testing.T) {
 	}
 }
 
-// What fem.ExportParametric writes is a sequence with the axis "parameters": the points of fem.Cases are those of its
+// What fem.ExportParametric writes is a sequence with the axis "parameters": the points of fem.Points are those of its
 // families, a point left out is a warning, and the values between the points are interpolated.
 func TestFemResultsOfParametricModel(t *testing.T) {
 	var study any
@@ -292,7 +292,7 @@ func TestFemResultsOfParametricModel(t *testing.T) {
 			{"name": "wind", "grid": {"H": [0, 10000, 20000], "q": [-30000, -10000]}}]}`), &study); err != nil {
 		t.Fatal(err)
 	}
-	points, err := fem.Cases(study)
+	points, err := fem.Points(study)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +317,7 @@ func TestFemResultsOfParametricModel(t *testing.T) {
 		t.Errorf("points %q, families %q", got, want)
 	}
 
-	var cases []any
+	var list []any
 	for _, p := range points {
 		if p["H"] == 20000 && p["q"] == -30000 {
 			continue // as if it had not converged
@@ -326,9 +326,9 @@ func TestFemResultsOfParametricModel(t *testing.T) {
 		_ = json.Unmarshal([]byte(fmt.Sprintf(`{"problem":"structural","elemType":"FRAME2D","nodes":[[0,0],[0,4],[6,4],[6,0]],"elements":[[0,1],[1,2],[2,3]],
 			"materials":{"s":{"E":2.1e11}},"sections":{"s":{"A":0.01,"Iz":1e-4}},"supports":[{"nodes":[0,3],"fix":"fixed"}],
 			"loads":[{"nodes":[1],"fx":%g},{"elements":1,"qy":%g}]}`, p["H"], p["q"])), &model)
-		cases = append(cases, map[string]any{"parameters": p, "model": model})
+		list = append(list, map[string]any{"parameters": p, "model": model})
 	}
-	x, err := fem.ExportParametric(context.Background(), study, cases, fem.Options{}, nil)
+	x, err := fem.ExportParametric(context.Background(), study, list, fem.Options{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
