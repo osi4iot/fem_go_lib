@@ -1195,6 +1195,7 @@ The model is a **linear static** one, with its loads in cases (§5.6). Each `<fi
 | `correction` | `<name>_residual`: the static correction, below |
 
 - **`dynamics`**: the same structure with other loads. Each entry has `name`, `analysis` (`modal`, only for its modes, `transient` with `method: "modal"`, or `spectrum`) and, if needed, `label`, `functions`, `loads` (with `function`, along the time), `masses` (added to those of the model: the part of the live load that moves), `output` (`every`, `history`) and `correction`. `frameDivisions` and `shearDeformation` are those of the model. A transient is a **history** (`metadata.histories`: `{name, axis: "time", units: "s", states, values, coefficients, duration, loop}`), with the coefficients of its states in each instant kept (`output.every`).
+- **`moving`**: a load in several positions, by a variable (`docs/formato_resultados_fem.md` of OSI4IOT, 14.6). Each entry has `name`, `parameter` (the variable, `x_truck`), `values` (from the least to the greatest) and, if needed, `label`, `units`, `default` (the value shown; the first by default) and `tolerance`, and either `cases`, a load case of the model for each value (`""` where nothing acts), or `path` and `loads`: the points of a line (`[[0, 0, 0], [40, 0, 0]]`) and the loads that go along it, `[{"fz": -100000}, {"offset": -4, "fz": -100000}]`, each a point load at the distance `value + offset` from the first point (§5.2: on the node there or in the span of the frame that passes by; one off the line does not act). The cases made are `<name>_1`, `<name>_2`… (one per value with a load on the line), each in a group of its own (`loadCases.<case>.group`: one position at a time), with the loads of the model in their cases. The entry is a history (`{name, axis: "parameter", parameter, units, states, values, coefficients}`) that a combination multiplies by its factor like any other, and `metadata.parameters` has the variable: the pipeline moves the load with `femResultsParameters: {"x_truck": 12.5}`, and between two values the states of both act in part. Two vehicles are two entries over the same line with two variables. What the file shows at first is the load at its `default`. The envelope takes each of these histories apart, the least and the greatest over its values (the variables are independent), and adds them up.
 - **Static correction** (`correction`, on by default): the modes left out answer almost as if they had no mass. For the base, and for each function of the loads, the static displacements without those of the modes kept are a state more, whose coefficient is the excitation itself. It needs a structure that can be solved statically, and it matters for the internal forces more than for the displacements. The comparison to make is with more modes.
 - **`combinations`** (`metadata.combinations`: `{name, label, factors, frame}`): those given here, whose factors are of load cases, histories or any other state, and then those of the model (`ULS 1` is called `ULS_1`, with its name and expression in `label`). `frame` is the instant of the history that moves most. `show` is the one shown at first (`metadata.defaultCombination`): a combination, a case or a history; by default the first combination, or `analysis.combination`.
 - Names have letters, digits, `_` and `-`; the others of the cases become `_` (`Wind +x` is `Wind_x`).
@@ -1231,6 +1232,32 @@ It analyses the same mesh for several values of its parameters and finds the few
 - **`fem.ReducedCoefficients`** interpolates the coefficients with cubic radial functions and a linear part, which go through every case (with one parameter, the natural cubic spline). Parameters outside the cases are an error. Check it with some analyses that are not among the cases.
 - **With a network.** `rom.cases` is a table to train one: its inputs are the parameters and its outputs the coefficients, in the order of `rom.states`. An ONNX model in the pipeline gives them in `femResultsModalValues` as a list, `[0.8, -0.1]`, in that order. It is worth it with many parameters, or with a signal as input.
 - All the cases are analysed in one call, within the time limit of the function.
+
+### 11.0c Parametric models (`fem.Cases`, `fem.ParametricModel`)
+
+```js
+const study = {
+    name: "hangar", play: "w_front",
+    parameters: [{ name: "p_int", units: "Pa", default: 300 }, { name: "w_front", units: "Pa" }, { name: "w_lat", units: "Pa" }],
+    families: [
+        { name: "frontal", grid: { p_int: [200, 300, 400], w_front: [0, 100, 200, 300] }, order: ["p_int", "w_front"] },
+        { name: "lateral", grid: { p_int: [200, 300, 400], w_lat: [0, 100, 200, 300] }, order: ["p_int", "w_lat"] },
+    ],
+};
+const cases = fem.Cases(study).map((parameters) => ({ parameters, model: hangar(parameters) }));
+fem.SaveToSlide(fem.ParametricModel(study, cases), { slide: "slide-1" });   // once
+// then, in each message: femResultsParameters: { p_int: 310, w_front: 140 }
+```
+
+The same mesh analysed for each point of some variables, **each result whole**: nothing is added up, so the analyses may be nonlinear and the actions act together (an inflated membrane under the wind). The viewer, pipelines and the fem_results MCP server show the point asked for, or interpolate between the points around it (`docs/formato_resultados_fem.md` of OSI4IOT, section 14).
+
+- **`study`**: `parameters` (`{name, label, units, default, tolerance}`) and `families`, the variables that change together: the actions that may be concomitant. A family has a `grid`, the values of each of its variables, in increasing order, all of whose crossings are calculated, or `points`, `[{p_int: 300, w_front: 250}]`. The variables that are not in it keep their `fixed` value (their `default` when it is missing); at most 6 change in a family. `interpolate: false` shows the nearest point instead (buckling, a contact that opens). `order` says in which order the actions are applied, for whoever reads the results: each point is calculated from the start, with the stages that the analysis has (in the membranes, the inflation first and then the other loads). `name` (`study` by default) and `label` are those of the sequence; `play` is the variable that the animation bar goes along.
+- **`fem.Cases(study)`**: the points of all the families, each once (one shared by two families is calculated once), with the value of every parameter. 12 + 12 − 3 = 21 in the example.
+- **`cases`**: up to 500, `{parameters, model, label}`, each a point of a family, once. The parameters not given take their default. The models have the same nodes and elements (loads, pressures, materials, sections, supports or temperatures change, not the shape). Each one is a static equilibrium, linear or not, or a static membrane analysis: no modal or time analyses and no combinations.
+- **A case that cannot be calculated** (it does not converge, it is a mechanism) is left out, and the others go on: `cases` of the export says, for each one, its `step` or its `problem`, and the set of results has a warning with the points that are missing. One that runs out of time is an error: calculate fewer points in each call.
+- **`options`**: those of `fem.ToViewer`, without `superposition`, `animation`, `time`, `frequency` or `reduction`. The loads are not drawn (those of each point are its own); the supports and the reactions of each point are.
+- The file has one sequence (`metadata.sequences`: `{name, label, axis: "parameters", entries, points, families, play}`) and `metadata.parameters`. Each step is a whole result, with its `Disp_Magnitude` and von Mises.
+- **Returns** `{glb, results, layout, cases}`. All the points are analysed in one call, within the time limit of the function.
 
 ### 11.1 Stresses in cross sections
 

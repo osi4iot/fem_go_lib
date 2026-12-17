@@ -74,6 +74,8 @@ type ViewerMetadata struct {
 	Sequences          []ViewerSequence    `json:"sequences,omitempty"` // the envelope
 	Combinations       []ViewerCombination `json:"combinations,omitempty"`
 	DefaultCombination string              `json:"defaultCombination,omitempty"`
+	// a parametric model: the variables of its sequence (parametric.go)
+	Parameters []StudyParameter `json:"parameters,omitempty"`
 }
 
 // ViewerLegend is a legend in 3D, beside its FEM model.
@@ -693,6 +695,9 @@ type viewerExporter struct {
 	// options.superposition: what each state is (viewer_superposition.go)
 	content *superposed
 	reduced bool // a reduced model: the results that do not add are reduced too (viewer_reduced.go)
+	// a parametric model: each state is the whole result of a point, whose loads are not those of the model drawn
+	// (parametric.go)
+	parametric bool
 	// the response spectrum of what is shown (viewer_envelope.go)
 	spectral *viewerSpectral
 	live     bool // for a message, which has no envelope
@@ -1911,6 +1916,7 @@ func (x *viewerExporter) write() (*ViewerResults, error) {
 	if c := x.content; c != nil {
 		res.Metadata.States, res.Metadata.Histories, res.Metadata.Combinations, res.Metadata.DefaultCombination = c.states, c.histories, c.combinations, c.shown.Name
 		res.Metadata.Spectra = c.spectra
+		res.Metadata.Parameters = c.parameters
 	}
 	env, err := x.newEnvelope(used)
 	if err != nil {

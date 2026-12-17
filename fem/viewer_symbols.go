@@ -340,8 +340,10 @@ func (x *viewerExporter) symbols() {
 	reactions.v.symbols = "reactions"
 	moments := symbolMesh{x: x, v: x.mesh("_reaction_moments")}
 	moments.v.symbols = "reaction_moments"
-	x.loadArrows(loads, size)
-	x.spinArrow(loads, size)
+	if !x.parametric { // (the loads of each point are its own)
+		x.loadArrows(loads, size)
+		x.spinArrow(loads, size)
+	}
 	x.supportSymbols(supports, size)
 	x.hingeSymbols(supports, size)
 	x.plasticSymbols(supports, size)

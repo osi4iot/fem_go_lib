@@ -7,6 +7,7 @@ package fem
 //
 //	options.superposition: true, or {
 //	  dynamics: [{name, label, analysis, functions, loads, masses, output, correction}],
+//	  moving: [{name, label, parameter, units, default, values, cases | path, loads}],
 //	  combinations: [{name, label, factors}], envelope, show}
 //
 //   - Each load case is solved alone, with the stiffness factorised once. The prescribed displacements are not of any
@@ -14,6 +15,8 @@ package fem
 //   - Each entry of dynamics is the same structure with other loads and masses, by a modal analysis (only its modes),
 //     a transient by modal superposition (its modes and its history, which has its name) or a response spectrum (its
 //     modes and their largest coefficients: viewer_envelope.go).
+//   - Each entry of moving is a load in several positions: a state for each, and a history whose axis is the value of
+//     a variable, the position (viewer_moving.go).
 //   - Static correction: the modes left out answer to what excites them as the stiffness alone. A state for each
 //     excitation (the base, each function of the loads) has that part of the fields, and its coefficient in the
 //     history is the excitation.
@@ -46,6 +49,7 @@ type ViewerHistory struct {
 	Name         string      `json:"name"`
 	Label        string      `json:"label,omitempty"`
 	Axis         string      `json:"axis"`
+	Parameter    string      `json:"parameter,omitempty"` // the axis "parameter": the variable that it goes along
 	Units        string      `json:"units"`
 	States       []int       `json:"states"`
 	Values       []float64   `json:"values"`
@@ -53,6 +57,7 @@ type ViewerHistory struct {
 	Duration     float64     `json:"duration,omitempty"`
 	Loop         bool        `json:"loop"`
 	peak         int         // the instant that moves most
+	rest         float64     // with a parameter: its default, the value shown
 }
 
 // ViewerCombination is a factor for each state or history.
@@ -73,6 +78,7 @@ type ViewerDerived struct {
 // superposition is options.superposition as read.
 type superpositionOptions struct {
 	dynamics []superposedDynamics
+	moving   []movingLoad
 	combos   []ViewerCombination
 	envelope *envelopeOptions
 	show     string
@@ -90,6 +96,7 @@ type superposedDynamics struct {
 type superposed struct {
 	states       []ViewerState
 	histories    []ViewerHistory
+	parameters   []StudyParameter // of the histories with a parameter
 	spectra      []ViewerSpectrum
 	envelope     *envelope // nil: none
 	combinations []ViewerCombination
@@ -157,6 +164,7 @@ func readSuperposition(o *object) *superpositionOptions {
 		}
 		out.dynamics = append(out.dynamics, x)
 	})
+	c.objects("moving", func(d *object) { out.moving = append(out.moving, readMoving(d, name(d))) })
 	c.objects("combinations", func(d *object) {
 		b := ViewerCombination{Name: name(d), Label: d.str("label"), Factors: map[string]float64{}}
 		f := newObject(d.at("factors"), d.get("factors"), d.e)
@@ -350,6 +358,10 @@ func buildSuperposed(ctx context.Context, m *Model, opt Options, p *viewerOption
 	if p.animation != nil && p.animation.mode > 0 {
 		return &ValidationError{[]FieldError{{"options.animation.mode", "is not used with options.superposition"}}}
 	}
+	m, err := m.withMoving(p.superpose.moving)
+	if err != nil {
+		return err
+	}
 	models := []*Model{m}
 	for _, d := range p.superpose.dynamics {
 		dm, err := m.dynamicModel(d)
@@ -362,6 +374,9 @@ func buildSuperposed(ctx context.Context, m *Model, opt Options, p *viewerOption
 
 	c := &superposed{names: map[string]bool{imposedState: true}, byGiven: map[string]string{}, results: map[string]*Result{}}
 	for _, d := range p.superpose.dynamics {
+		c.names[d.name] = true
+	}
+	for _, d := range p.superpose.moving {
 		c.names[d.name] = true
 	}
 	for _, b := range p.superpose.combos {
@@ -478,6 +493,11 @@ func buildSuperposed(ctx context.Context, m *Model, opt Options, p *viewerOption
 		x.addDynamics(ds, dr, d, i)
 		x.m = m
 		c.results[d.name] = dr
+	}
+	for _, d := range p.superpose.moving {
+		if err := c.addMoving(d); err != nil {
+			return err
+		}
 	}
 	x.s = whole
 	if len(x.states) == 0 {
@@ -699,7 +719,7 @@ func (c *superposed) combine(m *Model, p *superpositionOptions) error {
 	case shown != "":
 	case len(c.combinations) > 0:
 		shown = c.combinations[0].Name
-	case len(c.histories) > 0 && len(c.cases) == 0:
+	case len(c.histories) > 0 && c.allMoving():
 		shown = c.histories[0].Name
 	default:
 		shown = c.states[0].Name
@@ -717,11 +737,29 @@ func (c *superposed) combine(m *Model, p *superpositionOptions) error {
 	return nil
 }
 
-// timed are the histories that act in a combination.
+// allMoving tells whether every load case is a position of a moving load (or there are none).
+func (c *superposed) allMoving() bool {
+	moved := map[int]bool{}
+	for _, h := range c.histories {
+		if h.Parameter != "" {
+			for _, id := range h.States {
+				moved[id] = true
+			}
+		}
+	}
+	for _, s := range c.states {
+		if s.Kind == "load" && s.Name != imposedState && !moved[s.ID] {
+			return false
+		}
+	}
+	return true
+}
+
+// timed are the histories along the time that act in a combination.
 func (c *superposed) timed(b ViewerCombination) []*ViewerHistory {
 	var out []*ViewerHistory
 	for i := range c.histories {
-		if b.Factors[c.histories[i].Name] != 0 {
+		if b.Factors[c.histories[i].Name] != 0 && c.histories[i].Parameter == "" {
 			out = append(out, &c.histories[i])
 		}
 	}
@@ -735,19 +773,10 @@ func (c *superposed) at(b ViewerCombination, t float64) []float64 {
 		q[i] = b.Factors[s.Name]
 	}
 	for _, h := range c.timed(b) {
-		f, n := b.Factors[h.Name], len(h.Values)
-		i, found := slices.BinarySearch(h.Values, t)
-		lo, hi, w := i, i, 0.0
-		switch {
-		case i >= n:
-			lo, hi = n-1, n-1
-		case !found && i > 0:
-			lo = i - 1
-			w = (t - h.Values[lo]) / (h.Values[hi] - h.Values[lo])
-		}
-		for k, id := range h.States {
-			q[id-1] += f * lerp(h.Coefficients[lo][k], h.Coefficients[hi][k], w)
-		}
+		h.addAt(q, b.Factors[h.Name], t)
+	}
+	for _, h := range c.placed(b) { // at the value by default
+		h.addAt(q, b.Factors[h.Name], h.rest)
 	}
 	return q
 }

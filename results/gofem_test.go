@@ -2,7 +2,9 @@ package results
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -66,6 +68,42 @@ func TestFemResultsOfSuperposition(t *testing.T) {
 	}
 	if len(manifest.Ranges["ULS_1"]) == 0 {
 		t.Error("no ranges of ULS_1")
+	}
+}
+
+// A moving load of go.fem: a state for each position, and a history with its parameter.
+func TestFemResultsOfMovingLoad(t *testing.T) {
+	m, err := fem.ParseJSON([]byte(`{"problem":"structural","elemType":"FRAME2D","nodes":[[0,0],[5,0],[10,0]],"elements":[[0,1],[1,2]],
+		"materials":{"s":{"E":2.1e11}},"sections":{"s":{"A":0.01,"Iz":1e-4,"hy":0.3}},"supports":[{"nodes":0,"fix":{"ux":0,"uy":0}},{"nodes":2,"fix":{"uy":0}}],
+		"loads":[{"elements":"all","qy":-2000,"case":"G"}],"loadCases":{"G":{"type":"permanent"}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var options any
+	if err := json.Unmarshal([]byte(`{"superposition":{"moving":[{"name":"truck","parameter":"x_truck","units":"m","default":5,"values":[-4,0,2.5,5,7.5,10,14],
+		"path":[[0,0],[10,0]],"loads":[{"fy":-100000},{"offset":-4,"fy":-50000}]}],
+		"combinations":[{"name":"ULS","factors":{"G":1.35,"truck":1.5}}],"envelope":true}}`), &options); err != nil {
+		t.Fatal(err)
+	}
+	x, err := fem.ExportViewer(context.Background(), m, fem.Options{}, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(x.Results)
+	var results map[string]any
+	_ = json.Unmarshal(b, &results)
+	_, manifest := convert(t, results, nil)
+	if len(manifest.Warnings) != 0 {
+		t.Errorf("warnings %v", manifest.Warnings)
+	}
+	if p := manifest.Parameters; len(p) != 1 || p[0].Name != "x_truck" || p[0].Default != 5 || p[0].Units != "m" {
+		t.Errorf("parameters %+v", p)
+	}
+	if h := manifest.Histories; len(h) != 1 || h[0].Parameter != "x_truck" || h[0].Axis != "parameter" || h[0].Frames != 7 || len(h[0].States) != 6 {
+		t.Errorf("histories %+v", h)
+	}
+	if manifest.DefaultCombination != "ULS" || len(manifest.States) != 7 || len(manifest.Sequences) != 1 {
+		t.Errorf("default %q, %d states, sequences %+v", manifest.DefaultCombination, len(manifest.States), manifest.Sequences)
 	}
 }
 
@@ -242,4 +280,105 @@ func TestFemSpectrumValues(t *testing.T) {
 		}
 		t.Logf("%s %s: %.5f", c.rule, c.directions, got[0])
 	}
+}
+
+// What fem.ExportParametric writes is a sequence with the axis "parameters": the points of fem.Cases are those of its
+// families, a point left out is a warning, and the values between the points are interpolated.
+func TestFemResultsOfParametricModel(t *testing.T) {
+	var study any
+	if err := json.Unmarshal([]byte(`{"name": "frame", "play": "q",
+		"parameters": [{"name": "H", "units": "N"}, {"name": "q", "units": "N/m", "default": -10000}],
+		"families": [{"name": "gravity", "grid": {"q": [-30000, -20000, -10000]}},
+			{"name": "wind", "grid": {"H": [0, 10000, 20000], "q": [-30000, -10000]}}]}`), &study); err != nil {
+		t.Fatal(err)
+	}
+	points, err := fem.Cases(study)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the same points as the families of the content
+	content := FemContent{}
+	raw, _ := json.Marshal(study)
+	var s FemSequence
+	_ = json.Unmarshal(raw, &s)
+	_ = json.Unmarshal(raw, &content)
+	content.Sequences = []FemSequence{{Name: "frame", Axis: "parameters", Families: s.Families}}
+	var want []string
+	for i := range s.Families {
+		for _, p := range content.familyPoints(&s.Families[i]) {
+			want = append(want, content.PointText(p))
+		}
+	}
+	var got []string
+	for _, p := range points {
+		got = append(got, content.PointText(content.Point(nil, p)))
+	}
+	if len(points) != 7 || !strings.Contains(strings.Join(want, "; "), strings.Join(got[:3], "; ")) {
+		t.Errorf("points %q, families %q", got, want)
+	}
+
+	var cases []any
+	for _, p := range points {
+		if p["H"] == 20000 && p["q"] == -30000 {
+			continue // as if it had not converged
+		}
+		var model any
+		_ = json.Unmarshal([]byte(fmt.Sprintf(`{"problem":"structural","elemType":"FRAME2D","nodes":[[0,0],[0,4],[6,4],[6,0]],"elements":[[0,1],[1,2],[2,3]],
+			"materials":{"s":{"E":2.1e11}},"sections":{"s":{"A":0.01,"Iz":1e-4}},"supports":[{"nodes":[0,3],"fix":"fixed"}],
+			"loads":[{"nodes":[1],"fx":%g},{"elements":1,"qy":%g}]}`, p["H"], p["q"])), &model)
+		cases = append(cases, map[string]any{"parameters": p, "model": model})
+	}
+	x, err := fem.ExportParametric(context.Background(), study, cases, fem.Options{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(x.Results)
+	var results map[string]any
+	_ = json.Unmarshal(b, &results)
+	dir, manifest := convert(t, results, nil)
+	if len(manifest.Warnings) != 1 || !strings.Contains(manifest.Warnings[0], "H = 20000 N, q = -30000 N/m") || manifest.NumberOfSteps != 6 || len(manifest.Parameters) != 2 {
+		t.Fatalf("warnings %q, %d steps, %+v", manifest.Warnings, manifest.NumberOfSteps, manifest.Parameters)
+	}
+	db := testDB(t)
+	steps := fmt.Sprintf("read_parquet('%s/steps.parquet')", dir)
+	if got := query(t, db, "SELECT count(*) AS n FROM "+steps+" WHERE param__H = 10000 AND param__q = -10000"); got != "[{n: 1}]" {
+		t.Error(got)
+	}
+	// linear: between two points of the wind, the interpolation is the analysis
+	c := manifest.FemContent
+	mix, err := c.Mix(FemCombination{Name: "frame", Factors: map[string]float64{"frame": 1}}, nil, map[string]float64{"H": 5000, "q": -10000}, femParquetAxes{t, db, steps, &c})
+	if err != nil || mix.Place == nil || mix.Place.Kind != "interpolated" || len(mix.Steps) != 2 {
+		t.Errorf("%+v %v", mix, err)
+	}
+}
+
+// femParquetAxes reads the points of the steps from steps.parquet, as pipelines does.
+type femParquetAxes struct {
+	t       *testing.T
+	db      *sql.DB
+	steps   string
+	content *FemContent
+}
+
+func (a femParquetAxes) Points(s *FemSequence) ([][]float64, error) {
+	var out [][]float64
+	rows, err := a.db.Query("SELECT param__H, param__q FROM " + a.steps + " ORDER BY step")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var h, q float64
+		if err := rows.Scan(&h, &q); err != nil {
+			return nil, err
+		}
+		out = append(out, []float64{h, q})
+	}
+	return out, rows.Err()
+}
+
+func (femParquetAxes) AxisValues(t FemTimed) ([]float64, error) { return nil, nil }
+
+func (femParquetAxes) HistoryFrame(h *FemHistory, frame int) (map[int]float64, error) {
+	return nil, nil
 }

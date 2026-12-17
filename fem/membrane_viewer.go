@@ -92,6 +92,33 @@ func buildMembraneViewer(ctx context.Context, m *Model, opt Options, options any
 		}
 		states = append(states, r)
 	}
+	x, err := membraneExporter(m, p, r, states)
+	if err != nil {
+		return nil, nil, err
+	}
+	if a := p.animation; a != nil {
+		anim := &ViewerAnimation{Kind: "transient", Loop: a.loop, Duration: a.duration}
+		for s := range states {
+			f := make([]float64, len(states))
+			f[s] = 1
+			anim.Frames = append(anim.Frames, f)
+			if times != nil {
+				anim.Times = append(anim.Times, times[s])
+			} else {
+				anim.Times = append(anim.Times, float64(s))
+			}
+		}
+		if anim.Duration == 0 {
+			anim.Duration = 6
+		}
+		x.animation, x.shots = anim, true
+	}
+	return x, r, nil
+}
+
+// membraneExporter builds the meshes of a membrane model with some states, each one a "mode" of the file (nil: the
+// fabric as cut); r is the result of the analysis.
+func membraneExporter(m *Model, p *viewerOptions, r *Result, states []*Result) (*viewerExporter, error) {
 	ns := len(states)
 	mm := m.mem
 	x := &viewerExporter{m: m, s: &system{m: m, per: 3}, p: p, plain: true, states: make([]viewerState, ns)}
@@ -125,7 +152,7 @@ func buildMembraneViewer(ctx context.Context, m *Model, opt Options, options any
 			continue
 		}
 		if err := mirrored(m, d); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		for _, im := range images {
 			im[d] = -1
@@ -268,24 +295,7 @@ func buildMembraneViewer(ctx context.Context, m *Model, opt Options, options any
 		x.combos = append(x.combos, q)
 	}
 	x.coefs[ns-1] = 1
-	if a := p.animation; a != nil {
-		anim := &ViewerAnimation{Kind: "transient", Loop: a.loop, Duration: a.duration}
-		for s := range states {
-			f := make([]float64, ns)
-			f[s] = 1
-			anim.Frames = append(anim.Frames, f)
-			if times != nil {
-				anim.Times = append(anim.Times, times[s])
-			} else {
-				anim.Times = append(anim.Times, float64(s))
-			}
-		}
-		if anim.Duration == 0 {
-			anim.Duration = 6
-		}
-		x.animation, x.shots = anim, true
-	}
-	return x, r, nil
+	return x, nil
 }
 
 // mirrored checks that the plane x, y or z = 0 (d) is one of symmetry of the model: all of it on one side.
