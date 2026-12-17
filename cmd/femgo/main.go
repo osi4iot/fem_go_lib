@@ -34,9 +34,10 @@ Usage:
   femgo run [options] model.json      solve the model and write its results
   femgo check [options] model.json    validate the model and estimate its size, without solving it
   femgo gid [options] folder/project  calculate what the problemtype femgo of GiD wrote (gid/femgo.gid)
+  femgo job [options] folder          calculate a job of the service fem_runner of OSI4IOT (its input in the folder)
   femgo version
 
-Run "femgo run -h", "femgo check -h" or "femgo gid -h" for their options.
+Run "femgo run -h", "femgo check -h", "femgo gid -h" or "femgo job -h" for their options.
 `
 
 // The files that run writes in its folder, besides the folder of the set.
@@ -68,6 +69,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = checkCommand(args[1:], stdout, stderr)
 	case "gid":
 		err = gidCommand(args[1:], stdout, stderr)
+	case "job":
+		err = jobCommand(args[1:], stdout, stderr)
 	case "version":
 		fmt.Fprintln(stdout, "femgo", version())
 		fmt.Fprintln(stdout, "solvers:", fem.DirectSolvers())

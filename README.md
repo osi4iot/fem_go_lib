@@ -57,6 +57,7 @@ femgo run model.json            # solve it and write its results in model_result
 femgo run -o out -force -timeout 30m -max-memory 8192 -viewer options.json model.json
 femgo run -gid model.json       # also model.post.msh and model.post.res, for the postprocess of GiD
 femgo gid folder/project        # what the problemtype of GiD wrote: the model, solved, back to GiD
+femgo job folder                # a job of fem_runner (OSI4IOT): folder/input.json(.zst) -> folder/out/
 ```
 
 While it calculates, `run` and `gid` write how it goes: the equations and the solver, each load step of a nonlinear
@@ -79,6 +80,13 @@ or the buckling factors, the peaks of a transient and the warnings. `-quiet` lea
 A folder that is not empty is replaced only with `-force`, and only when `femgo` wrote it. The exit status is 0 when
 it went well, 1 when the model is wrong or could not be solved, and 2 for a wrong command. It builds without CGO for
 Linux, Windows and macOS (`GOOS=windows go build ./cmd/femgo`).
+
+`job` calculates a job of the service `fem_runner` of OSI4IOT, which starts it as a process of its own. The folder has
+`input.json` or `input.json.zst`, `{"kind": "viewer" | "solve", "model": {…}, "viewer": {…}, "maxMemoryMB": …}`;
+`viewer` writes in `out/` what `run` writes (without the files of GiD), `solve` only `result.json`. It tells what
+happens on its standard output, one JSON object a line: `{"event": "log", "text": …}` for each line of the progress,
+then `{"event": "done", "files": […], "set": …, "warnings": […]}` or `{"event": "failed", "error": …, "model": true}`
+(`model`: the model is wrong or has no solution; its exit status is then 1). SIGTERM stops it.
 
 ## MUMPS (optional)
 
