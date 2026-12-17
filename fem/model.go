@@ -241,6 +241,7 @@ type Model struct {
 	kinds           map[string]*caseKind
 	combos          []combination
 	showCombo       string
+	solver          solverChoice // analysis.solver
 	baseCases       []loadCase   // the cases as read, while a combination is in the model
 	baseFollows     []followLoad // the same for the follower loads
 	reuse           *staticFactor
@@ -580,6 +581,15 @@ func (m *Model) readAnalysis(o *object) (divisions int) {
 		}
 		divisions = a.integer("frameDivisions", 4, 1, 1000)
 		m.dyn.lumped = a.oneOf("mass", "consistent", "consistent", "lumped") == "lumped"
+		switch a.oneOf("solver", "auto", "auto", "skyline", "mumps") {
+		case "skyline":
+			m.solver = solverSkyline
+		case "mumps":
+			m.solver = solverMUMPS
+			if !mumpsLinked {
+				a.fail("solver", "MUMPS is not in this build of go.fem (it has %s): use \"auto\" or \"skyline\"", DirectSolvers())
+			}
+		}
 		if a.has("shearDeformation") {
 			a.used["shearDeformation"] = true
 			m.shear, _ = a.get("shearDeformation").(bool)

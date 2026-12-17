@@ -427,7 +427,7 @@ func (s *system) modalAnalysis(ctx context.Context) (*Result, error) {
 }
 
 func (s *system) emptyResult() *Result {
-	r := &Result{Problem: s.m.Problem, Analysis: s.m.Analysis, ElemType: s.m.elemType, FreeDOFs: s.k.n, Solver: solverFor(s.k.first),
+	r := &Result{Problem: s.m.Problem, Analysis: s.m.Analysis, ElemType: s.m.elemType, FreeDOFs: s.k.n, Solver: solverName(directFor(s.m.solver, s.k.first)),
 		Profile: s.profile, Summary: &Summary{}, Warnings: append([]string{}, s.m.warnings...)}
 	for _, e := range s.eq {
 		if e != -2 {

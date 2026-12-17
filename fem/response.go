@@ -522,7 +522,7 @@ func (s *system) harmonic(ctx context.Context) (*Result, error) {
 				a.v[i] = ck*complex(r.k.v[i], 0) + cm*complex(r.m.v[i], 0)
 			}
 			keep := a
-			if solverFor(a.first) == "skyline" {
+			if solverFor(ctx, a.first) == "skyline" {
 				keep = a.clone()
 			}
 			var pivot *pivotError

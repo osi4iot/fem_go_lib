@@ -263,9 +263,54 @@ func (s *skyline[T]) solve(b []T) {
 	}
 }
 
-// solverFor names the solver that factorises a real matrix of this profile.
-func solverFor(first []int) string {
-	if mumpsLinked && len(first) > 0 && work(first) >= MumpsMinWork {
+// solverChoice is the solver a model asks for (analysis.solver): the default chooses by the size of each matrix.
+type solverChoice uint8
+
+const (
+	solverAuto solverChoice = iota
+	solverSkyline
+	solverMUMPS
+)
+
+type solverKey struct{}
+
+// withSolver carries the solver a model asks for to the factorisations of its analysis (run and solveMembrane put it).
+// The choice of a matrix and of the result must be the same: a matrix kept for MUMPS is not copied before it is
+// factorised, and the skyline factorises in place.
+func withSolver(ctx context.Context, c solverChoice) context.Context {
+	if c == solverAuto {
+		return ctx
+	}
+	return context.WithValue(ctx, solverKey{}, c)
+}
+
+func solverOf(ctx context.Context) solverChoice {
+	c, _ := ctx.Value(solverKey{}).(solverChoice)
+	return c
+}
+
+// directFor tells whether a real matrix of this profile is factorised by MUMPS: always or never when the model chooses,
+// otherwise from MumpsMinWork; never without -tags mumps (Validate refuses "mumps" then).
+func directFor(c solverChoice, first []int) bool {
+	if !mumpsLinked || len(first) == 0 {
+		return false
+	}
+	switch c {
+	case solverSkyline:
+		return false
+	case solverMUMPS:
+		return true
+	}
+	return work(first) >= MumpsMinWork
+}
+
+// solverFor names the solver that factorises a real matrix of this profile in the analysis of ctx.
+func solverFor(ctx context.Context, first []int) string {
+	return solverName(directFor(solverOf(ctx), first))
+}
+
+func solverName(direct bool) string {
+	if direct {
 		return "MUMPS"
 	}
 	return "skyline"

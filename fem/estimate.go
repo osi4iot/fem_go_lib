@@ -38,7 +38,7 @@ func EstimateModel(m *Model, opt Options) (_ *Estimate, err error) {
 	}
 	e := &Estimate{}
 	opt.estimate = e
-	if err := newSystem(m).number(context.Background(), opt); !errors.Is(err, errEstimated) {
+	if err := newSystem(m).number(withSolver(context.Background(), m.solver), opt); !errors.Is(err, errEstimated) {
 		if err == nil {
 			err = errors.New("the system was not numbered")
 		}

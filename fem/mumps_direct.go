@@ -82,7 +82,7 @@ func (d *directState) cloned() *directState {
 
 // factoriseDirect factorises s with MUMPS if it is large enough (done); otherwise it frees the factors that s had.
 func factoriseDirect[T scalar](s *skyline[T], ctx context.Context) (negative int, done bool, err error) {
-	big := s.n > 0 && work(s.first) >= MumpsMinWork
+	big := s.n > 0 && directFor(solverOf(ctx), s.first)
 	if !big && s.direct == nil {
 		return 0, false, nil
 	}
@@ -330,7 +330,7 @@ func (keep *mumpsFactor) evict() {
 
 // factoriseLUDirect factorises a with MUMPS if it is large enough (done); otherwise it frees the factors that a had.
 func factoriseLUDirect(a *luSkyline, ctx context.Context) (done bool, err error) {
-	big := a.n > 0 && !a.exact && work(a.first) >= MumpsMinWork
+	big := a.n > 0 && !a.exact && directFor(solverOf(ctx), a.first)
 	if !big && a.direct == nil {
 		return false, nil
 	}

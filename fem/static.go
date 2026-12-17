@@ -142,6 +142,7 @@ func Solve(ctx context.Context, m *Model, opt Options) (_ *Result, err error) {
 // run analyses a model and returns the system too, as the analysis leaves it. The
 // caller must release it.
 func run(ctx context.Context, m *Model, opt Options) (s *system, r *Result, err error) {
+	ctx = withSolver(ctx, m.solver)
 	if len(m.combos) > 0 && (m.Analysis == "static" || m.Analysis == "buckling") && m.mem == nil {
 		begin := time.Now()
 		s, r, err = runCombinations(ctx, m, opt)
@@ -557,7 +558,7 @@ func (s *system) number(ctx context.Context, opt Options) error {
 	}
 	// MUMPS factorises the matrices kept sparse, by the entries of the nodes
 	// coupled; not with contact, which may couple any nodes of its surfaces.
-	solver := solverFor(first)
+	solver := solverFor(ctx, first)
 	// With follower loads the tangent is not symmetric, and where Newton follows the
 	// stability of the path (no plasticity, no contact) its negative pivots are
 	// counted: only the L·U of the skyline gives them, in the profile, U and L
@@ -747,7 +748,7 @@ func (s *system) static(ctx context.Context) error {
 	if f := s.m.reuse; linear && f != nil && f.k.n == s.k.n { // a combination after the first: the same stiffness
 		s.k, a = f.k, f.a
 	} else {
-		if solverFor(s.k.first) == "MUMPS" {
+		if solverFor(ctx, s.k.first) == "MUMPS" {
 			a = s.k // which keeps the matrix: MUMPS has the factors
 		} else {
 			a = s.k.clone()
@@ -952,7 +953,7 @@ type Summary struct {
 
 func (s *system) result() *Result {
 	m := s.m
-	r := &Result{Problem: m.Problem, Analysis: m.Analysis, ElemType: m.elemType, FreeDOFs: s.k.n, Solver: solverFor(s.k.first),
+	r := &Result{Problem: m.Problem, Analysis: m.Analysis, ElemType: m.elemType, FreeDOFs: s.k.n, Solver: solverName(directFor(m.solver, s.k.first)),
 		Profile: s.profile, Nodes: map[string][]float64{}, Reactions: map[string]map[string]float64{},
 		Warnings: append([]string{}, m.warnings...)}
 	for _, e := range s.eq {
