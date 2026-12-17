@@ -26,15 +26,27 @@ import (
 // input.json or input.json.zst,
 //
 //	{"kind": "viewer" | "solve", "model": {…}, "viewer": {…options of the export…}, "maxMemoryMB": 4096, "maxValues": 0}
+//	{"kind": "parametric", "study": {…}, "points": [{parameters, model, label}…], "viewer": {…}, "partials": true}
+//	{"kind": "reduced", "cases": [{parameters, model, label}…], "viewer": {…}}
 //
 // and the results are written in its folder out/, which is emptied first:
 //   - viewer: model.glb, manifest.json, the folder of the set with its Parquet files, results.zip and result.json, as
 //     femgo run writes them;
-//   - solve: result.json, the whole result of fem.Solve.
+//   - solve: result.json, the whole result of fem.Solve;
+//   - parametric: as viewer, without result.json, and points.json (what each point gave: fem.ParametricPoint);
+//   - reduced: as viewer, without result.json, and rom.json (fem.ReducedModel, what turns parameters into coefficients).
+//
+// The models of a study (parametric, reduced) are solved one by one, and each leaves its checkpoint in points/ (a file
+// a model, points/000017.ckpt): a job that starts again with the checkpoints of an earlier attempt in that folder does
+// not solve those models again. With partials, a parametric model also writes the points done so far, as a whole set
+// of results, in partial/<points done>/, each time the points that converged double (and a minute apart at least).
 //
 // What happens is told on the standard output, one JSON object a line, for the runner that started it:
 //
 //	{"event": "log", "text": "…"}                         a line of the progress of the calculation
+//	{"event": "restored", "done": 12, "total": 40, "refused": 0}           checkpoints of an earlier attempt
+//	{"event": "point", "index": 12, "file": "points/000012.ckpt", "done": 13, "total": 40, "problem": "…"}
+//	{"event": "partial", "folder": "partial/000016", "files": [...], "set": "…", "done": 16, "total": 40}  done: those in it
 //	{"event": "done", "files": [...], "set": "…", "warnings": [...], "seconds": 1.2}
 //	{"event": "failed", "error": "…", "model": true}      model: the model is wrong or has no solution
 //
@@ -46,19 +58,27 @@ const (
 	jobInput     = "input.json"
 	jobInputZstd = "input.json.zst"
 	jobOut       = "out"
+	jobPoints    = "points"
+	jobPartial   = "partial"
 	maxJobInput  = 1 << 30 // what the input may have, uncompressed
 )
 
 // The kinds of job that femgo job calculates.
-var jobKinds = []string{"viewer", "solve"}
+var jobKinds = []string{"viewer", "solve", "parametric", "reduced"}
 
 type jobSpec struct {
 	Kind        string          `json:"kind"`
 	Model       json.RawMessage `json:"model"`
+	Study       any             `json:"study,omitempty"`
+	Points      any             `json:"points,omitempty"`
+	Cases       any             `json:"cases,omitempty"`
+	Partials    bool            `json:"partials,omitempty"`
 	Viewer      any             `json:"viewer,omitempty"`
 	MaxMemoryMB int             `json:"maxMemoryMB,omitempty"`
 	MaxValues   int             `json:"maxValues,omitempty"`
 }
+
+func (s *jobSpec) study() bool { return s.Kind == "parametric" || s.Kind == "reduced" }
 
 // events writes the events of a job, a line each, whatever goroutine tells them.
 type events struct {
@@ -106,10 +126,11 @@ func (l *logLines) flush() {
 
 func jobCommand(args []string, stdout, stderr io.Writer) error {
 	var maxMemoryMB int
-	var timeout time.Duration
+	var timeout, partialEvery time.Duration
 	f := newFlags("job", "folder", stderr)
 	f.IntVar(&maxMemoryMB, "max-memory", 4096, "the most memory, in MB, that the matrices of the model may take (the input may ask for less)")
 	f.DurationVar(&timeout, "timeout", 0, "stop the calculation after this time (as 30m or 2h; 0: no limit)")
+	f.DurationVar(&partialEvery, "partial-every", time.Minute, "a partial set of a parametric model, at most this often")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
@@ -119,7 +140,7 @@ func jobCommand(args []string, stdout, stderr io.Writer) error {
 	}
 	dir := f.Arg(0)
 	e := &events{out: stdout}
-	err := runJob(dir, maxMemoryMB, timeout, e)
+	err := runJob(dir, maxMemoryMB, timeout, partialEvery, e)
 	if err != nil && !errors.Is(err, flag.ErrHelp) {
 		var model errModel
 		e.send(map[string]any{"event": "failed", "error": err.Error(), "model": errors.As(err, &model)})
@@ -127,14 +148,16 @@ func jobCommand(args []string, stdout, stderr io.Writer) error {
 	return err
 }
 
-func runJob(dir string, maxMemoryMB int, timeout time.Duration, e *events) error {
+func runJob(dir string, maxMemoryMB int, timeout, partialEvery time.Duration, e *events) error {
 	spec, err := readJob(dir)
 	if err != nil {
 		return err
 	}
-	m, err := fem.ParseJSON(spec.Model)
-	if err != nil {
-		return errModel{err}
+	var m *fem.Model
+	if !spec.study() {
+		if m, err = fem.ParseJSON(spec.Model); err != nil {
+			return errModel{err}
+		}
 	}
 	out := filepath.Join(dir, jobOut)
 	if err := os.RemoveAll(out); err != nil {
@@ -172,6 +195,10 @@ func runJob(dir string, maxMemoryMB int, timeout time.Duration, e *events) error
 			return err
 		}
 		r = export.Result
+	case "parametric", "reduced":
+		if set, err = runStudy(ctx, dir, spec, opt, partialEvery, e); err != nil {
+			return err
+		}
 	case "solve":
 		if r, err = fem.Solve(ctx, m, opt); err != nil {
 			return stopped(ctx, err)
@@ -246,11 +273,21 @@ func readJob(dir string) (*jobSpec, error) {
 	if !slices.Contains(jobKinds, spec.Kind) {
 		return nil, errModel{fmt.Errorf("the input of the job: kind must be one of %s, not %q", strings.Join(jobKinds, ", "), spec.Kind)}
 	}
-	if len(spec.Model) == 0 || string(spec.Model) == "null" {
+	switch {
+	case spec.study() && len(spec.Model) > 0:
+		return nil, errModel{fmt.Errorf("the input of the job: a job %s has no model, but the model of each point", spec.Kind)}
+	case spec.Kind == "parametric" && (spec.Study == nil || spec.Points == nil):
+		return nil, errModel{errors.New("the input of the job: a parametric model needs study and points")}
+	case spec.Kind == "reduced" && spec.Cases == nil:
+		return nil, errModel{errors.New("the input of the job: a reduced model needs cases")}
+	case !spec.study() && (len(spec.Model) == 0 || string(spec.Model) == "null"):
 		return nil, errModel{errors.New("the input of the job has no model")}
-	}
-	if spec.Viewer != nil && spec.Kind != "viewer" {
-		return nil, errModel{fmt.Errorf("the input of the job: viewer is for the kind viewer, not %s", spec.Kind)}
+	case spec.Viewer != nil && spec.Kind == "solve":
+		return nil, errModel{fmt.Errorf("the input of the job: viewer is not for the kind %s", spec.Kind)}
+	case !spec.study() && (spec.Study != nil || spec.Points != nil || spec.Cases != nil):
+		return nil, errModel{fmt.Errorf("the input of the job: study, points and cases are for parametric and reduced models, not %s", spec.Kind)}
+	case spec.Partials && spec.Kind != "parametric":
+		return nil, errModel{fmt.Errorf("the input of the job: partials are for parametric models, not %s", spec.Kind)}
 	}
 	return &spec, nil
 }

@@ -83,10 +83,18 @@ Linux, Windows and macOS (`GOOS=windows go build ./cmd/femgo`).
 
 `job` calculates a job of the service `fem_runner` of OSI4IOT, which starts it as a process of its own. The folder has
 `input.json` or `input.json.zst`, `{"kind": "viewer" | "solve", "model": {…}, "viewer": {…}, "maxMemoryMB": …}`;
-`viewer` writes in `out/` what `run` writes (without the files of GiD), `solve` only `result.json`. It tells what
+`viewer` writes in `out/` what `run` writes (without the files of GiD), `solve` only `result.json`. A study is
+`{"kind": "parametric", "study": {…}, "points": […], "viewer": {…}, "partials": true}` (`fem.ParametricModel`; also
+`points.json` in `out/`) or `{"kind": "reduced", "cases": […]}` (`fem.ReducedModel`; also `rom.json`): its models are
+solved one by one, and each leaves a checkpoint in `points/` (`000017.ckpt`), so that `job` started again in the same
+folder solves only those that have none. With `partials`, the points done so far are also written as a whole set in
+`partial/<points>/` each time they double (`-partial-every`, a minute by default, apart at least). It tells what
 happens on its standard output, one JSON object a line: `{"event": "log", "text": …}` for each line of the progress,
+`{"event": "point", "index": …, "file": …, "done": …, "total": …}` for each model of a study, `restored` and `partial`,
 then `{"event": "done", "files": […], "set": …, "warnings": […]}` or `{"event": "failed", "error": …, "model": true}`
-(`model`: the model is wrong or has no solution; its exit status is then 1). SIGTERM stops it.
+(`model`: the model is wrong or has no solution; its exit status is then 1). SIGTERM stops it. In Go the same is
+`fem.NewParametricRun` / `fem.NewReducedRun`: `Solve` gives the checkpoint of a model, `Restore` puts it back without
+solving it, and `Parametric` exports the points done so far (`ExportParametric` and `ExportReduced` are built on it).
 
 ## MUMPS (optional)
 

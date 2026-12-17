@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -121,9 +122,16 @@ func TestJobFails(t *testing.T) {
 		model       bool
 		message     string
 	}{
-		{"kind", `{"kind": "draw", "model": {}}`, 1, true, "kind must be one of viewer, solve"},
+		{"kind", `{"kind": "draw", "model": {}}`, 1, true, "kind must be one of viewer, solve, parametric, reduced"},
 		{"no model", `{"kind": "solve"}`, 1, true, "has no model"},
-		{"viewer options", `{"kind": "solve", "model": ` + cantilever + `, "viewer": {}}`, 1, true, "viewer is for the kind viewer"},
+		{"viewer options", `{"kind": "solve", "model": ` + cantilever + `, "viewer": {}}`, 1, true, "viewer is not for the kind solve"},
+		{"study without points", `{"kind": "parametric", "study": {}}`, 1, true, "needs study and points"},
+		{"study with a model", `{"kind": "parametric", "model": {}, "study": {}, "points": []}`, 1, true, "has no model, but"},
+		{"no cases", `{"kind": "reduced"}`, 1, true, "needs cases"},
+		{"points of a model", `{"kind": "viewer", "model": ` + cantilever + `, "points": []}`, 1, true, "are for parametric and reduced"},
+		{"partials of a ROM", `{"kind": "reduced", "cases": [], "partials": true}`, 1, true, "partials are for parametric"},
+		{"wrong study", `{"kind": "parametric", "study": {"parameters": []}, "points": []}`, 1, true, "families"},
+		{"a point that fails", strings.Replace(studyInput(false, 1, 2), `"nodes": [[0, 0], [1, 0], [2, 0]]`, `"nodes": [[0, 0], [1, 0]]`, 1), 1, true, "points[0]"},
 		{"wrong model", `{"kind": "solve", "model": {"problem": "structural"}}`, 1, true, "elemType"},
 		{"not JSON", `{"kind": `, 1, true, "the input of the job"},
 	} {
@@ -143,5 +151,136 @@ func TestJobFails(t *testing.T) {
 	code, out, _ := femgo(t, "job", t.TempDir())
 	if list := jobEvents(t, out); code != 2 || list[0]["model"] != false || !strings.Contains(list[0]["error"].(string), "has neither") {
 		t.Fatalf("%d %s", code, out)
+	}
+}
+
+// a static cantilever with a load P at its tip: the model of a point of a study
+func staticCantilever(p float64) string {
+	return strings.Replace(strings.Replace(cantilever, `"analysis": { "type": "modal", "modes": 3 }`, `"analysis": { "type": "static" }`, 1),
+		`"supports":`, fmt.Sprintf(`"loads": [{ "nodes": "tip", "fy": %g }], "supports":`, -p), 1)
+}
+
+func studyInput(partials bool, loads ...float64) string {
+	var grid, points []string
+	for _, p := range loads {
+		grid = append(grid, fmt.Sprint(p))
+		points = append(points, fmt.Sprintf(`{"parameters": {"P": %g}, "model": %s}`, p, staticCantilever(p)))
+	}
+	return fmt.Sprintf(`{"kind": "parametric", "partials": %v, "study": {"name": "load", "parameters": [{"name": "P", "units": "N"}],
+		"families": [{"name": "f", "grid": {"P": [%s]}}]}, "points": [%s]}`, partials, strings.Join(grid, ", "), strings.Join(points, ", "))
+}
+
+func eventsOf(list []map[string]any, kind string) []map[string]any {
+	var out []map[string]any
+	for _, e := range list {
+		if e["event"] == kind {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// A parametric model, point by point: a checkpoint each, the partial sets as the points double, and the whole set at
+// the end. Started again in the same folder, it solves only the points without a checkpoint.
+func TestJobParametric(t *testing.T) {
+	dir := jobFolder(t, studyInput(true, 1000, 2000, 3000, 4000), true)
+	code, out, errs := femgo(t, "job", "-partial-every", "0s", dir)
+	if code != 0 {
+		t.Fatalf("%d %q %q", code, out, errs)
+	}
+	list := jobEvents(t, out)
+	points := eventsOf(list, "point")
+	if len(points) != 4 || points[3]["done"] != 4.0 || points[3]["total"] != 4.0 || points[0]["file"] != "points/000000.ckpt" {
+		t.Fatalf("points %v", points)
+	}
+	// 1, 2: the points double; 4 is the last, which comes whole
+	partials := eventsOf(list, "partial")
+	if len(partials) != 2 || partials[0]["folder"] != "partial/000001" || partials[1]["folder"] != "partial/000002" || partials[1]["done"] != 2.0 {
+		t.Fatalf("partials %v", partials)
+	}
+	for _, p := range partials {
+		for _, f := range p["files"].([]any) {
+			if _, err := os.Stat(filepath.Join(dir, p["folder"].(string), f.(string))); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	last := list[len(list)-1]
+	if last["event"] != "done" {
+		t.Fatalf("the last event: %v", last)
+	}
+	files := fmt.Sprint(last["files"])
+	for _, want := range []string{modelFile, results.FemManifest, zipFile, "points.json"} {
+		if !strings.Contains(files, want) {
+			t.Errorf("%s is not among the files %v", want, files)
+		}
+	}
+	var pts []struct{ Step *int }
+	data, err := os.ReadFile(filepath.Join(dir, jobOut, "points.json"))
+	if err != nil || json.Unmarshal(data, &pts) != nil || len(pts) != 4 || pts[3].Step == nil || *pts[3].Step != 3 {
+		t.Fatalf("points.json %s %v", data, err)
+	}
+	manifest, err := os.ReadFile(filepath.Join(dir, jobOut, results.FemManifest))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// again: everything restored, the same results
+	code, out, errs = femgo(t, "job", dir)
+	if code != 0 {
+		t.Fatalf("%d %q %q", code, out, errs)
+	}
+	list = jobEvents(t, out)
+	if r := eventsOf(list, "restored"); len(r) != 1 || r[0]["done"] != 4.0 || r[0]["refused"] != 0.0 || len(eventsOf(list, "point")) != 0 {
+		t.Fatalf("restored %v, points %v", r, eventsOf(list, "point"))
+	}
+	if again, _ := os.ReadFile(filepath.Join(dir, jobOut, results.FemManifest)); string(again) != string(manifest) {
+		t.Error("restored, the manifest differs")
+	}
+	if list[len(list)-1]["set"] != last["set"] {
+		t.Errorf("restored, the set %v, want %v", list[len(list)-1]["set"], last["set"])
+	}
+
+	// a checkpoint lost and another broken: those two are solved again
+	os.Remove(filepath.Join(dir, jobPoints, "000001.ckpt"))
+	if err := os.WriteFile(filepath.Join(dir, jobPoints, "000002.ckpt"), []byte("broken"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errs = femgo(t, "job", "-partial-every", "1h", dir)
+	if code != 0 {
+		t.Fatalf("%d %q %q", code, out, errs)
+	}
+	list = jobEvents(t, out)
+	points = eventsOf(list, "point")
+	if r := eventsOf(list, "restored"); len(r) != 1 || r[0]["done"] != 2.0 || r[0]["refused"] != 1.0 || len(points) != 2 || points[0]["index"] != 1.0 || points[1]["index"] != 2.0 {
+		t.Fatalf("restored %v, points %v", r, points)
+	}
+	if len(eventsOf(list, "partial")) != 0 {
+		t.Error("partial sets more often than asked")
+	}
+	if again, _ := os.ReadFile(filepath.Join(dir, jobOut, results.FemManifest)); string(again) != string(manifest) {
+		t.Error("solved again in part, the manifest differs")
+	}
+}
+
+// A reduced model: its fields and rom.json.
+func TestJobReduced(t *testing.T) {
+	var cases []string
+	for _, p := range []float64{1000, 2000, 3000} {
+		cases = append(cases, fmt.Sprintf(`{"parameters": {"P": %g}, "model": %s}`, p, staticCantilever(p)))
+	}
+	dir := jobFolder(t, `{"kind": "reduced", "cases": [`+strings.Join(cases, ", ")+`]}`, false)
+	code, out, errs := femgo(t, "job", dir)
+	if code != 0 {
+		t.Fatalf("%d %q %q", code, out, errs)
+	}
+	list := jobEvents(t, out)
+	if len(eventsOf(list, "point")) != 3 || list[len(list)-1]["event"] != "done" {
+		t.Fatalf("events %v", list)
+	}
+	var rom struct{ States []string }
+	data, err := os.ReadFile(filepath.Join(dir, jobOut, "rom.json"))
+	if err != nil || json.Unmarshal(data, &rom) != nil || len(rom.States) == 0 {
+		t.Fatalf("rom.json %s %v", data, err)
 	}
 }

@@ -13,7 +13,6 @@ package fem
 
 import (
 	"context"
-	"encoding/base64"
 	"fmt"
 	"maps"
 	"math"
@@ -77,94 +76,16 @@ type reducedInput struct {
 func ExportReduced(ctx context.Context, cases any, opt Options, options any) (_ *ReducedExport, err error) {
 	opt.Budget = opt.Budget.scoped()
 	defer caught(&err, opt.Budget)
-	p, red, err := readReduction(options)
+	r, err := NewReducedRun(cases, options)
 	if err != nil {
 		return nil, err
 	}
-	in, names, err := readReducedCases(cases)
-	if err != nil {
-		return nil, err
-	}
-	rom := &ReducedModel{Parameters: names}
-	for i, c := range in {
-		label := c.label
-		if label == "" {
-			var parts []string
-			for _, k := range names {
-				parts = append(parts, fmt.Sprintf("%s = %.4g", k, c.param[k]))
-			}
-			label = strings.Join(parts, ", ")
-		}
-		rom.Cases = append(rom.Cases, ReducedCase{Name: fmt.Sprintf("case_%d", i+1), Label: label, Parameters: c.param})
-	}
-	if red.show != "" && !slices.ContainsFunc(rom.Cases, func(c ReducedCase) bool { return c.Name == red.show }) {
-		return nil, &ValidationError{[]FieldError{{"options.reduction.show", fmt.Sprintf("there is no case %q: they are case_1 to case_%d", red.show, len(in))}}}
-	}
-	// the interpolation, before the analyses: it tells whether the cases are enough
-	net, err := newReducedNet(rom)
-	if err != nil {
-		return nil, err
-	}
-	m := in[0].m
-	if err := m.drawAs(p); err != nil {
-		return nil, err
-	}
-	var models []*Model
-	for _, c := range in {
-		models = append(models, c.m)
-	}
-	sameCuts(models)
-
-	x := &viewerExporter{m: m, p: p, reduced: true, content: &superposed{}}
-	var systems []*system
-	defer func() {
-		for _, s := range systems {
-			s.release()
-		}
-	}()
-	for i, c := range in {
-		at := fmt.Sprintf("cases[%d] (%s)", i, rom.Cases[i].Label)
-		s, r, err := run(ctx, c.m, opt)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", at, err)
-		}
-		systems = append(systems, s)
-		if r.Convergence != nil && !r.Convergence.Converged {
-			return nil, &SolveError{fmt.Sprintf("%s did not converge: it reached %.3g of its loads", at, r.Convergence.Load)}
-		}
-		x.s = s
-		x.addState(r)
-		for k, f := range s.frames {
-			if f != nil && len(r.Elements.X[k]) != len(x.states[0].r.Elements.X[k]) {
-				return nil, &ValidationError{[]FieldError{{fmt.Sprintf("cases[%d].model.loads", i), "the point loads inside the bars must be at the same places in all the cases"}}}
-			}
+	for i := range r.Len() {
+		if _, err := r.Solve(ctx, i, opt); err != nil {
+			return nil, err
 		}
 	}
-	if err := x.checkSize(); err != nil {
-		return nil, err
-	}
-	n := len(x.states)
-	x.scales = ones(n)
-	for i := range n {
-		q := make([]float64, n)
-		q[i] = 1
-		x.combos = append(x.combos, q)
-	}
-	x.coefs = x.combos[n-1]
-	x.build()
-	if err := x.reduce(ctx, rom, red, net); err != nil {
-		return nil, err
-	}
-	res, err := x.write()
-	if err != nil {
-		return nil, err
-	}
-	glb, err := x.glb()
-	if err != nil {
-		return nil, err
-	}
-	return &ReducedExport{GLB: base64.StdEncoding.EncodeToString(glb), Results: res, ROM: rom,
-		Layout: ViewerLayout{Meshes: len(x.meshes), Fields: len(res.Metadata.ResultFields), ModeScales: res.Metadata.ModeScales}}, nil
+	return r.Reduced(ctx)
 }
 
 func ones(n int) []float64 {

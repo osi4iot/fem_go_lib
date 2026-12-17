@@ -14,9 +14,7 @@ package fem
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math"
 	"regexp"
@@ -430,137 +428,16 @@ func readParametricPoints(s *Study, v any) ([]parametricInput, error) {
 func ExportParametric(ctx context.Context, study, points any, opt Options, options any) (_ *ParametricExport, err error) {
 	opt.Budget = opt.Budget.scoped()
 	defer caught(&err, opt.Budget)
-	s, err := ReadStudy(study)
+	r, err := NewParametricRun(study, points, options)
 	if err != nil {
 		return nil, err
 	}
-	if given, ok := options.(map[string]any); ok {
-		for _, k := range []string{"superposition", "animation", "time", "frequency", "reduction"} {
-			if _, ok := given[k]; ok {
-				return nil, &ValidationError{[]FieldError{{"options." + k, "is not used in a parametric model"}}}
-			}
-		}
-	}
-	p, err := readViewerOptions(options)
-	if err != nil {
-		return nil, err
-	}
-	in, err := readParametricPoints(s, points)
-	if err != nil {
-		return nil, err
-	}
-	membrane := in[0].m.mem != nil
-	if !membrane {
-		if err := in[0].m.drawAs(p); err != nil {
+	for i := range r.Len() {
+		if _, err := r.Solve(ctx, i, opt); err != nil {
 			return nil, err
 		}
-	} else if p.thickness || p.revolve > 0 {
-		p.thickness, p.revolve = false, 0
 	}
-
-	out := &ParametricExport{}
-	var systems []*system
-	defer func() {
-		for _, sys := range systems {
-			sys.release()
-		}
-	}()
-	var results []*Result
-	var kept []parametricInput
-	for i, c := range in {
-		one := ParametricPoint{Parameters: s.values(c.point), Label: c.label}
-		at := fmt.Sprintf("points[%d] (%s)", i, s.pointText(c.point))
-		var sys *system
-		var r *Result
-		var err error
-		if membrane {
-			r, err = Solve(ctx, c.m, opt)
-		} else {
-			sys, r, err = run(ctx, c.m, opt)
-		}
-		var failed *SolveError
-		switch {
-		case ctx.Err() != nil:
-			return nil, ctx.Err()
-		case err != nil && errors.As(err, &failed):
-			one.Problem = err.Error()
-		case err != nil:
-			return nil, fmt.Errorf("%s: %w", at, err)
-		case r.Convergence != nil && r.Convergence.TimedOut:
-			if sys != nil {
-				sys.release()
-			}
-			return nil, &SolveError{fmt.Sprintf("the time ran out in %s: calculate fewer points in each call", at)}
-		case r.Convergence != nil && !r.Convergence.Converged:
-			one.Problem = fmt.Sprintf("did not converge: it reached %.3g of its loads", r.Convergence.Load)
-		}
-		if one.Problem != "" {
-			if sys != nil {
-				sys.release()
-			}
-			out.Points = append(out.Points, one)
-			continue
-		}
-		if sys != nil {
-			systems = append(systems, sys)
-		}
-		step := len(kept)
-		one.Step = &step
-		out.Points = append(out.Points, one)
-		kept = append(kept, c)
-		results = append(results, r)
-	}
-	if len(kept) == 0 {
-		return nil, &SolveError{fmt.Sprintf("no point could be calculated: %s", out.Points[0].Problem)}
-	}
-
-	var x *viewerExporter
-	if membrane {
-		if x, err = membraneExporter(kept[0].m, p, results[len(results)-1], results); err != nil {
-			return nil, err
-		}
-	} else {
-		x = &viewerExporter{m: kept[0].m, p: p, parametric: true}
-		for i, r := range results {
-			x.s = systems[i]
-			x.addState(r)
-			for k, f := range x.s.frames {
-				if f != nil && len(r.Elements.X[k]) != len(x.states[0].r.Elements.X[k]) {
-					return nil, &ValidationError{[]FieldError{{"points.model.loads", "the point loads inside the bars must be at the same places in all the points"}}}
-				}
-			}
-		}
-		if err := x.checkSize(); err != nil {
-			return nil, err
-		}
-		n := len(x.states)
-		x.scales, x.coefs = ones(n), make([]float64, n)
-		for i := range n {
-			q := make([]float64, n)
-			q[i] = 1
-			x.combos = append(x.combos, q)
-		}
-		x.coefs[n-1] = 1
-		x.build()
-	}
-	// each point is a whole result, shown alone: the size of the displacement and von Mises are its own
-	x.shots, x.plain = true, len(kept) == 1
-	res, err := x.write()
-	if err != nil {
-		return nil, err
-	}
-	sequence := ViewerSequence{Name: s.Name, Label: s.Label, Axis: "parameters", Entries: []int{1, len(kept)}, Families: s.Families, Play: s.Play}
-	for _, c := range kept {
-		sequence.Points = append(sequence.Points, s.values(c.point))
-	}
-	res.Metadata.Parameters, res.Metadata.Sequences = s.Parameters, []ViewerSequence{sequence}
-	glb, err := x.glb()
-	if err != nil {
-		return nil, err
-	}
-	out.GLB, out.Results = base64.StdEncoding.EncodeToString(glb), res
-	out.Layout = ViewerLayout{Meshes: len(x.meshes), Fields: len(res.Metadata.ResultFields), ModeScales: res.Metadata.ModeScales}
-	return out, nil
+	return r.Parametric()
 }
 
 // asPlain is a value of Go ([]map[string]any, map[string]float64…) as a script gives it ([]any, map[string]any).

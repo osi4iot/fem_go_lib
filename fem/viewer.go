@@ -719,6 +719,9 @@ type viewerExporter struct {
 	// how far that symbol is moved out of the solids of the bars: its reactions move with it (lifts)
 	supportLift map[int]vec3
 	span        float64 // the size of the model (drawnStations)
+	// the bars of the system are not those of the analysis of the only state (a point restored, StudyRun): the forces
+	// between their stations are interpolated
+	inexact bool
 }
 
 // setStates collects the modes of the file. What the analysis leaves in the
@@ -1690,7 +1693,7 @@ func armForce(r *Result, name string, k, end int, at []float64, t, length float6
 // stations are interpolated).
 func (x *viewerExporter) exactForces(k int, at []float64) func(force string, pos float64) float64 {
 	f := x.s.frames[k]
-	if f == nil || len(x.states) != 1 {
+	if f == nil || len(x.states) != 1 || x.inexact {
 		return nil
 	}
 	of := func(force string, pos float64) float64 {
