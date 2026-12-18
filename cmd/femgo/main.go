@@ -226,7 +226,7 @@ func checkCommand(args []string, stdout, stderr io.Writer) error {
 			fmt.Fprintf(stdout, "%d equations, profile %d: about %.3g MB (the limit is %d MB), %.3g operations a factorisation by the skyline.\n",
 				e.Equations, e.Profile, e.MemoryMB, e.LimitMB, e.Operations)
 			if e.Solver == "MUMPS" {
-				fmt.Fprintf(stdout, "Factorised by MUMPS, with %d values kept of each matrix.\n", e.Entries)
+				fmt.Fprintf(stdout, "Factorised by MUMPS, with %d values kept of each matrix: %.3g MB of matrices, and the rest a guess of the factors (run tells what they need, and refuses them if they do not fit).\n", e.Entries, e.MatricesMB)
 			}
 		}
 		if answer.Note != "" {
@@ -237,7 +237,7 @@ func checkCommand(args []string, stdout, stderr io.Writer) error {
 		return errModel{fmt.Errorf("the model has %d mistakes", len(answer.Errors))}
 	}
 	if e := answer.Estimate; e != nil && !e.Fits() {
-		return errModel{fmt.Errorf("the model needs about %.0f MB and the limit is %d MB: a coarser mesh is needed, or a larger -max-memory", e.MemoryMB, e.LimitMB)}
+		return errModel{fmt.Errorf("the model needs about %.0f MB and the limit is %d MB: a coarser mesh is needed, or a larger -max-memory", e.MatricesMB, e.LimitMB)}
 	}
 	return nil
 }

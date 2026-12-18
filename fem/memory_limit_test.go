@@ -39,3 +39,29 @@ func TestMumpsMemoryLimit(t *testing.T) {
 		}
 	}
 }
+
+// In a shell the factors take far less than the estimate: it does not refuse the model, but the matrices alone do.
+func TestMumpsMemoryOfAShell(t *testing.T) {
+	m := mustParse(t, `{"problem":"structural","mesh":{"rect":{"lx":10,"ly":10,"nx":80,"ny":80,"elemType":"SHELL3D"}},
+		"materials":{"m":{"E":2.1e11,"nu":0.3}},"sections":{"s":{"t":0.1}},"properties":[{"elements":"all","material":"m","section":"s"}],
+		"supports":[{"nodes":"left","fix":"fixed"}],"loads":[{"elements":"all","p":-1000}],"analysis":{"type":"static","solver":"mumps"}}`)
+	e, err := EstimateModel(m, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.MatricesMB <= 0 || e.MatricesMB > e.MemoryMB/3 {
+		t.Fatalf("matrices %.0f MB of %.0f", e.MatricesMB, e.MemoryMB)
+	}
+	limit := int(0.8 * e.MemoryMB)
+	if within, err := EstimateModel(m, Options{MaxMemoryMB: limit}); err != nil || !within.Fits() {
+		t.Errorf("limit %d MB, estimate %+v: %v", limit, within, err)
+	}
+	if r, err := Solve(context.Background(), m, Options{MaxMemoryMB: limit}); err != nil || r.Solver != "MUMPS" {
+		t.Errorf("limit %d MB, estimate %.0f: %v", limit, e.MemoryMB, err)
+	}
+	made := mumpsAnalyses
+	small := int(e.MatricesMB) - 1
+	if _, err := Solve(context.Background(), m, Options{MaxMemoryMB: small}); !TooLarge(err) || mumpsAnalyses != made {
+		t.Errorf("limit %d MB, below the matrices: %v, %d analyses", small, err, mumpsAnalyses-made)
+	}
+}

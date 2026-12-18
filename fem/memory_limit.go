@@ -6,7 +6,8 @@ import (
 )
 
 // The memory of the factors of MUMPS is known only when it has ordered the matrix: the estimate made when the equations
-// are numbered (0.6 of the profile) leaves out its fronts and its stack. After the analysis of MUMPS, and before the
+// are numbered (0.6 of the profile) leaves out its fronts and its stack in a solid, and is several times too large in a shell, so it
+// refuses nothing. After the analysis of MUMPS, and before the
 // factors are made, what it asks for is compared with the limit of the call.
 
 type memoryKey struct{}

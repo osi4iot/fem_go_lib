@@ -605,19 +605,24 @@ func (s *system) number(ctx context.Context, opt Options) error {
 		values = 4*stored + 4*len(first)*(m.dyn.modes+8)
 	}
 	kept := float64(values) * 8 / (1 << 20)
-	if solver == "MUMPS" { // its factors, which take some half of the profile in a mesh of solids, less in a thin one; memoryLimit checks what MUMPS asks for
+	if solver == "MUMPS" { // its factors, which take some half of the profile in a mesh of solids, far less in a shell
 		values += int(0.6 * float64(s.profile))
 	} else if iterative != nil { // the rows of the matrices too
 		kept *= 1.5
 		values = values*3/2 + stored*iterativeBytes/8
 	}
+	mb := float64(values) * 8 / (1 << 20)
+	certain := mb // the factors of MUMPS are only guessed here: memoryLimit refuses them once the matrix is ordered
+	if solver == "MUMPS" {
+		certain = kept
+	}
 	if opt.estimate != nil {
 		*opt.estimate = Estimate{Equations: len(first), Profile: s.profile, Entries: stored, Solver: solver,
-			MemoryMB: float64(values) * 8 / (1 << 20), Operations: work(first), LimitMB: limit}
+			MemoryMB: mb, MatricesMB: certain, Operations: work(first), LimitMB: limit}
 		return errEstimated
 	}
-	if mb := float64(values) * 8 / (1 << 20); mb > float64(limit) {
-		return &SolveError{fmt.Sprintf("the model needs about %.0f MB (%d equations, profile %d) and the limit is %d MB", mb, len(first), s.profile, limit)}
+	if certain > float64(limit) {
+		return &SolveError{fmt.Sprintf("the model needs about %.0f MB (%d equations, profile %d) and the limit is %d MB", certain, len(first), s.profile, limit)}
 	}
 	release, err := opt.Budget.take(float64(values) * 8)
 	if err != nil {
@@ -625,7 +630,11 @@ func (s *system) number(ctx context.Context, opt Options) error {
 	}
 	s.release = release
 	memoryLimitOf(ctx).keep(kept)
-	progressOf(ctx).logf("%d equations, profile %d: about %.0f MB; %s", len(first), s.profile, float64(values)*8/(1<<20), map[bool]string{true: "solved by iterations (AMGCL)", false: "factorised by " + solver}[iterative != nil])
+	if solver == "MUMPS" {
+		progressOf(ctx).logf("%d equations, profile %d: %.0f MB of matrices; factorised by MUMPS", len(first), s.profile, kept)
+	} else {
+		progressOf(ctx).logf("%d equations, profile %d: about %.0f MB; %s", len(first), s.profile, mb, map[bool]string{true: "solved by iterations (AMGCL)", false: "factorised by " + solver}[iterative != nil])
+	}
 	// What cannot end in time, however fast the machine, is not begun (by the
 	// skyline: MUMPS takes far fewer operations).
 	if deadline, ok := ctx.Deadline(); ok && solver == "skyline" && work(first) > 2e10*time.Until(deadline).Seconds() {

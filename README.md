@@ -135,9 +135,10 @@ femgo version                                          # solvers: skyline, MUMPS
   mechanism diagnosed by the skyline, an entry outside those) turns the matrix into one, as it was before.
 - `femgo check` estimates the memory with the sparse matrices and the factors (some 0.6 of the profile, less in a thin
   mesh); the operations it gives are those of the skyline.
-- The estimate leaves out the fronts and the stack of MUMPS, some 30-70 % more in a mesh of solids. When MUMPS has ordered
-  the matrix, and before the factors are made, what it asks for and the matrices are compared with the limit too
-  (`-max-memory`): a model that does not fit is refused then, with that figure. The log tells it.
+- That memory of the factors is a guess: it leaves out the fronts and the stack of MUMPS, some 30-70 % more in a mesh of
+  solids, and in a shell it is several times too large. So it refuses nothing: at first only the matrices are compared
+  with the limit (`-max-memory`), and when MUMPS has ordered the matrix, before the factors are made, what it asks for and
+  the matrices. A model that does not fit is refused then, with that figure. The log tells it.
 - The factors live in memory of C that the collector of Go does not see: they are freed when the matrix is factorised
   again or collected, and the oldest when all of them would take more than half the memory of the machine.
 - MUMPS is called by one goroutine at a time.

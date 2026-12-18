@@ -17,6 +17,9 @@ type Estimate struct {
 	Solver string `json:"solver"`
 	// MemoryMB is the memory of the matrices kept at once (and of the modes of a dynamic analysis)
 	MemoryMB float64 `json:"memoryMB"`
+	// MatricesMB is the part of MemoryMB that is certain before factorising: all of it, but by MUMPS, whose factors are
+	// only guessed until it has ordered the matrix (in a shell they take far less)
+	MatricesMB float64 `json:"matricesMB"`
 	// LimitMB is the limit it is compared with (Options.MaxMemoryMB, 512 by default)
 	LimitMB int `json:"limitMB"`
 	// Operations is the number of multiplications of one factorisation by the skyline (MUMPS makes far fewer): a
@@ -24,8 +27,9 @@ type Estimate struct {
 	Operations float64 `json:"operations"`
 }
 
-// Fits tells whether the model can be solved within its memory limit.
-func (e *Estimate) Fits() bool { return e.MemoryMB <= float64(e.LimitMB) }
+// Fits tells whether the model is begun with its memory limit. By MUMPS only the matrices count: whether the factors fit
+// is known when it has ordered the matrix, and Solve refuses the model then.
+func (e *Estimate) Fits() bool { return e.MatricesMB <= float64(e.LimitMB) }
 
 var errEstimated = errors.New("estimated")
 
