@@ -146,7 +146,7 @@ func Solve(ctx context.Context, m *Model, opt Options) (_ *Result, err error) {
 // run analyses a model and returns the system too, as the analysis leaves it. The
 // caller must release it.
 func run(ctx context.Context, m *Model, opt Options) (s *system, r *Result, err error) {
-	ctx = withSolver(ctx, m.solver)
+	ctx = withSolver(ctx, m)
 	ctx, memory := withMemoryLimit(ctx, opt.MaxMemoryMB)
 	defer func() {
 		memory.cancel()
@@ -267,7 +267,17 @@ func runSolve(ctx context.Context, m *Model, opt Options) (s *system, r *Result,
 		r.Summary.Structure = m.Structure()
 	}
 	r.TimeMs = float64(time.Since(begin).Microseconds()) / 1000
-	progressOf(ctx).logf("solved in %s", Seconds(r.TimeMs/1000))
+	by := ""
+	if c, _ := ctx.Value(solverKey{}).(chosen); c.log != nil && c.log.name != "" {
+		by = " by the solver " + c.log.name
+		if s.iterative != nil {
+			by = " by the solver " + s.iterative.name()
+			if s.iterative.by != "" {
+				by += " (" + s.iterative.by + ")"
+			}
+		}
+	}
+	progressOf(ctx).logf("solved in %s%s", Seconds(r.TimeMs/1000), by)
 	return s, r, nil
 }
 
@@ -574,6 +584,9 @@ func (s *system) number(ctx context.Context, opt Options) error {
 	// coupled; not with contact, which may couple any nodes of its surfaces.
 	solver := solverFor(ctx, first)
 	iterative := iterativeOf(ctx)
+	if iterative != nil && iterative.auto && len(first) < autoEquations {
+		iterative = nil
+	}
 	if iterative != nil {
 		iterative.number(s)
 		solver = "iterative"
@@ -631,9 +644,21 @@ func (s *system) number(ctx context.Context, opt Options) error {
 	s.release = release
 	memoryLimitOf(ctx).keep(kept)
 	if solver == "MUMPS" {
-		progressOf(ctx).logf("%d equations, profile %d: %.0f MB of matrices; factorised by MUMPS", len(first), s.profile, kept)
+		progressOf(ctx).logf("%d equations, profile %d: %.0f MB of matrices", len(first), s.profile, kept)
 	} else {
-		progressOf(ctx).logf("%d equations, profile %d: about %.0f MB; %s", len(first), s.profile, mb, map[bool]string{true: "solved by iterations (AMGCL)", false: "factorised by " + solver}[iterative != nil])
+		progressOf(ctx).logf("%d equations, profile %d: about %.0f MB", len(first), s.profile, mb)
+	}
+	if choice, ok := ctx.Value(solverKey{}).(chosen); ok {
+		why := ""
+		if exactLU {
+			why = "for the tangent of the loads that follow the structure, which is not symmetric"
+		}
+		if m.Analysis == "transient" && m.geo.on && m.dyn.method == "explicit" {
+			choice.log.name = ""
+			progressOf(ctx).logf("solver: none, the explicit method has no equations to solve")
+		} else {
+			choice.tell(ctx, solver, why)
+		}
 	}
 	// What cannot end in time, however fast the machine, is not begun (by the
 	// skyline: MUMPS takes far fewer operations).
@@ -782,7 +807,10 @@ func (s *system) static(ctx context.Context) error {
 	if f := s.m.reuse; linear && f != nil && f.k.n == s.k.n { // a combination after the first: the same stiffness
 		s.k, a = f.k, f.a
 		if s.k.iter != nil { // it may come from another call
-			s.k.iter.ctx, s.k.iter.run = ctx, s.iterative
+			s.k.iter.ctx = ctx
+			if s.iterative != nil {
+				s.k.iter.run = s.iterative
+			}
 		}
 	} else {
 		if s.iterative != nil || solverFor(ctx, s.k.first) == "MUMPS" {

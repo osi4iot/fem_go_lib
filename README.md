@@ -153,7 +153,8 @@ femgo version                                          # solvers: skyline, MUMPS
 
 The factors of a direct solver fill in, the more the larger a solid is. With `-tags amgcl` the library has also the
 conjugate gradient preconditioned by the multigrid of [AMGCL](https://github.com/ddemidov/amgcl) (MIT licence; the
-headers it uses are in `fem/amg/include`), that a model asks for with `"analysis": {"solver": "iterative"}`. It needs CGO
+headers it uses are in `fem/amg/include`), that a model asks for with `"analysis": {"solver": "iterative"}` and `auto` takes by itself
+for large compact solids. It needs CGO
 and a compiler of C++17 with OpenMP (`libgomp1` where it runs), and goes with `-tags "mumps amgcl"` too.
 
 `femgo run`, a column of 1×1×4 under a load at its top, static, 4 threads (the time of the analysis; the memory is the
@@ -166,6 +167,12 @@ peak of the whole process, the model and the results too):
 | TETRA10 24×24×96 | 1 382 976 | | 27 s, 8.9 GB |
 
 - The static analysis of 3D solids only, linear or by Newton (`fem/FORMAT.md` §8 has what it takes and what it does not).
+- Against MUMPS (4 threads): 1.5 times faster with some 24 000 equations, 2.5 to 3.4 with 180 000 to 280 000, with half to
+  a third of the memory; 1.2 to 2.2 in pieces of other shapes (a thick cylinder, an L, holes, irregular meshes, 27 000 to
+  90 000 equations). It is behind, or does not converge, with ν from 0.499, moduli 100 to 1 or more, elements 10 times
+  longer than wide, bars longer than some 30 times their side. The rule of `auto` (`fem/iterative_auto.go`, `fem/FORMAT.md`
+  §8) leaves those to a direct solver, and the progress says who solves and why.
+- Its multigrid is in single precision: slender and thin pieces can be too ill-conditioned for it, and it says so.
 - Thin plates of flat solids, slender pieces and nearly incompressible materials need many iterations: a direct solver
   is better, and takes the matrix when the iterations do not converge, if it fits in the limit of memory.
 - The estimate counts some 65 bytes for each entry kept of the matrix, for the multigrid and its preparation. The log tells

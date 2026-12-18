@@ -40,8 +40,12 @@ type iterativeRun struct {
 	xyz      []float64 // of those nodes, centred
 	checked  bool      // the supports hold the structure
 	solved   int       // solutions
-	most     int       // iterations of the longest
+	longest  int       // iterations of the longest
+	auto     bool      // chosen by "auto", not asked by the model
+	most     int       // iterations of a solution, before a direct solver goes on
+	stable   bool      // the matrices are positive definite: without large displacements
 	direct   string    // why a direct solver goes on alone, once it has not converged
+	by       string    // which one
 	switched int       // matrices that a direct solver took because they were not positive definite
 }
 
@@ -150,7 +154,7 @@ func factoriseIterative[T scalar](s *skyline[T], ctx context.Context) (done bool
 	}
 	sys, err := amg.New(a.start, a.rows, a.v, it.place, it.xyz)
 	if err != nil {
-		it.giveUp(ctx, err)
+		it.giveUp(ctx, err, a)
 		return false, nil
 	}
 	f := &iterFactor{run: it, ctx: ctx, sys: sys}
@@ -168,10 +172,10 @@ func (f *iterFactor) release() {
 	f.direct = nil
 }
 
-// giveUp leaves the rest of the analysis to a direct solver.
-func (it *iterativeRun) giveUp(ctx context.Context, why error) {
-	it.direct = why.Error()
-	progressOf(ctx).logf("the iterative solver gives up: %s; a direct solver goes on", it.direct)
+// giveUp leaves the rest of the analysis to a direct solver, that of the matrix s.
+func (it *iterativeRun) giveUp(ctx context.Context, why error, s *skyline[float64]) {
+	it.direct, it.by = why.Error(), solverName(directFor(solverAuto, s.first))
+	progressOf(ctx).logf("solver: %s (direct) goes on, the iterative one gives up: %s", it.by, it.direct)
 }
 
 // solve overwrites b with the solution. When nothing can give it, the analysis is ended (memoryLimit.refused, or ctx)
@@ -182,24 +186,44 @@ func (f *iterFactor) solve(s *skyline[float64], b []float64) {
 		return
 	}
 	begin := time.Now()
-	its, res, err := f.sys.Solve(f.ctx, b, iterativeTol, iterativeMax)
-	runtime.KeepAlive(s)
 	it, pr := f.run, progressOf(f.ctx)
+	its, res, err := f.sys.Solve(f.ctx, b, iterativeTol, it.most)
+	runtime.KeepAlive(s)
 	if err == nil {
 		tell := pr.stepf
 		if it.solved == 0 {
 			tell = pr.logf
 		}
-		it.solved, it.most = it.solved+1, max(it.most, its)
+		it.solved, it.longest = it.solved+1, max(it.longest, its)
 		tell("iterative solver: %d iterations in %s, residual %.1e", its, Seconds(time.Since(begin).Seconds()), res)
 		return
 	}
 	if f.ctx.Err() == nil {
+		if errors.Is(err, amg.ErrIndefinite) && it.stable {
+			// the matrix is, and not its multigrid, which is in single precision
+			err = errors.New("the equations are too ill-conditioned for its multigrid, as those of slender or thin pieces")
+		}
+		if errors.Is(err, amg.ErrSlow) && it.most < iterativeMax {
+			// the choice of "auto": the iterations go on if a direct solver does not fit
+			if f.direct = it.tryDirect(f.ctx, s); f.direct != nil {
+				it.giveUp(f.ctx, fmt.Errorf("%w (%d iterations, residual %.1e)", err, its, res), s)
+				f.free()
+				f.direct.solve(b)
+				return
+			}
+			if f.ctx.Err() == nil {
+				it.most = iterativeMax
+				f.solve(s, b)
+				return
+			}
+			clear(b)
+			return
+		}
 		if errors.Is(err, amg.ErrIndefinite) {
 			it.switched++
-			pr.stepf("iterative solver: the matrix is not positive definite; a direct solver takes it")
+			pr.stepf("solver: %s (direct) takes this matrix, which is not positive definite", solverName(directFor(solverAuto, s.first)))
 		} else {
-			it.giveUp(f.ctx, fmt.Errorf("%w (%d iterations, residual %.1e)", err, its, res))
+			it.giveUp(f.ctx, fmt.Errorf("%w (%d iterations, residual %.1e)", err, its, res), s)
 		}
 		if f.direct, err = it.factoriseDirect(f.ctx, s, err); err == nil {
 			f.free()
@@ -208,6 +232,24 @@ func (f *iterFactor) solve(s *skyline[float64], b []float64) {
 		}
 	}
 	clear(b)
+}
+
+// tryDirect factorises s by a direct solver, if it fits in the memory limit, without ending the analysis when it does not.
+func (it *iterativeRun) tryDirect(ctx context.Context, s *skyline[float64]) *skyline[float64] {
+	limit := memoryLimitOf(ctx)
+	if limit == nil {
+		a, _ := it.factoriseDirect(ctx, s, amg.ErrSlow)
+		return a
+	}
+	own, trial := withMemoryLimit(ctx, limit.limitMB)
+	defer trial.cancel()
+	trial.keptMB = limit.keptMB
+	a, err := it.factoriseDirect(own, s, amg.ErrSlow)
+	if err != nil {
+		progressOf(ctx).logf("iterative solver: not solved in %d iterations, but a direct one cannot take it (%v): the iterations go on", it.most, err)
+		return nil
+	}
+	return a
 }
 
 // factoriseDirect factorises s by a direct solver, if it fits: s stays as it is.
@@ -257,7 +299,7 @@ func (it *iterativeRun) name() string {
 
 // warnings tells in the results what the iterative solver could not do.
 func (it *iterativeRun) warnings() (w []string) {
-	if it.direct != "" {
+	if it.direct != "" && !it.auto {
 		w = append(w, fmt.Sprintf("the iterative solver did not solve the equations (%s): a direct solver did. For this model "+
 			`analysis.solver "auto" is faster`, it.direct))
 	}

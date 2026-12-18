@@ -289,18 +289,60 @@ type solverKey struct{}
 type chosen struct {
 	solver    solverChoice
 	iterative *iterativeRun
+	direct    string // "auto": why not the iterative solver, when the model is one of 3D solids
+	log       *solverLog
+}
+
+// solverLog is what the progress of an analysis has said of its solver.
+type solverLog struct {
+	told string // the line of the choice
+	name string // who solves
+}
+
+// tell writes in the progress who solves the equations and who chose it, when it changes: name is the solver of the
+// matrices of these equations, and why a reason that does not come from the model.
+func (c chosen) tell(ctx context.Context, name, why string) {
+	if c.log == nil {
+		return
+	}
+	c.log.name = name
+	full := map[string]string{"MUMPS": "MUMPS (direct)", "skyline": "skyline (direct)", "iterative": "iterative (conjugate gradient, multigrid of AMGCL)"}[name]
+	switch {
+	case why != "":
+	case c.solver != solverAuto:
+		why = "asked by the model"
+	case name == "iterative":
+		why = "chosen by auto: a large compact solid"
+	case name == "MUMPS":
+		why = "chosen by auto: a large matrix"
+	case c.direct == "" && !mumpsLinked:
+		why = "chosen by auto: the only direct solver of this build"
+	default:
+		why = "chosen by auto: a small matrix"
+	}
+	if c.solver == solverAuto && name != "iterative" && c.direct != "" {
+		why += "; not the iterative one: " + c.direct
+	}
+	if line := "solver: " + full + ", " + why; line != c.log.told {
+		c.log.told = line
+		progressOf(ctx).logf("%s", line)
+	}
 }
 
 // withSolver carries the solver a model asks for to the factorisations of its analysis (run and solveMembrane put it).
 // The choice of a matrix and of the result must be the same: a matrix kept for MUMPS is not copied before it is
 // factorised, and the skyline factorises in place.
-func withSolver(ctx context.Context, c solverChoice) context.Context {
-	if c == solverAuto {
-		return ctx
-	}
-	ch := chosen{solver: c}
-	if c == solverIterative {
-		ch.iterative = &iterativeRun{}
+func withSolver(ctx context.Context, m *Model) context.Context {
+	ch := chosen{solver: m.solver, log: &solverLog{}}
+	switch m.solver {
+	case solverIterative:
+		ch.iterative = &iterativeRun{most: iterativeMax, stable: !m.geo.on}
+	case solverAuto:
+		var yes bool
+		if yes, ch.direct = m.autoIterative(); yes { // if its equations are enough (system.number)
+			ch.direct = fmt.Sprintf("fewer than %d equations", autoEquations)
+			ch.iterative = &iterativeRun{auto: true, most: autoIterations, stable: true}
+		}
 	}
 	return context.WithValue(ctx, solverKey{}, ch)
 }
