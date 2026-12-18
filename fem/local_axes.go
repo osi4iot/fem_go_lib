@@ -248,6 +248,35 @@ func (sk skewSet) link(first []int) {
 	}
 }
 
+// closeTurns makes room in a sparse matrix for what the turns mix: an equation coupled with one of those of a turn is
+// coupled with all of them once turned.
+func closeTurns[T scalar](sk skewSet, a *skyline[T]) {
+	if a.rows == nil {
+		return
+	}
+	for { // a turn may give entries to the next one
+		var groups [][]int
+		for _, t := range sk {
+			for _, o := range t.others {
+				some, all := false, true
+				for _, e := range t.eqs {
+					if e >= 0 {
+						there := a.ref(o, e) != nil
+						some, all = some || there, all && there
+					}
+				}
+				if some && !all {
+					groups = append(groups, append([]int{o}, t.eqs...))
+				}
+			}
+		}
+		if groups == nil {
+			return
+		}
+		a.reserve(groups)
+	}
+}
+
 func fromReal[T scalar](r float64) T {
 	var z T
 	switch p := any(&z).(type) {
@@ -265,6 +294,7 @@ func localMatrix[T scalar](sk skewSet, a *skyline[T], keepDiag bool) {
 	if len(sk) == 0 {
 		return
 	}
+	closeTurns(sk, a)
 	at := a.ref
 	put := func(i, j int, x T) {
 		if p := at(i, j); p != nil {
@@ -371,18 +401,7 @@ func localLU(sk skewSet, a *luSkyline, keepDiag bool) {
 	if len(sk) == 0 {
 		return
 	}
-	at := func(i, j int) *float64 {
-		if i <= j {
-			if i < a.first[j] {
-				return nil
-			}
-			return &a.u[a.start[j]+i-a.first[j]]
-		}
-		if j < a.first[i] {
-			return nil
-		}
-		return &a.l[a.start[i]+j-a.first[i]]
-	}
+	at := a.ref
 	for _, t := range sk {
 		n := len(t.eqs)
 		v, w := make([]float64, n), make([]float64, n)
@@ -652,12 +671,13 @@ func (s *system) localReactions(react []float64) map[string]map[string]float64 {
 // each gives every entry of the matrix.
 func (a *luSkyline) each(fn func(i, j int, x float64)) {
 	for j := range a.n {
-		for i := a.first[j]; i <= j; i++ {
-			if x := a.u[a.start[j]+i-a.first[j]]; x != 0 {
+		for k := a.start[j]; k < a.start[j+1]; k++ {
+			i := a.row(j, k-a.start[j])
+			if x := a.u[k]; x != 0 {
 				fn(i, j, x)
 			}
 			if i < j {
-				if x := a.l[a.start[j]+i-a.first[j]]; x != 0 {
+				if x := a.l[k]; x != 0 {
 					fn(j, i, x)
 				}
 			}

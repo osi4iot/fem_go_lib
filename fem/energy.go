@@ -777,6 +777,8 @@ type luSkyline struct {
 	first []int
 	start []int
 	u, l  []float64
+	// rows, in a sparse matrix: as those of skyline, the (i, j) of u and the (j, i) of l at the same place. nil in a profile
+	rows []int32
 	// direct: factorised by MUMPS (with -tags mumps), which keeps the factors; u and l are still the matrix then
 	direct *directState
 	// exact: factorised by the skyline, whose pivots count the eigenvalues below zero (those of MUMPS do not)
@@ -792,8 +794,69 @@ func newLUSkyline(first []int) *luSkyline {
 	return a
 }
 
-// add accumulates on (i, j), inside the profile.
+// layOut gives a, emptied, the places of k: a profile or sparse.
+func (a *luSkyline) layOut(k *skyline[float64]) {
+	a.n, a.first, a.start, a.rows = k.n, k.first, k.start, k.rows
+	a.u, a.l = make([]float64, len(k.v)), make([]float64, len(k.v))
+}
+
+// laidOut tells whether a has the places of k.
+func (a *luSkyline) laidOut(k *skyline[float64]) bool {
+	return a.n == k.n && len(a.u) == len(k.v) && (a.rows == nil) == (k.rows == nil) && slices.Equal(a.rows, k.rows) &&
+		slices.Equal(a.start, k.start)
+}
+
+// ref is the place of (i, j), nil when it is not stored (it is zero).
+func (a *luSkyline) ref(i, j int) *float64 {
+	v, r, c := a.u, i, j
+	if i > j {
+		v, r, c = a.l, j, i
+	}
+	if a.rows == nil {
+		if r < a.first[c] {
+			return nil
+		}
+		return &v[a.start[c]+r-a.first[c]]
+	}
+	if k, ok := slices.BinarySearch(a.rows[a.start[c]:a.start[c+1]], int32(r)); ok {
+		return &v[a.start[c]+k]
+	}
+	return nil
+}
+
+// row is the row (of u; the column of l) of the k-th value of column j.
+func (a *luSkyline) row(j, k int) int {
+	if a.rows == nil {
+		return a.first[j] + k
+	}
+	return int(a.rows[a.start[j]+k])
+}
+
+// toProfile stores a sparse matrix as a profile; nothing in a profile.
+func (a *luSkyline) toProfile() {
+	if a.rows == nil {
+		return
+	}
+	profiled++
+	p := newLUSkyline(a.first)
+	for j := range a.n {
+		for k := a.start[j]; k < a.start[j+1]; k++ {
+			at := p.start[j] + int(a.rows[k]) - a.first[j]
+			p.u[at], p.l[at] = a.u[k], a.l[k]
+		}
+	}
+	a.start, a.u, a.l, a.rows = p.start, p.u, p.l, nil
+}
+
+// add accumulates on (i, j), inside the profile. A sparse matrix without it becomes a profile.
 func (a *luSkyline) add(i, j int, x float64) {
+	if a.rows != nil {
+		if p := a.ref(i, j); p != nil {
+			*p += x
+			return
+		}
+		a.toProfile()
+	}
 	if i <= j {
 		a.u[a.start[j]+i-a.first[j]] += x
 	} else {
@@ -805,6 +868,7 @@ func (a *luSkyline) factorise(ctx context.Context) error {
 	if done, err := factoriseLUDirect(a, ctx); done {
 		return err
 	}
+	a.toProfile()
 	for j := 0; j < a.n; j++ {
 		if j%64 == 0 && ctx.Err() != nil {
 			return ctx.Err()

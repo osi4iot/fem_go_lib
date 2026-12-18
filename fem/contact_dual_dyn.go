@@ -67,7 +67,11 @@ func (p *geoProblem) addDual(ns *nlSolver) {
 	p.r = make([]float64, s.k.n+dc.dim*len(dc.nodes))
 	ns.n = len(p.r)
 	ns.first = s.fullProfile(dc)
-	ns.k = newSkyline[float64](ns.first)
+	if s.k.rows != nil {
+		ns.k = s.k.extended(ns.first)
+	} else {
+		ns.k = newSkyline[float64](ns.first)
+	}
 	ns.energy = false // its equations are not the gradient of an energy
 }
 

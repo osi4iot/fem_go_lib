@@ -607,7 +607,7 @@ func (p *geoProblem) skew(add func(i, j int, x float64)) {
 		return
 	}
 	// in the global axes, then turned to the local ones of the supports
-	k := newLUSkyline(p.s.k.first)
+	k := p.s.skewMatrix()
 	p.addFollowers(scale, nil, k.add)
 	localLU(p.s.skew, k, false)
 	k.each(add)
@@ -689,9 +689,12 @@ func (p *geoProblem) tangent(k *skyline[float64]) {
 		add(g.dofs(), func(i, j int) float64 { return (kt[i*6+j] + kt[j*6+i]) / 2 })
 	}
 	if s.con != nil {
-		s.con.symmetric(add)
 		if dc := s.con.dual; dc != nil {
 			dc.evaluate(p.u, s.con.uc, true)
+		}
+		s.couple(k)
+		s.con.symmetric(add)
+		if dc := s.con.dual; dc != nil {
 			dc.each(s.eq, func(i, j int, x float64) { // (the diagonal once)
 				if i == j {
 					k.add(i, i, x)

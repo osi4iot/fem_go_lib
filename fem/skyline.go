@@ -71,21 +71,128 @@ func sameLayout[T, U scalar](a *skyline[T], b *skyline[U]) bool {
 		(a.rows == nil || slices.Equal(a.rows, b.rows))
 }
 
-// copyFrom puts the values of from in s, which has its rows and columns; stored
-// alike (one of them may have become a profile).
+// copyFrom puts the values of from in s, which has its rows and columns. A sparse s keeps the room it has for other
+// entries (reserve); one that has none for some of from's, or became a profile, is stored as from is.
 func (s *skyline[T]) copyFrom(from *skyline[T]) {
-	if !sameLayout(s, from) {
+	switch {
+	case sameLayout(s, from):
+		copy(s.v, from.v)
+	case from.rows == nil:
 		s.toProfile()
-		from.toProfile()
+		copy(s.v, from.v)
+	case !s.placed(from):
+		s.first, s.start, s.rows, s.v = from.first, from.start, from.rows, append([]T(nil), from.v...)
 	}
-	copy(s.v, from.v)
 }
+
+// placed puts the values of from in s, both sparse, zero where from has none, and tells whether s has room for all.
+func (s *skyline[T]) placed(from *skyline[T]) bool {
+	if s.rows == nil || s.n != from.n {
+		return false
+	}
+	clear(s.v)
+	for j := range s.n {
+		k, end := s.start[j], s.start[j+1]
+		for q := from.start[j]; q < from.start[j+1]; q++ {
+			for k < end && s.rows[k] < from.rows[q] {
+				k++
+			}
+			if k == end || s.rows[k] != from.rows[q] {
+				return false
+			}
+			s.v[k] = from.v[q]
+		}
+	}
+	return true
+}
+
+// reserve makes room in a sparse matrix for the entries between the equations of each group (those below zero, held, are
+// left out), keeping its values: the contact couples nodes that the mesh does not, others as they slide. Nothing in a profile.
+func (s *skyline[T]) reserve(groups [][]int) {
+	if s.rows == nil {
+		return
+	}
+	in := map[int][]int{} // the groups of each equation, of those without room
+	for g, eqs := range groups {
+		if s.holds(eqs) {
+			continue
+		}
+		for _, e := range eqs {
+			if e >= 0 {
+				in[e] = append(in[e], g)
+			}
+		}
+	}
+	if len(in) == 0 {
+		return
+	}
+	// new slices: the copies of the matrix share the old ones
+	first, start := slices.Clone(s.first), make([]int, s.n+1)
+	rows, v := make([]int32, 0, len(s.rows)+len(s.rows)/4), make([]T, 0, len(s.rows)+len(s.rows)/4)
+	var more []int32
+	for j := range s.n {
+		old, values := s.colRows(j), s.column(j)
+		if gs := in[j]; gs == nil {
+			rows, v = append(rows, old...), append(v, values...)
+		} else {
+			more = append(more[:0], old...)
+			for _, g := range gs {
+				for _, e := range groups[g] {
+					if e >= 0 && e < j {
+						more = append(more, int32(e))
+					}
+				}
+			}
+			slices.Sort(more)
+			more = slices.Compact(more)
+			k := 0
+			for _, i := range more {
+				var x T
+				if k < len(old) && old[k] == i {
+					x = values[k]
+					k++
+				}
+				rows, v = append(rows, i), append(v, x)
+			}
+			first[j] = min(first[j], int(more[0]))
+		}
+		start[j+1] = len(rows)
+	}
+	s.first, s.start, s.rows, s.v = first, start, rows, v
+}
+
+// holds tells whether a sparse matrix has room for the entries between the equations eqs.
+func (s *skyline[T]) holds(eqs []int) bool {
+	for a, i := range eqs {
+		for _, j := range eqs[:a] {
+			if i >= 0 && j >= 0 && s.ref(i, j) == nil {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// extended is a matrix of zeros stored as a sparse s is, with more equations after its own, coupled yet with nothing;
+// first is its profile.
+func (s *skyline[T]) extended(first []int) *skyline[T] {
+	start, rows := slices.Clone(s.start), slices.Clone(s.rows)
+	for e := s.n; e < len(first); e++ {
+		rows = append(rows, int32(e))
+		start = append(start, len(rows))
+	}
+	return newSparse[T](first, start, rows)
+}
+
+// profiled counts the sparse matrices that became a profile (for the tests).
+var profiled int
 
 // toProfile stores a sparse matrix as a profile; nothing in a profile.
 func (s *skyline[T]) toProfile() {
 	if s.rows == nil {
 		return
 	}
+	profiled++
 	p := newSkyline[T](s.first)
 	for j := range s.n {
 		for k := s.start[j]; k < s.start[j+1]; k++ {

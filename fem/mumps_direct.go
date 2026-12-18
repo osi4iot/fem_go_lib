@@ -379,9 +379,9 @@ func luKey(n int) func(r, c int32) int64 {
 // luEntries are those of an L·U skyline that are not zero, and all of the diagonal, numbered from 1, in the order
 // of luKey.
 func luEntries(a *luSkyline) (rows, cols []int32, values []float64) {
-	for j, f := range a.first {
-		for i := f; i <= j; i++ {
-			k := a.start[j] + i - f
+	for j := range a.n {
+		for k := a.start[j]; k < a.start[j+1]; k++ {
+			i := a.row(j, k-a.start[j])
 			if u := a.u[k]; u != 0 || i == j {
 				rows, cols, values = append(rows, int32(i+1)), append(cols, int32(j+1)), append(values, u)
 			}

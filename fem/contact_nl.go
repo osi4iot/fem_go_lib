@@ -440,7 +440,8 @@ const closedGap = 1e-9
 const defaultContactPenalty = 100
 
 // contactGroups are, for the contact by the penalty, the nodes of the surfaces of each pair (both together), which it
-// may couple in any way as they slide: the profile of the equations couples them all.
+// may couple in any way as they slide: the profile of the equations couples them all. With geometry linear, the nodes that
+// meet: each slave node with those it couples.
 func (s *system) contactGroups() [][]int {
 	m := s.m
 	if !m.contactNL || s.per != 6 {
@@ -448,6 +449,19 @@ func (s *system) contactGroups() [][]int {
 	}
 	var out [][]int
 	for _, pair := range m.contacts {
+		if !m.geo.on && !pair.dual() { // geometry linear: the nodes that meet are those of the geometry given
+			if pair.pen == nil {
+				m.penaltyIntegrals(pair)
+			}
+			for _, pn := range pair.pen {
+				group := pn.nodes
+				if !slices.Contains(group, pn.node) {
+					group = append(slices.Clone(group), pn.node)
+				}
+				out = append(out, group)
+			}
+			continue
+		}
 		seen := map[int]bool{}
 		var group []int
 		for _, fs := range [][]facet{pair.slave, pair.master} {
@@ -482,11 +496,46 @@ func (s *system) contactSkew(add func(i, j int, x float64)) {
 		put(add)
 		return
 	}
-	k := newLUSkyline(s.k.first)
+	k := s.skewMatrix()
 	put(k.add)
 	localLU(s.skew, k, false)
 	k.each(add)
 }
+
+// skewMatrix is an empty matrix for the part of the tangent that is not symmetric, in the global axes: stored as s.k is, with
+// room for the contact.
+func (s *system) skewMatrix() *luSkyline {
+	s.couple(s.k)
+	closeTurns(s.skew, s.k)
+	a := &luSkyline{}
+	a.layOut(s.k)
+	return a
+}
+
+// couple makes room in a sparse matrix on the equations (and those of the multipliers, if it has them) for the nodes that
+// the contact of the last evaluation couples.
+func (s *system) couple(k *skyline[float64]) {
+	if s.con == nil || k.rows == nil {
+		return
+	}
+	var groups [][]int
+	for i := range s.con.items {
+		var eqs []int
+		for _, n := range s.con.items[i].nodes {
+			eqs = append(eqs, s.eq[6*n:6*n+s.con.dim]...)
+		}
+		groups = append(groups, eqs)
+	}
+	if dc := s.con.dual; dc != nil && k.n > dc.at {
+		for i, nodes := range dc.kn {
+			groups = append(groups, dc.equations(i, nodes, s.eq))
+		}
+	}
+	k.reserve(groups)
+}
+
+func (p *geoProblem) couple(k *skyline[float64])     { p.s.couple(k) }
+func (p *plasticProblem) couple(k *skyline[float64]) { p.s.couple(k) }
 
 func (p *geoProblem) contacting() bool { return p.s.con != nil }
 

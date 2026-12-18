@@ -340,9 +340,14 @@ func (ns *nlSolver) predict(ctx context.Context, p nlProblem, lambda, to float64
 // of its tangent follows them (contactProfile gives the new one, nil when the current one is still right).
 type contactProfiled interface{ contactProfile(current []int) []int }
 
+// contactCoupled is a problem whose contact couples nodes that the mesh does not: couple makes room for them in a sparse
+// matrix (tangent does it too).
+type contactCoupled interface{ couple(k *skyline[float64]) }
+
 // assemble assembles the tangent of the last evaluation into ns.k, its profile first fitted to the contact.
+// A sparse tangent has no profile to fit: the problem makes room in it for the nodes that meet (contactCoupled).
 func (ns *nlSolver) assemble(p nlProblem) {
-	if cp, ok := p.(contactProfiled); ok {
+	if cp, ok := p.(contactProfiled); ok && ns.k.rows == nil {
 		if first := cp.contactProfile(ns.k.first); first != nil {
 			ns.first, ns.k, ns.lu = first, newSkyline[float64](first), nil
 		}
@@ -453,7 +458,7 @@ func (ns *nlSolver) newton(ctx context.Context, p nlProblem, lambda float64, con
 		accepted := false
 		for tries := 0; tries < most && !accepted; tries++ {
 			if tries > 0 {
-				if !slices.Equal(ns.k.first, k0.first) { // the watchdog fitted the profile to another contact
+				if k0.rows == nil && !slices.Equal(ns.k.first, k0.first) { // the watchdog fitted the profile to another contact
 					ns.first, ns.k, ns.lu = k0.first, newSkyline[float64](k0.first), nil
 				}
 				ns.k.copyFrom(k0)
@@ -615,6 +620,26 @@ func (a *luSkyline) ordered(place []int) *luSkyline {
 // (then as L·U, in ns.lu). It gives the factors and the number of negative pivots.
 func (ns *nlSolver) factorise(ctx context.Context, p nlProblem) (linSolver, int, error) {
 	if sk, ok := p.(nlSkewed); ok && sk.skewed() {
+		if ns.k.rows != nil && !ns.inertia && !ns.downhill { // kept sparse, if a direct solver takes it, which orders it
+			if cp, ok := p.(contactCoupled); ok {
+				cp.couple(ns.k)
+			}
+			if ns.lu == nil {
+				ns.lu = &luSkyline{}
+			}
+			if !ns.lu.laidOut(ns.k) {
+				ns.lu.layOut(ns.k)
+			}
+			copy(ns.lu.u, ns.k.v)
+			copy(ns.lu.l, ns.k.v)
+			sk.skew(ns.lu.add)
+			if done, err := factoriseLUDirect(ns.lu, ctx); err != nil {
+				return nil, 0, err
+			} else if done {
+				return ns.lu, 0, nil // (MUMPS does not count the negative pivots: not asked)
+			}
+			ns.lu = nil
+		}
 		ns.widen(p)
 		ns.k.toProfile() // the L·U is a profile, of the same places
 		if ns.lu == nil {

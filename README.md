@@ -131,7 +131,8 @@ femgo version                                          # solvers: skyline, MUMPS
   beside it, and `femgo check` counts them so. (The external moments in 3D do not make it so: their part that is not
   symmetric enters by Woodbury's formula, with the factors of the symmetric part.)
 - Kept sparse, each matrix holds the entries of the nodes coupled (some 40 a row in a mesh of hexahedra, against
-  thousands in the profile); not with contact, which may couple any nodes of its surfaces. What needs the profile (a
+  thousands in the profile). With contact, in the static analysis: Newton makes room for the nodes that meet as it finds
+  them, also in the tangent that is not symmetric (friction); the dynamics with contact keeps the profile. What needs the profile (a
   mechanism diagnosed by the skyline, an entry outside those) turns the matrix into one, as it was before.
 - `femgo check` estimates the memory with the sparse matrices and the factors (some 0.6 of the profile, less in a thin
   mesh); the operations it gives are those of the skyline.

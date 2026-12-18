@@ -580,8 +580,8 @@ func (s *system) number(ctx context.Context, opt Options) error {
 	if limit <= 0 {
 		limit = defaultMemoryMB
 	}
-	// MUMPS factorises the matrices kept sparse, by the entries of the nodes
-	// coupled; not with contact, which may couple any nodes of its surfaces.
+	// MUMPS factorises the matrices kept sparse, by the entries of the nodes coupled. With contact, in the static
+	// analysis only: Newton makes room for the nodes that meet as it finds them (couple).
 	solver := solverFor(ctx, first)
 	iterative := iterativeOf(ctx)
 	if iterative != nil && iterative.auto && len(first) < autoEquations {
@@ -603,14 +603,25 @@ func (s *system) number(ctx context.Context, opt Options) error {
 	var start []int
 	var rows []int32
 	stored := s.profile
-	if iterative != nil || solver == "MUMPS" && len(s.contactGroups()) == 0 && len(m.contacts) == 0 {
+	if iterative != nil || solver == "MUMPS" && (len(m.contacts) == 0 || m.Analysis == "static") {
 		start, rows = s.sparsePattern(adj)
 		stored = len(rows)
+		if groups := s.contactGroups(); len(groups) > 0 { // what the contact will add: some 25 nodes by each one
+			met := map[int]bool{}
+			for _, group := range groups {
+				for _, n := range group {
+					met[n] = true
+				}
+			}
+			stored += len(met) * 3 * 3 * 25
+		}
 	}
 	// The matrices kept at once, and the modes.
 	values := 2 * stored
 	if exactLU {
 		values = 3 * stored
+	} else if rows != nil && m.contactNL { // Newton's, the linear one and its copy, and the U and L of the slip
+		values = 6 * stored
 	}
 	if m.Analysis == "thermalTransient" {
 		values = 3 * stored

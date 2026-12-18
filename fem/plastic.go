@@ -612,6 +612,7 @@ func (p *plasticProblem) tangent(k *skyline[float64]) {
 	s.plasticTangent(add)
 	s.j2Tangent(p.u, p.lam, add)
 	if s.con != nil {
+		s.couple(k)
 		s.con.symmetric(add)
 	}
 	localMatrix(s.skew, k, true)
@@ -704,13 +705,17 @@ func (s *system) plasticStatic(ctx context.Context, opt Options) (*Result, error
 	global := s.k.clone()
 	localMatrix(s.skew, s.k, true)
 	localVector(s.skew, rhs)
-	p := &plasticProblem{s: s, global: global, local: s.k.clone(), rhs: rhs, x: make([]float64, s.k.n), u: make([]float64, len(s.u)),
+	local := global // neither is written again
+	if len(s.skew) > 0 {
+		local = s.k.clone()
+	}
+	p := &plasticProblem{s: s, global: global, local: local, rhs: rhs, x: make([]float64, s.k.n), u: make([]float64, len(s.u)),
 		held: append([]float64(nil), s.u...), fh: make([]float64, len(s.u)), r: make([]float64, s.k.n)}
 	var err error
 	if p.fixed, err = s.linearFixed(ctx, opt); err != nil {
 		return nil, err
 	}
-	ns := &nlSolver{n: s.k.n, k: s.k, tol: m.geo.tol, maxIter: m.geo.maxIter, what: "plastic", scaled: true, energy: m.plastic, watchdog: s.m.contactNL,
+	ns := &nlSolver{n: s.k.n, k: s.k, tol: m.geo.tol, maxIter: m.geo.maxIter, what: "plastic", scaled: true, energy: m.plastic, watchdog: s.m.contactNL, verbose: m.contactNL,
 		maxLoad: 1 / float64(m.geo.increments)}
 	ns.flows = len(s.j2)+len(s.j2s) > 0
 	if dl, ok := ctx.Deadline(); ok {
