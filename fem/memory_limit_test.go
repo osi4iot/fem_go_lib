@@ -1,0 +1,41 @@
+//go:build mumps
+
+package fem
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+)
+
+// A model whose estimate is within the limit, but not what MUMPS asks for once it has ordered the matrix, is refused
+// before it is factorised: also by an iteration, that would take the error for a tangent that cannot be factorised.
+func TestMumpsMemoryLimit(t *testing.T) {
+	for _, kind := range []string{`"type":"static"`, `"type":"modal","modes":2`, `"type":"static","geometry":"nonlinear"`} {
+		model := fmt.Sprintf(`{"problem":"structural","mesh":{"brick":{"lx":1,"ly":1,"lz":4,"nx":5,"ny":5,"nz":20,"elemType":"TETRA10"}},
+			"materials":{"m":{"E":2.1e11,"nu":0.3,"rho":7850}},"properties":[{"elements":"all","material":"m"}],
+			"supports":[{"nodes":"bottom","fix":"fixed"}],"loads":[{"nodes":"top","fx":1e2}],"analysis":{%s,"solver":"mumps"}}`, kind)
+		m, err := ParseJSON([]byte(model))
+		if err != nil {
+			t.Fatal(kind, err)
+		}
+		e, err := EstimateModel(m, Options{})
+		if err != nil {
+			t.Fatal(kind, err)
+		}
+		made := mumpsFactorisations
+		_, err = Solve(context.Background(), m, Options{MaxMemoryMB: int(e.MemoryMB) + 5})
+		if !TooLarge(err) || !strings.Contains(err.Error(), "for the factors of MUMPS") {
+			t.Errorf("%s, estimate %.0f MB: %v", kind, e.MemoryMB, err)
+		}
+		if mumpsFactorisations != made {
+			t.Errorf("%s: %d factorisations", kind, mumpsFactorisations-made)
+		}
+		var log bytes.Buffer
+		if _, err = Solve(context.Background(), m, Options{MaxMemoryMB: 4000, Log: &log}); err != nil || !strings.Contains(log.String(), "MUMPS needs about") {
+			t.Errorf("%s: %v\n%s", kind, err, log.String())
+		}
+	}
+}

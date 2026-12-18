@@ -18,6 +18,8 @@ func brickWithSolver(solver, analysis string) string {
 // analysis.solver: "skyline" always by the skyline, "mumps" always by MUMPS (refused without it), and both give the same
 // answer; the result names the one that factorised.
 func TestSolverChoice(t *testing.T) {
+	defer func(was float64) { MumpsMinWork = was }(MumpsMinWork)
+	MumpsMinWork = 1e8 // the default, also when MUMPS_MIN_WORK runs the tests with MUMPS
 	for _, analysis := range []string{"static", "modal"} {
 		sky := solve(t, brickWithSolver("skyline", analysis))
 		if sky.Solver != "skyline" {

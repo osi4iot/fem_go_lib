@@ -98,7 +98,7 @@ func factoriseDirect[T scalar](s *skyline[T], ctx context.Context) (negative int
 	if err := ctx.Err(); err != nil {
 		return 0, true, err
 	}
-	negative, err = factoriseMumps(s)
+	negative, err = factoriseMumps(ctx, s)
 	if _, ok := err.(*pivotError); ok && work(s.first) <= mumpsDiagnoseWork {
 		return 0, false, nil // the skyline names the equation of a mechanism as it always did
 	}
@@ -109,7 +109,7 @@ func factoriseDirect[T scalar](s *skyline[T], ctx context.Context) (negative int
 }
 
 // factoriseMumps factorises s, keeping its analysis when its entries not zero are where they were. Called with mumpsMu.
-func factoriseMumps[T scalar](s *skyline[T]) (int, error) {
+func factoriseMumps[T scalar](ctx context.Context, s *skyline[T]) (int, error) {
 	rows, cols, values := mumpsEntries(s)
 	for k, x := range values {
 		if m := modulus(x); math.IsNaN(m) || math.IsInf(m, 0) { // as the skyline, whose pivot it would make NaN (MUMPS would fail)
@@ -154,7 +154,7 @@ func factoriseMumps[T scalar](s *skyline[T]) (int, error) {
 		m.icntl(24, 1)      // null pivots are found (a mechanism), not taken as an error of MUMPS
 		m.cntl(3, pivotTol) // a null pivot: below this, relative to the scaled matrix (as the skyline's)
 		mumpsAnalyses++
-		if err := m.analyse(); err != nil {
+		if err := m.analyseWithin(ctx); err != nil {
 			m.free()
 			return 0, err
 		}
@@ -192,7 +192,7 @@ func directSolveAll[T scalar](s *skyline[T], bs [][]T) {
 	defer mumpsMu.Unlock()
 	d := s.direct
 	if d.f == nil {
-		if _, err := factoriseMumps(s); err != nil { // it was factorised before: it cannot fail but by memory
+		if _, err := factoriseMumps(context.Background(), s); err != nil { // it was factorised before: it cannot fail but by memory
 			panic(fmt.Sprintf("fem: MUMPS failed to factorise again a matrix it had factorised: %v", err))
 		}
 		d = s.direct
@@ -263,6 +263,15 @@ func union[T scalar](rows, cols []int32, values []T, r, c []int32, key func(r, c
 		}
 	}
 	return ur, uc, uv
+}
+
+// analyseWithin analyses the matrix and refuses it when its factors do not fit in the memory of the call.
+func (m *mumpsMatrix) analyseWithin(ctx context.Context) error {
+	if err := m.analyse(); err != nil {
+		return err
+	}
+	_, mb := m.memoryMB()
+	return memoryLimitOf(ctx).factors(ctx, m.n, mb)
 }
 
 // factoriseRetrying factorises, with more room for the delayed pivots while they need it.
@@ -346,7 +355,7 @@ func factoriseLUDirect(a *luSkyline, ctx context.Context) (done bool, err error)
 	if err := ctx.Err(); err != nil {
 		return true, err
 	}
-	err = factoriseLUMumps(a)
+	err = factoriseLUMumps(ctx, a)
 	if _, ok := err.(*pivotError); ok && work(a.first) <= mumpsDiagnoseWork {
 		return false, nil // the skyline names the equation, as it always did
 	}
@@ -385,7 +394,7 @@ func luEntries(a *luSkyline) (rows, cols []int32, values []float64) {
 }
 
 // factoriseLUMumps is factoriseMumps for an L·U skyline. Called with mumpsMu.
-func factoriseLUMumps(a *luSkyline) error {
+func factoriseLUMumps(ctx context.Context, a *luSkyline) error {
 	rows, cols, values := luEntries(a)
 	drop := func() {
 		if a.direct != nil && a.direct.f != nil {
@@ -441,7 +450,7 @@ func factoriseLUMumps(a *luSkyline) error {
 		m.icntl(24, 1)
 		m.cntl(3, pivotTol)
 		mumpsAnalyses++
-		if err := m.analyse(); err != nil {
+		if err := m.analyseWithin(ctx); err != nil {
 			m.free()
 			a.direct = nil
 			return err
@@ -476,7 +485,7 @@ func luDirectSolve(a *luSkyline, b []float64) {
 	mumpsMu.Lock()
 	defer mumpsMu.Unlock()
 	if a.direct.f == nil {
-		if err := factoriseLUMumps(a); err != nil {
+		if err := factoriseLUMumps(context.Background(), a); err != nil {
 			panic(fmt.Sprintf("fem: MUMPS failed to factorise again a matrix it had factorised: %v", err))
 		}
 	}

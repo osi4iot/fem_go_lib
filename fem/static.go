@@ -38,6 +38,9 @@ type SolveError struct{ Message string }
 
 func (e *SolveError) Error() string { return e.Message }
 
+// defaultMemoryMB is the limit of memory of a call that gives none.
+const defaultMemoryMB = 512
+
 // tooLargeText ends the message of a model that needs more memory than its limit.
 const tooLargeText = ") and the limit is "
 
@@ -143,6 +146,16 @@ func Solve(ctx context.Context, m *Model, opt Options) (_ *Result, err error) {
 // caller must release it.
 func run(ctx context.Context, m *Model, opt Options) (s *system, r *Result, err error) {
 	ctx = withSolver(ctx, m.solver)
+	ctx, memory := withMemoryLimit(ctx, opt.MaxMemoryMB)
+	defer func() {
+		memory.cancel()
+		if memory.refused != nil { // whatever the analysis made of it
+			if s != nil && s.release != nil {
+				s.release()
+			}
+			s, r, err = nil, nil, memory.refused
+		}
+	}()
 	if len(m.combos) > 0 && (m.Analysis == "static" || m.Analysis == "buckling") && m.mem == nil {
 		begin := time.Now()
 		s, r, err = runCombinations(ctx, m, opt)
@@ -554,7 +567,7 @@ func (s *system) number(ctx context.Context, opt Options) error {
 	s.profile = profile(first)
 	limit := opt.MaxMemoryMB
 	if limit <= 0 {
-		limit = 512
+		limit = defaultMemoryMB
 	}
 	// MUMPS factorises the matrices kept sparse, by the entries of the nodes
 	// coupled; not with contact, which may couple any nodes of its surfaces.
@@ -584,7 +597,8 @@ func (s *system) number(ctx context.Context, opt Options) error {
 	} else if m.Analysis != "static" {
 		values = 4*stored + 4*len(first)*(m.dyn.modes+8)
 	}
-	if solver == "MUMPS" { // its factors, which take some half of the profile in a mesh of solids, less in a thin one
+	kept := float64(values) * 8 / (1 << 20)
+	if solver == "MUMPS" { // its factors, which take some half of the profile in a mesh of solids, less in a thin one; memoryLimit checks what MUMPS asks for
 		values += int(0.6 * float64(s.profile))
 	}
 	if opt.estimate != nil {
@@ -600,6 +614,7 @@ func (s *system) number(ctx context.Context, opt Options) error {
 		return err
 	}
 	s.release = release
+	memoryLimitOf(ctx).keep(kept)
 	progressOf(ctx).logf("%d equations, profile %d: about %.0f MB; factorised by %s", len(first), s.profile, float64(values)*8/(1<<20), solver)
 	// What cannot end in time, however fast the machine, is not begun (by the
 	// skyline: MUMPS takes far fewer operations).
