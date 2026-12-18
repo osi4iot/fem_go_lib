@@ -161,14 +161,18 @@ peak of the whole process, the model and the results too):
 
 | Model | Equations | MUMPS | Iterative |
 |---|---|---|---|
-| TETRA10 16×16×64 | 418 176 | 33 s, 9.3 GB | 7.6 s, 3.7 GB |
-| TETRA10 19×19×76 | 693 576 | | 13 s, 6.2 GB |
-| TETRA10 24×24×96 | 1 382 976 | | 27 s, 13 GB |
+| TETRA10 16×16×64 | 418 176 | 33 s, 9.3 GB | 8 s, 2.6 GB |
+| TETRA10 19×19×76 | 693 576 | | 13 s, 4.4 GB |
+| TETRA10 24×24×96 | 1 382 976 | | 27 s, 8.9 GB |
 
 - The static analysis of 3D solids only, linear or by Newton (`fem/FORMAT.md` §8 has what it takes and what it does not).
 - Thin plates of flat solids, slender pieces and nearly incompressible materials need many iterations: a direct solver
   is better, and takes the matrix when the iterations do not converge, if it fits in the limit of memory.
-- The estimate counts some 75 bytes for each entry kept of the matrix, for the multigrid and its preparation.
+- The estimate counts some 65 bytes for each entry kept of the matrix, for the multigrid and its preparation. The log tells
+  what the multigrid keeps, some 35 (1.1 GB with 807 k equations): the rest of the process is the model, its matrices and
+  its results.
+- `femgo` collects the garbage of Go when the heap grows by a half (`GOGC=50`, unless the variable is set): the peaks are
+  lower in the same time.
 - It uses `GOMAXPROCS` threads.
 
 ## Use

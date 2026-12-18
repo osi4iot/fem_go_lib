@@ -48,6 +48,9 @@ func New(start []int, rows []int32, v []float64, place []int32, xyz []float64) (
 	return &System{h, n}, nil
 }
 
+// MB is the memory that the system keeps.
+func (s *System) MB() float64 { return float64(C.amg_bytes(s.handle)) / (1 << 20) }
+
 // Solve overwrites b with the solution, its residual tol times b or less, and tells the iterations and the residual.
 // On error (ErrSlow, ErrIndefinite, ErrBroken, that of ctx…) b stays as it was.
 func (s *System) Solve(ctx context.Context, b []float64, tol float64, maxIter int) (iterations int, residual float64, err error) {

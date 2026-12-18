@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"runtime"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -25,7 +26,9 @@ const (
 	iterativeMax = 1000 // iterations
 	// iterativeBytes is what the multigrid and its preparation take at most for each entry kept of the matrix (its upper
 	// triangle), measured on TETRA10 and HEXA8
-	iterativeBytes = 75
+	iterativeBytes = 65
+	// returnEntries: from these entries of the matrix (some 8 MB) its garbage is worth a collection
+	returnEntries = 1e6
 	// freeEnergy is the energy of a rigid motion, relative to that of its nodes moving one by one, under which nothing
 	// holds it
 	freeEnergy = 1e-11
@@ -140,6 +143,11 @@ func factoriseIterative[T scalar](s *skyline[T], ctx context.Context) (done bool
 		it.checked = true
 	}
 	begin := time.Now()
+	if len(a.v) > returnEntries {
+		// what numbering and assembling left behind goes back to the system: the multigrid, in memory of C, takes the most
+		// while it is prepared
+		debug.FreeOSMemory()
+	}
 	sys, err := amg.New(a.start, a.rows, a.v, it.place, it.xyz)
 	if err != nil {
 		it.giveUp(ctx, err)
@@ -150,7 +158,7 @@ func factoriseIterative[T scalar](s *skyline[T], ctx context.Context) (done bool
 	runtime.AddCleanup(a, func(free func()) { free() }, f.free)
 	a.iter = f
 	if it.solved == 0 {
-		progressOf(ctx).logf("multigrid ready in %s", Seconds(time.Since(begin).Seconds()))
+		progressOf(ctx).logf("multigrid ready in %s: it takes %.0f MB", Seconds(time.Since(begin).Seconds()), sys.MB())
 	}
 	return true, nil
 }

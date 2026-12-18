@@ -4,6 +4,7 @@
 // modes of the nodes, smoothed by Chebyshev), for the symmetric matrices of meshes of solids: amg.go.
 
 #define AMGCL_NO_BOOST
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -15,7 +16,6 @@
 
 #include <omp.h>
 
-#include <amgcl/adapter/crs_tuple.hpp>
 #include <amgcl/amg.hpp>
 #include <amgcl/backend/builtin.hpp>
 #include <amgcl/backend/builtin_hybrid.hpp>
@@ -34,6 +34,7 @@ typedef amgcl::backend::builtin_hybrid<Block, int32_t, int64_t> Matrix;
 // the preconditioner in single precision: half the memory, and the iterations stay in double
 typedef amgcl::backend::builtin_hybrid<BlockF, int32_t, int64_t> Coarse;
 typedef amgcl::amg<Coarse, amgcl::coarsening::smoothed_aggregation, amgcl::relaxation::chebyshev> AMG;
+typedef AMG::build_matrix Scalar; // what it prepares its levels from
 
 struct System {
     int64_t n;                  // the equations given
@@ -57,6 +58,108 @@ double dot(const std::vector<double> &a, const std::vector<double> &b) {
     return s;
 }
 
+// Upper is the matrix given: the upper triangle by columns, the rows ascending. Its two triangles are written by rows, the
+// columns ascending (place grows with the equation): what column j gives to its own row comes before what later columns do.
+struct Upper {
+    int64_t n, nodes;
+    const int64_t *start;
+    const int32_t *rows;
+    const double *v;
+    const int32_t *place;
+    // A degree of freedom that a support holds is an equation alone, as stiff as the others of its node: alone has its
+    // diagonal, 0 in those given.
+    std::vector<double> alone;
+
+    void hold() {
+        for (int64_t j = 0; j < n; ++j) alone[place[j]] = v[start[j + 1] - 1]; // the diagonal is the last of its column
+        std::vector<char> given(3 * nodes, 0);
+        for (int64_t j = 0; j < n; ++j) given[place[j]] = 1;
+        for (int64_t b = 0; b < nodes; ++b) {
+            double most = 0;
+            for (int c = 0; c < 3; ++c) most = std::max(most, alone[3 * b + c]);
+            for (int c = 0; c < 3; ++c) alone[3 * b + c] = given[3 * b + c] ? 0 : most > 0 ? most : 1;
+        }
+    }
+
+    std::shared_ptr<Scalar> scalar() const {
+        const int64_t m = 3 * nodes;
+        auto A = std::make_shared<Scalar>();
+        A->set_size(m, m, true);
+        for (int64_t j = 0; j < n; ++j)
+            for (int64_t k = start[j]; k < start[j + 1]; ++k) {
+                ++A->ptr[place[j] + 1];
+                if (rows[k] != j) ++A->ptr[place[rows[k]] + 1];
+            }
+        for (int64_t i = 0; i < m; ++i)
+            if (alone[i] != 0) A->ptr[i + 1] = 1;
+        A->set_nonzeros(A->scan_row_sizes());
+        std::vector<int64_t> next(A->ptr, A->ptr + m);
+        auto put = [&](int32_t i, int32_t j, double x) {
+            A->col[next[i]] = j;
+            A->val[next[i]++] = float(x);
+        };
+        for (int64_t j = 0; j < n; ++j)
+            for (int64_t k = start[j]; k < start[j + 1]; ++k) {
+                put(place[j], place[rows[k]], v[k]);
+                if (rows[k] != j) put(place[rows[k]], place[j], v[k]);
+            }
+        for (int64_t i = 0; i < m; ++i)
+            if (alone[i] != 0) put(i, i, alone[i]);
+        return A;
+    }
+
+    std::shared_ptr<Matrix::matrix> blocks() const {
+        auto A = std::make_shared<Matrix::matrix>();
+        A->set_size(nodes, nodes, true);
+        std::vector<int64_t> next, at(nodes, -1), mirror(nodes, -1); // the blocks (b, c) and (c, b) of the node b at hand
+        std::vector<int32_t> seen(nodes, -1), near;
+        for (const bool fill : {false, true}) {
+            if (fill) {
+                A->set_nonzeros(A->scan_row_sizes());
+                next.assign(A->ptr, A->ptr + nodes);
+                std::fill(seen.begin(), seen.end(), -1);
+            }
+            int64_t j = 0;
+            for (int32_t b = 0; b < nodes; ++b) {
+                int64_t end = j; // the equations of the node are together
+                near.assign(1, b);
+                seen[b] = b;
+                for (; end < n && place[end] / 3 == b; ++end)
+                    for (int64_t k = start[end]; k < start[end + 1]; ++k) {
+                        const int32_t c = place[rows[k]] / 3;
+                        if (seen[c] != b) {
+                            seen[c] = b;
+                            near.push_back(c);
+                        }
+                    }
+                if (!fill) {
+                    A->ptr[b + 1] += near.size();
+                    for (const int32_t c : near)
+                        if (c != b) ++A->ptr[c + 1];
+                    j = end;
+                    continue;
+                }
+                std::sort(near.begin(), near.end());
+                for (const int32_t c : near) {
+                    A->col[at[c] = next[b]++] = c;
+                    if (c != b) A->col[mirror[c] = next[c]++] = b;
+                    else mirror[c] = at[c];
+                    A->val[at[c]] = A->val[mirror[c]] = amgcl::math::zero<Block>();
+                }
+                for (; j < end; ++j)
+                    for (int64_t k = start[j]; k < start[j + 1]; ++k) {
+                        const int32_t i = place[rows[k]];
+                        A->val[at[i / 3]](place[j] % 3, i % 3) = v[k];
+                        A->val[mirror[i / 3]](i % 3, place[j] % 3) = v[k];
+                    }
+                for (int c = 0; c < 3; ++c)
+                    if (alone[3 * b + c] != 0) A->val[at[b]](c, c) = alone[3 * b + c];
+            }
+        }
+        return A;
+    }
+};
+
 } // namespace
 
 extern "C" void *amg_new(int64_t n, const int64_t *start, const int32_t *rows, const double *v, const int32_t *place,
@@ -68,57 +171,17 @@ extern "C" void *amg_new(int64_t n, const int64_t *start, const int32_t *rows, c
         s->threads = threads;
         const int64_t m = s->m = 3 * nodes;
         s->place.assign(place, place + n);
+        Upper K{n, nodes, start, rows, v, place, std::vector<double>(m, 0.0)};
+        K.hold();
 
-        // both triangles, by rows, the columns ascending (place grows with the equation). A degree of freedom that a
-        // support holds is an equation alone, as stiff as the others of its node.
-        std::vector<int64_t> ptr(m + 1, 0);
-        std::vector<double> stiff(m, 0.0);
-        for (int64_t j = 0; j < n; ++j)
-            for (int64_t k = start[j]; k < start[j + 1]; ++k) {
-                ++ptr[place[j] + 1];
-                if (rows[k] != j) ++ptr[place[rows[k]] + 1];
-                else stiff[place[j]] = v[k];
-            }
-        for (int64_t b = 0; b < nodes; ++b) {
-            double most = 0;
-            for (int c = 0; c < 3; ++c) most = std::max(most, stiff[3 * b + c]);
-            for (int c = 0; c < 3; ++c)
-                if (ptr[3 * b + c + 1] == 0) {
-                    ptr[3 * b + c + 1] = 1;
-                    stiff[3 * b + c] = -(most > 0 ? most : 1.0); // marked: not given
-                }
-        }
-        std::partial_sum(ptr.begin(), ptr.end(), ptr.begin());
-        std::vector<int32_t> col(ptr[m]);
-        std::vector<double> val(ptr[m]);
-        {
-            std::vector<int64_t> next(ptr.begin(), ptr.end() - 1);
-            for (int64_t j = 0; j < n; ++j) {
-                const int32_t pj = place[j];
-                for (int64_t k = start[j]; k < start[j + 1]; ++k) {
-                    const int32_t pi = place[rows[k]];
-                    col[next[pj]] = pi;
-                    val[next[pj]++] = v[k];
-                    if (pi != pj) {
-                        col[next[pi]] = pj;
-                        val[next[pi]++] = v[k];
-                    }
-                }
-            }
-            for (int64_t i = 0; i < m; ++i)
-                if (next[i] == ptr[i]) { // nothing was put in it
-                    col[ptr[i]] = int32_t(i);
-                    val[ptr[i]] = -stiff[i];
-                }
-        }
-        auto A = std::tie(m, ptr, col, val);
-        s->A = std::make_shared<Matrix::matrix>(amgcl::adapter::block_matrix<Block>(A));
-
+        // the multigrid first, from a matrix in its own precision that it does not copy: what it takes to prepare it has
+        // been given back when the matrix of the iterations is made
         AMG::params prm;
         prm.coarsening.aggr.eps_strong = 0;
         std::vector<double> x(xyz, xyz + m);
         prm.coarsening.nullspace.cols = amgcl::coarsening::rigid_body_modes(3, x, prm.coarsening.nullspace.B);
-        s->P.reset(new AMG(A, prm));
+        s->P.reset(new AMG(K.scalar(), prm));
+        s->A = K.blocks();
         return s.release();
     } catch (const std::exception &e) {
         message(err, errsize, e.what());
@@ -126,6 +189,11 @@ extern "C" void *amg_new(int64_t n, const int64_t *start, const int32_t *rows, c
         message(err, errsize, "unknown error");
     }
     return nullptr;
+}
+
+extern "C" int64_t amg_bytes(void *handle) {
+    const System &s = *static_cast<System *>(handle);
+    return s.P->bytes() + s.A->bytes();
 }
 
 extern "C" int amg_solve(void *handle, double *b, double tol, int maxiter, const int32_t *stop, int *iterations,
