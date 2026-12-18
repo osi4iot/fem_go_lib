@@ -63,11 +63,12 @@ type system struct {
 	nodal    []float64
 	u        []float64
 	// a harmonic analysis by modal superposition: the coordinates of its modes at a frequency (rad/s), for the viewer
-	forced  func(w float64) ([]complex128, error)
-	eq      []int // equation of each degree of freedom; -1 prescribed, -2 it does not exist
-	dofOf   []int // degree of freedom of each equation
-	k       *skyline[float64]
-	profile int
+	forced    func(w float64) ([]complex128, error)
+	iterative *iterativeRun // of analysis.solver "iterative" (iterative.go)
+	eq        []int         // equation of each degree of freedom; -1 prescribed, -2 it does not exist
+	dofOf     []int         // degree of freedom of each equation
+	k         *skyline[float64]
+	profile   int
 	// base: the profile of the tangent without the contact (nil without contact), which a nonlinear analysis couples
 	// only where the contact meets now
 	base []int
@@ -572,6 +573,12 @@ func (s *system) number(ctx context.Context, opt Options) error {
 	// MUMPS factorises the matrices kept sparse, by the entries of the nodes
 	// coupled; not with contact, which may couple any nodes of its surfaces.
 	solver := solverFor(ctx, first)
+	iterative := iterativeOf(ctx)
+	if iterative != nil {
+		iterative.number(s)
+		solver = "iterative"
+	}
+	s.iterative = iterative
 	// With follower loads the tangent is not symmetric, and where Newton follows the
 	// stability of the path (no plasticity, no contact) its negative pivots are
 	// counted: only the L·U of the skyline gives them, in the profile, U and L
@@ -583,7 +590,7 @@ func (s *system) number(ctx context.Context, opt Options) error {
 	var start []int
 	var rows []int32
 	stored := s.profile
-	if solver == "MUMPS" && len(s.contactGroups()) == 0 && len(m.contacts) == 0 {
+	if iterative != nil || solver == "MUMPS" && len(s.contactGroups()) == 0 && len(m.contacts) == 0 {
 		start, rows = s.sparsePattern(adj)
 		stored = len(rows)
 	}
@@ -600,6 +607,9 @@ func (s *system) number(ctx context.Context, opt Options) error {
 	kept := float64(values) * 8 / (1 << 20)
 	if solver == "MUMPS" { // its factors, which take some half of the profile in a mesh of solids, less in a thin one; memoryLimit checks what MUMPS asks for
 		values += int(0.6 * float64(s.profile))
+	} else if iterative != nil { // the rows of the matrices too
+		kept *= 1.5
+		values = values*3/2 + stored*iterativeBytes/8
 	}
 	if opt.estimate != nil {
 		*opt.estimate = Estimate{Equations: len(first), Profile: s.profile, Entries: stored, Solver: solver,
@@ -615,7 +625,7 @@ func (s *system) number(ctx context.Context, opt Options) error {
 	}
 	s.release = release
 	memoryLimitOf(ctx).keep(kept)
-	progressOf(ctx).logf("%d equations, profile %d: about %.0f MB; factorised by %s", len(first), s.profile, float64(values)*8/(1<<20), solver)
+	progressOf(ctx).logf("%d equations, profile %d: about %.0f MB; %s", len(first), s.profile, float64(values)*8/(1<<20), map[bool]string{true: "solved by iterations (AMGCL)", false: "factorised by " + solver}[iterative != nil])
 	// What cannot end in time, however fast the machine, is not begun (by the
 	// skyline: MUMPS takes far fewer operations).
 	if deadline, ok := ctx.Deadline(); ok && solver == "skyline" && work(first) > 2e10*time.Until(deadline).Seconds() {
@@ -762,9 +772,12 @@ func (s *system) static(ctx context.Context) error {
 	linear := (len(s.m.combos) > 0 || s.m.superposed) && s.m.Analysis == "static" && !s.m.geo.on && s.m.uni == nil
 	if f := s.m.reuse; linear && f != nil && f.k.n == s.k.n { // a combination after the first: the same stiffness
 		s.k, a = f.k, f.a
+		if s.k.iter != nil { // it may come from another call
+			s.k.iter.ctx, s.k.iter.run = ctx, s.iterative
+		}
 	} else {
-		if solverFor(ctx, s.k.first) == "MUMPS" {
-			a = s.k // which keeps the matrix: MUMPS has the factors
+		if s.iterative != nil || solverFor(ctx, s.k.first) == "MUMPS" {
+			a = s.k // which keeps the matrix: MUMPS has the factors, or AMGCL its multigrid
 		} else {
 			a = s.k.clone()
 		}
@@ -780,13 +793,26 @@ func (s *system) static(ctx context.Context) error {
 	}
 	x := append([]float64(nil), rhs...)
 	s.k.solve(x)
+	if s.iterative != nil && s.k.iter != nil {
+		if err := ctx.Err(); err != nil {
+			return &SolveError{"the analysis was interrupted: " + err.Error()}
+		}
+	}
 	// One step of refinement, which also measures the error of the solution.
 	res := residual(a, x, rhs)
-	s.k.solve(res)
+	if s.k.iter == nil || s.k.iter.direct != nil { // the iterative solver has measured it
+		s.k.solve(res)
+	} else {
+		clear(res)
+	}
 	var size, change float64
 	for i := range x {
 		size, change = math.Max(size, math.Abs(x[i])), math.Max(change, math.Abs(res[i]))
 		x[i] += res[i]
+	}
+	if f := s.k.iter; f != nil && !linear { // its memory, before the results take theirs
+		f.release()
+		s.k.iter = nil
 	}
 	if change > 1e-3*size {
 		return &SolveError{"the system is too ill-conditioned to be solved: stiffnesses too different, or almost a mechanism"}
@@ -971,6 +997,10 @@ func (s *system) result() *Result {
 	r := &Result{Problem: m.Problem, Analysis: m.Analysis, ElemType: m.elemType, FreeDOFs: s.k.n, Solver: solverName(directFor(m.solver, s.k.first)),
 		Profile: s.profile, Nodes: map[string][]float64{}, Reactions: map[string]map[string]float64{},
 		Warnings: append([]string{}, m.warnings...)}
+	if s.iterative != nil {
+		r.Solver = s.iterative.name()
+		r.Warnings = append(r.Warnings, s.iterative.warnings()...)
+	}
 	for _, e := range s.eq {
 		if e != -2 {
 			r.DOFs++

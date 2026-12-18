@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 	"sort"
+
+	"github.com/osi4iot/fem_go_lib/fem/amg"
 )
 
 type elemKind int
@@ -441,6 +443,7 @@ func parseProblem(o *object, part string) *Model {
 		m.settleShear(e)
 		m.settleShells(e)
 		m.checkSteps(e)
+		m.settleIterative(e)
 	}
 	if len(e.list) == 0 {
 		m.cut(e)
@@ -581,13 +584,18 @@ func (m *Model) readAnalysis(o *object) (divisions int) {
 		}
 		divisions = a.integer("frameDivisions", 4, 1, 1000)
 		m.dyn.lumped = a.oneOf("mass", "consistent", "consistent", "lumped") == "lumped"
-		switch a.oneOf("solver", "auto", "auto", "skyline", "mumps") {
+		switch a.oneOf("solver", "auto", "auto", "skyline", "mumps", "iterative") {
 		case "skyline":
 			m.solver = solverSkyline
 		case "mumps":
 			m.solver = solverMUMPS
 			if !mumpsLinked {
 				a.fail("solver", "MUMPS is not in this build of go.fem (it has %s): use \"auto\" or \"skyline\"", DirectSolvers())
+			}
+		case "iterative":
+			m.solver = solverIterative
+			if !amg.Linked {
+				a.fail("solver", "the iterative solver is not in this build of go.fem (it has %s): use \"auto\"", Solvers())
 			}
 		}
 		if a.has("shearDeformation") {

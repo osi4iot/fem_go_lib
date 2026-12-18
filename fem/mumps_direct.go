@@ -66,7 +66,7 @@ type mumpsFactor struct {
 	detach func()
 }
 
-// DirectSolvers names the solvers of linear systems that the library was built with.
+// DirectSolvers names the direct solvers of linear systems that the library was built with.
 func DirectSolvers() string {
 	return fmt.Sprintf("skyline, MUMPS %s (sequential, %s ordering) from %.0e operations", mumpsVersion(),
 		map[int]string{0: "AMD", 2: "AMF", 3: "SCOTCH", 4: "PORD", 5: "METIS", 6: "QAMD", 7: "automatic"}[mumpsOrdering],

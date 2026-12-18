@@ -148,6 +148,28 @@ femgo version                                          # solvers: skyline, MUMPS
 - The MUMPS of Debian has neither METIS nor OpenMP: PORD orders the matrix. A MUMPS built with METIS and OpenMP would be
   faster still.
 
+## Iterative solver (optional)
+
+The factors of a direct solver fill in, the more the larger a solid is. With `-tags amgcl` the library has also the
+conjugate gradient preconditioned by the multigrid of [AMGCL](https://github.com/ddemidov/amgcl) (MIT licence; the
+headers it uses are in `fem/amg/include`), that a model asks for with `"analysis": {"solver": "iterative"}`. It needs CGO
+and a compiler of C++17 with OpenMP (`libgomp1` where it runs), and goes with `-tags "mumps amgcl"` too.
+
+`femgo run`, a column of 1×1×4 under a load at its top, static, 4 threads (the time of the analysis; the memory is the
+peak of the whole process, the model and the results too):
+
+| Model | Equations | MUMPS | Iterative |
+|---|---|---|---|
+| TETRA10 16×16×64 | 418 176 | 33 s, 9.3 GB | 7.6 s, 3.7 GB |
+| TETRA10 19×19×76 | 693 576 | | 13 s, 6.2 GB |
+| TETRA10 24×24×96 | 1 382 976 | | 27 s, 13 GB |
+
+- The static analysis of 3D solids only, linear or by Newton (`fem/FORMAT.md` §8 has what it takes and what it does not).
+- Thin plates of flat solids, slender pieces and nearly incompressible materials need many iterations: a direct solver
+  is better, and takes the matrix when the iterations do not converge, if it fits in the limit of memory.
+- The estimate counts some 75 bytes for each entry kept of the matrix, for the multigrid and its preparation.
+- It uses `GOMAXPROCS` threads.
+
 ## Use
 
 ```go
@@ -171,6 +193,7 @@ The format of the models and of the results is described in [`fem/FORMAT.md`](fe
 go test ./...
 go test -tags mumps ./...                         # with MUMPS for the large matrices
 MUMPS_MIN_WORK=0 go test -tags mumps ./fem        # with MUMPS for all of them: the same results as the skyline
+go test -tags "mumps amgcl" ./fem                   # with the iterative solver too
 MUMPS_COMPARE=1 go test -tags mumps -run TestMumpsCompare -v -timeout 2h ./fem   # the two solvers on refined meshes
 ```
 

@@ -20,5 +20,5 @@ func luDirectSolve(*luSkyline, []float64) {}
 
 func (*directState) cloned() *directState { return nil }
 
-// DirectSolvers names the solvers of linear systems that the library was built with.
+// DirectSolvers names the direct solvers of linear systems that the library was built with.
 func DirectSolvers() string { return "skyline" }

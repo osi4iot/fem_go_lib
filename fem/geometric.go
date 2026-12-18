@@ -1003,7 +1003,7 @@ func (s *system) geometric(ctx context.Context, opt Options) (*Result, error) {
 	var path []PathPoint
 	var st *stability
 	plastic := m.plasticRun()
-	if fixedReached == 1 && !plastic && s.con == nil {
+	if fixedReached == 1 && !plastic && s.con == nil && s.iterative == nil { // which counts no negative pivots
 		ns.inertia = true
 		st = newStability(ctx, ns, p, m.geo.branch)
 		ns.after = st.after

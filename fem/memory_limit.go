@@ -16,6 +16,7 @@ type memoryLimit struct {
 	limitMB int
 	keptMB  float64 // the matrices kept beside the factors (system.number)
 	needMB  int     // the most the factors have needed, already told in the progress
+	askedMB int     // what the last factors asked for
 	refused error
 	// cancel ends the analysis: an iteration would take the refusal for a matrix that cannot be factorised, and go on
 	cancel context.CancelFunc
@@ -47,6 +48,7 @@ func (l *memoryLimit) factors(ctx context.Context, n, mb int) error {
 	if l == nil {
 		return nil
 	}
+	l.askedMB = mb
 	total := l.keptMB + float64(mb)
 	if total > float64(l.limitMB) {
 		l.refused = &SolveError{fmt.Sprintf("the model needs about %.0f MB (%d equations, %d MB for the factors of MUMPS%s%d MB", total, n, mb, tooLargeText, l.limitMB)}

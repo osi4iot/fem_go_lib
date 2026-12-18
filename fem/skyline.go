@@ -37,6 +37,8 @@ type skyline[T scalar] struct {
 	// direct: factorised by a sparse direct solver (mumps.go, with -tags mumps), which keeps the factors; v is still
 	// the matrix then.
 	direct *directState
+	// iter: prepared for the iterative solver (iterative.go); v is still the matrix then.
+	iter *iterFactor
 }
 
 // MumpsMinWork is the size, in operations of the factorisation by the skyline, from which a real matrix is factorised
@@ -154,6 +156,7 @@ func (s *skyline[T]) clone() *skyline[T] {
 	c := *s
 	c.v = append([]T(nil), s.v...)
 	c.direct = s.direct.cloned()
+	c.iter = nil
 	return &c
 }
 
@@ -197,6 +200,9 @@ const pivotTol = 1e-12
 // instead, when the library has it: v keeps the matrix and MUMPS the factors,
 // which solve uses all the same.
 func (s *skyline[T]) factorise(ctx context.Context) (negative int, err error) {
+	if done, err := factoriseIterative(s, ctx); done {
+		return 0, err
+	}
 	if negative, done, err := factoriseDirect(s, ctx); done {
 		return negative, err
 	}
@@ -240,6 +246,10 @@ func (s *skyline[T]) factorise(ctx context.Context) (negative int, err error) {
 
 // solve overwrites b with the solution; the matrix must be factorised.
 func (s *skyline[T]) solve(b []T) {
+	if s.iter != nil {
+		s.iter.solve(any(s).(*skyline[float64]), any(b).([]float64))
+		return
+	}
 	if s.direct != nil {
 		directSolveAll(s, [][]T{b})
 		return
@@ -270,9 +280,16 @@ const (
 	solverAuto solverChoice = iota
 	solverSkyline
 	solverMUMPS
+	solverIterative
 )
 
 type solverKey struct{}
+
+// chosen is the solver of an analysis, with what the iterative one keeps from one matrix to the next.
+type chosen struct {
+	solver    solverChoice
+	iterative *iterativeRun
+}
 
 // withSolver carries the solver a model asks for to the factorisations of its analysis (run and solveMembrane put it).
 // The choice of a matrix and of the result must be the same: a matrix kept for MUMPS is not copied before it is
@@ -281,16 +298,20 @@ func withSolver(ctx context.Context, c solverChoice) context.Context {
 	if c == solverAuto {
 		return ctx
 	}
-	return context.WithValue(ctx, solverKey{}, c)
+	ch := chosen{solver: c}
+	if c == solverIterative {
+		ch.iterative = &iterativeRun{}
+	}
+	return context.WithValue(ctx, solverKey{}, ch)
 }
 
 func solverOf(ctx context.Context) solverChoice {
-	c, _ := ctx.Value(solverKey{}).(solverChoice)
-	return c
+	c, _ := ctx.Value(solverKey{}).(chosen)
+	return c.solver
 }
 
 // directFor tells whether a real matrix of this profile is factorised by MUMPS: always or never when the model chooses,
-// otherwise from MumpsMinWork; never without -tags mumps (Validate refuses "mumps" then).
+// otherwise from MumpsMinWork (also what the iterative solver leaves to a direct one); never without -tags mumps (Validate refuses "mumps" then).
 func directFor(c solverChoice, first []int) bool {
 	if !mumpsLinked || len(first) == 0 {
 		return false
