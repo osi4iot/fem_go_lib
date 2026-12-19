@@ -9,6 +9,7 @@
 proc GiD_Event_InitProblemtype { dir } {
     femgo::SetDir $dir
     GiD_RegisterEvent GiD_Event_AfterWriteCalculationFile femgo::AfterWriteCalculationFile PROBLEMTYPE femgo
+    GiD_RegisterEvent GiD_Event_BeforeMeshGeneration femgo::BeforeMeshGeneration PROBLEMTYPE femgo
     source [file join $dir femgo_post.tcl]
     GiD_RegisterEvent GiD_Event_InitGIDPostProcess femgo::post::Open PROBLEMTYPE femgo
     GiD_RegisterEvent GiD_Event_AfterLoadResults femgo::post::Loaded PROBLEMTYPE femgo
@@ -67,7 +68,7 @@ proc femgo::Names { kind } {
 # Show is the state of a node of the tree: normal when the problem, the model and the analysis chosen use it, else
 # hidden (gidmodel ignores then what it holds). The rule has alternatives separated by "or", each a list of conditions
 # that must all hold: key=a|b, where key is problem, dimension, planeType, type (of the analysis), geometry, method or
-# damping, or .name for a value beside the node; mechanics (the problem has a structure) and heat (it has temperatures).
+# damping, or .name for a value beside the node, or ./name for one inside it; mechanics (the problem has a structure) and heat (it has temperatures).
 proc femgo::Show { node rule } {
     if { [catch { femgo::Holds $node $rule } holds] } {
         return normal
@@ -84,7 +85,9 @@ proc femgo::Holds { node rule } {
                 heat { set ok [expr { [femgo::Value general problem] in {thermal thermomechanical} }] }
                 default {
                     lassign [split $condition =] key wanted
-                    if { [string index $key 0] eq "." } {
+                    if { [string range $key 0 1] eq "./" } {
+                        set v [[$node selectNodes [format_xpath {./value[@n=%s]} [string range $key 2 end]]] @v ""]
+                    } elseif { [string index $key 0] eq "." } {
                         set v [[$node selectNodes [format_xpath {../value[@n=%s]} [string range $key 1 end]]] @v ""]
                     } elseif { $key in {problem dimension planeType} } {
                         set v [femgo::Value general $key]
@@ -135,6 +138,21 @@ proc femgo::AfterWriteCalculationFile { filename errorflag } {
         return -cancel-
     }
     return ""
+}
+
+# GiD does not mesh the lines on the sides of a surface unless it is told to: those of Bars (the cables on the edges of a
+# fabric, the beams under a slab) are.
+proc femgo::BeforeMeshGeneration { element_size } {
+    foreach node [[customlib::GetBaseRoot] selectNodes {//condition[@n='bars']/group}] {
+        set group [$node @n]
+        if { ![GiD_Groups exists $group] } {
+            continue
+        }
+        set lines [GiD_EntitiesGroups get $group lines]
+        if { [llength $lines] } {
+            GiD_Process Mescape Meshing MeshCriteria Mesh Lines {*}$lines escape
+        }
+    }
 }
 
 # Groups are the groups that conditions of the tree use.

@@ -107,7 +107,7 @@ func TestGiDProblemtype(t *testing.T) {
 	if code := run([]string{"gid", base}, &stdout, &stderr); code != 0 {
 		t.Fatalf("exit %d: %s%s", code, stdout.String(), stderr.String())
 	}
-	if !strings.Contains(stdout.String(), "Solved in") {
+	if !strings.Contains(stdout.String(), "Finished in") {
 		t.Errorf("%s", stdout.String())
 	}
 	for _, f := range []string{".json", ".post.msh", ".post.res"} {
@@ -126,8 +126,12 @@ func TestGiDProblemtype(t *testing.T) {
 			t.Errorf("no %q in the mesh:\n%s", line, msh)
 		}
 	}
-	if !strings.Contains(string(res), "\n20 ") || !strings.Contains(stdout.String(), "at node 7") {
-		t.Errorf("the results or the summary do not use the numbers of GiD:\n%s", stdout.String())
+	summary, _ := os.ReadFile(base + ".summary")
+	if strings.Contains(stdout.String(), "Summary") || strings.Contains(stdout.String(), " 0.000 s") || strings.Contains(stdout.String(), " 0 MB") {
+		t.Errorf("the log has the summary, or times or sizes of 0:\n%s", stdout.String())
+	}
+	if !strings.Contains(string(res), "\n20 ") || !strings.Contains(string(summary), "at node 7") {
+		t.Errorf("the results or the summary do not use the numbers of GiD:\n%s", summary)
 	}
 }
 

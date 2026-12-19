@@ -700,9 +700,10 @@ func readGidResults(file string, r io.Reader, meshes *gidMeshes) (*gidResults, e
 			var into []*gidSeries // nil: not kept
 			for _, h := range headers {
 				key := fmt.Sprintf("%t|%s", onNodes, h.path)
-				keep := why == "" && (h.kind == "scalar" || h.kind == "vector" || h.kind == "matrix" || h.kind == "plaindeformationmatrix" || h.kind == "mainmatrix")
+				drawing := strings.HasPrefix(h.path, "Diagrams//") // the diagrams of the bars as vectors, that femgo writes for GiD
+				keep := why == "" && !drawing && (h.kind == "scalar" || h.kind == "vector" || h.kind == "matrix" || h.kind == "plaindeformationmatrix" || h.kind == "mainmatrix")
 				// (the local axes are no result to show)
-				if !keep && h.kind != "localaxes" && !left[key] {
+				if !keep && !drawing && h.kind != "localaxes" && !left[key] {
 					left[key] = true
 					reason := why
 					if reason == "" {

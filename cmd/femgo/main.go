@@ -133,7 +133,7 @@ type common struct {
 }
 
 func (c *common) flags(f *flag.FlagSet) {
-	f.IntVar(&c.maxMemoryMB, "max-memory", 4096, "the most memory, in MB, that the matrices of the model may take")
+	f.IntVar(&c.maxMemoryMB, "max-memory", 0, "the most memory, in MB, that the matrices of the model may take (0: 80 % of the memory available)")
 	f.IntVar(&c.maxValues, "max-values", 50_000_000, "the most numbers that the result may have")
 	f.BoolVar(&c.quiet, "quiet", false, "do not write the progress of the calculation nor its summary")
 }
@@ -205,6 +205,7 @@ func checkCommand(args []string, stdout, stderr io.Writer) error {
 		return err
 	default:
 		answer.Valid = true
+		c.limitMemory(nil)
 		if answer.Estimate, err = fem.EstimateModel(m, c.options()); err != nil {
 			var solve *fem.SolveError
 			if !errors.As(err, &solve) {
@@ -290,6 +291,7 @@ func runCommand(args []string, stdout, stderr io.Writer) error {
 		defer cancel()
 	}
 	begin := time.Now()
+	c.limitMemory(c.log)
 	opts := c.options()
 	opts.LoadSteps = gid // each load step of a nonlinear static analysis, a step of the postprocess of GiD
 	export, err := fem.ExportViewer(ctx, m, opts, options)

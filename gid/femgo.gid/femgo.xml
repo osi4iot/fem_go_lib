@@ -2,13 +2,13 @@
 <Infoproblemtype version="1.0">
   <Program>
     <Name>femgo</Name>
-    <Version>0.8.3</Version>
+    <Version>0.20.0</Version>
     <MinimumGiDVersion>15.0</MinimumGiDVersion>
     <EnableDeprecated>0</EnableDeprecated>
     <CustomLibAutomatic>1</CustomLibAutomatic>
     <CustomLibNativeGroups>1</CustomLibNativeGroups>
-    <ShortDescription>Finite elements of fem_go_lib: frames, trusses, shells, 2D continuum and solids</ShortDescription>
-    <Description>Structural, thermal and thermomechanical analyses (static, geometry nonlinear, modal, buckling, transient) with femgo, the command of github.com/osi4iot/fem_go_lib. The results come back to the postprocess of GiD.</Description>
+    <ShortDescription>Finite elements of fem_go_lib: frames, trusses, cables, shells, membranes, 2D continuum and solids</ShortDescription>
+    <Description>Structural, thermal and thermomechanical analyses (static, geometry nonlinear and prestress, modal, buckling, transient) with femgo, the command of github.com/osi4iot/fem_go_lib. The results come back to the postprocess of GiD.</Description>
     <ValidatePassword></ValidatePassword>
   </Program>
 </Infoproblemtype>

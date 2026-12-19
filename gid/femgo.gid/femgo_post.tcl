@@ -92,6 +92,9 @@ proc femgo::post::Catalog { } {
         [list "Shells//Stresses, bottom face" ${t}xy Shells//Stresses_Bottom Sxy contour] \
         [list "Shells//Stresses, bottom face" ${s}1 Shells//Stresses_Bottom Si-Stresses_Bottom contour] \
         [list "Shells//Stresses, bottom face" ${s}2 Shells//Stresses_Bottom Sii-Stresses_Bottom contour] \
+        [list Membranes "N1 (force per width)" Membranes//N1 "" contour] \
+        [list Membranes "N2 (force per width)" Membranes//N2 "" contour] \
+        [list Membranes "State (0 taut, 1 wrinkled, 2 slack)" Membranes//State "" contour] \
         [list "Solids//Stresses" "Von Mises" Solids//Von_Mises "" contour] \
         [list "Solids//Stresses" ${s}x Solids//Stresses Sxx contour] \
         [list "Solids//Stresses" ${s}y Solids//Stresses Syy contour] \
@@ -192,6 +195,7 @@ proc femgo::post::Kin { result } {
         Beams//Axial_Force - Beams//Y'_Shear - Beams//Z'_Shear { return bar-forces }
         Beams//Torsion - Beams//Y'_Moments - Beams//Z'_Moments { return bar-moments }
         Shells//Axial_Force - Shells//Shear { return shell-forces }
+        Membranes//N1 - Membranes//N2 { return membrane-forces }
         Vx - Vy - Vz { return velocities }
         Ax - Ay - Az { return accelerations }
     }
@@ -235,7 +239,7 @@ proc femgo::post::Find { analysis step } {
         }
     }
     foreach result [dict keys $have] {
-        if { ![dict exists $known $result] && ![string match *Rotations $result] } {
+        if { ![dict exists $known $result] && ![string match *Rotations $result] && ![string match Diagrams//* $result] } {
             set components [dict get $have $result]
             set component [lindex $components end] ;# the modulus of a vector, or the only one
             lappend kept [list Other [string map {// " " _ " "} $result] $result $component contour]
@@ -294,8 +298,16 @@ proc femgo::post::Show { result component view } {
                 variable elevations [GiD_Set PostLineDiagrams(ShowElevations)]
                 GiD_Set PostLineDiagrams(ShowElevations) ContFillLine
             }
+            # GiD draws a scalar diagram in the plane of the screen, to a side that depends on the view: the forces that
+            # have a side of the bar are drawn as vectors (the moments towards the fibre in tension)
             set factor [GiD_Info postprocess get cur_diagram_factor $result $component $analysis $last]
-            GiD_Process {*}$select LineDiagram ScalarDiagram $result $component $factor
+            set vector [Diagram $result]
+            set modulus "|[file tail $vector]|"
+            if { $vector ne "" && $modulus in [GiD_Info postprocess get components_list line_diagram_vector $vector $analysis $step] } {
+                GiD_Process {*}$select LineDiagram VectorDiagram $vector $modulus $factor
+            } else {
+                GiD_Process {*}$select LineDiagram ScalarDiagram $result $component $factor
+            }
         }
         vectors {
             if { [string match Reactions_by_axis//* $result] } {
@@ -314,6 +326,17 @@ proc femgo::post::Show { result component view } {
     }
     GiD_Process escape escape escape
     GiD_Redraw
+}
+
+# Diagram is the result with the vectors of the diagram of a force of the bars, if it has one.
+proc femgo::post::Diagram { result } {
+    switch -- $result {
+        Beams//Y'_Shear { return Diagrams//Vy }
+        Beams//Z'_Shear { return Diagrams//Vz }
+        Beams//Y'_Moments { return Diagrams//My }
+        Beams//Z'_Moments { return Diagrams//Mz }
+    }
+    return ""
 }
 
 # Shape is the result that deforms the geometry: the mode of a mode or buckling shape, else the displacements.
@@ -574,7 +597,8 @@ proc femgo::post::Graphable { } {
     variable shown
     lassign $shown result component view
     return [expr { [Animated] eq "steps" && $shown ne "" && $component ne "All"
-        && ![string match Beams//* $result] && ![string match Shells//* $result] }]
+        && ![string match Beams//* $result] && ![string match Shells//* $result]
+        && ![string match Membranes//* $result] }]
 }
 
 # Graph asks GiD for the evolution in time of the item drawn last at the nodes that are picked (Escape to end); GiD
@@ -828,15 +852,18 @@ proc femgo::post::Picked { } {
     }
 }
 
-# Summary shows the summary that femgo wrote at the end of the calculation, in <project>.log.
+# Summary shows the summary that femgo wrote at the end of the calculation, in <project>.summary (before 0.20, in the log).
 proc femgo::post::Summary { } {
     set model [GiD_Info Project ModelName]
     if { [file extension $model] eq ".gid" } {
         set model [file rootname $model]
     }
-    set log [file join $model.gid [file tail $model].log]
+    set log [file join $model.gid [file tail $model].summary]
+    if { ![file exists $log] } {
+        set log [file rootname $log].log
+    }
     if { [catch { set f [open $log r]; fconfigure $f -encoding utf-8; set text [read $f]; close $f }] } {
-        WarnWin [= "There is no log of the calculation: %s" $log]
+        WarnWin [= "There is no summary of the calculation: %s" $log]
         return
     }
     set at [string first "\nSummary\n" $text]

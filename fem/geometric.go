@@ -36,6 +36,7 @@ type geoTruss struct {
 	pre   float64    // its prestress (fabric.go)
 	cable bool       // it only pulls
 	eps   float64    // the Green strain of the last evaluation
+	own   float64    // a cable: its EA, while ea is another one (stretch)
 }
 
 // geoBeam is a sub-element of a FRAME2D bar.
@@ -919,6 +920,40 @@ func (p *geoProblem) share(j int) float64 {
 		}
 	}
 	return dc.nodes[(j-dc.at)/dc.dim].full / dc.widest
+}
+
+// slender is the factor of the stiffness of the cables that the loads, all of them on one, would stretch a twentieth
+// (nlHanging).
+func (p *geoProblem) slender(lambda float64) float64 {
+	ea, loads := math.Inf(1), 0.0
+	for _, t := range p.trusses {
+		if t.cable && t.ea > 0 {
+			ea = math.Min(ea, t.ea)
+		}
+	}
+	for d, f := range p.F {
+		if d%6 < 3 {
+			loads += math.Abs(f)
+		}
+	}
+	f := 20 * lambda * loads / ea
+	if f > 0.25 {
+		return 0
+	}
+	return f
+}
+
+// stretch multiplies the stiffness of the cables by a factor for a while.
+func (p *geoProblem) stretch(factor float64) {
+	for _, t := range p.trusses {
+		if !t.cable {
+			continue
+		}
+		if t.own == 0 {
+			t.own = t.ea
+		}
+		t.ea = factor * t.own
+	}
 }
 
 // soften makes the contact by dual multipliers soft for a while (nlSoftened).

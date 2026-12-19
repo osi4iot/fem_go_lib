@@ -228,6 +228,12 @@ func (ns *nlSolver) ramp(ctx context.Context, p nlProblem, conv *Convergence) er
 		if sp, ok := p.(nlSoftened); ok && err == errNoConvergence && !conv.TimedOut && sp.soften(softStages[0]) {
 			err = ns.harden(ctx, p, sp, try, conv)
 		}
+		if sp, ok := p.(nlHanging); ok && err == errNoConvergence && !conv.TimedOut && lambda == 0 {
+			if f := sp.slender(try); f > 0 {
+				pr.logf("load %.4g: Newton does not converge; the cables look for their shape as if they were more elastic", try)
+				err = ns.hang(ctx, p, sp, f, try, conv)
+			}
+		}
 		if err == nil {
 			lambda = try
 			if ns.after != nil {
@@ -299,6 +305,39 @@ func (ns *nlSolver) harden(ctx context.Context, p nlProblem, sp nlSoftened, lamb
 		p.restore(start)
 	}
 	return err
+}
+
+// nlHanging is a problem with cables that hang: slender gives the factor of their stiffness with which the loads stretch
+// them visibly (0: it has none, or they already are so elastic), and stretch sets the factor (1: their own).
+type nlHanging interface {
+	slender(lambda float64) float64
+	stretch(factor float64)
+}
+
+// hang finds the first equilibrium of cables without tension whose shape is far from the one given (a V that becomes a
+// catenary): stiff as they are, they turn almost without stretching, as a mechanism, and Newton gets lost. As if they were
+// of rubber they find their shape at once; then they are made stiffer, each shape the start of the next, up to their own
+// stiffness, with which the equilibrium is the same as if Newton had found it alone.
+func (ns *nlSolver) hang(ctx context.Context, p nlProblem, sp nlHanging, factor, lambda float64, conv *Convergence) error {
+	start, tol := p.save(), ns.tol
+	defer func() { ns.tol = tol; sp.stretch(1) }()
+	for ; ; factor *= 4 {
+		if factor < 1 {
+			ns.tol = math.Max(tol, 1e-4) // only a start for the next
+		} else {
+			factor, ns.tol = 1, tol
+		}
+		sp.stretch(factor)
+		if err := ns.newton(ctx, p, lambda, conv); err != nil {
+			sp.stretch(1)
+			p.restore(start)
+			p.evaluate(lambda)
+			return err
+		}
+		if factor == 1 {
+			return nil
+		}
+	}
 }
 
 // predict moves the problem, in equilibrium at lambda, to the first guess of its state at to: along the tangent of that

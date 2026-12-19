@@ -473,7 +473,37 @@ func (g *gidWriter) barForces(w *bufio.Writer, s gidState, header gidHeader, end
 		}
 		end()
 	}
+	// The same as vectors across the bar, for the diagrams of GiD: a scalar one is drawn in the plane of the screen, to a
+	// side that depends on the view. The moments go towards the fibre in tension (Mz > 0: −y; My > 0: +z), the shears
+	// towards their axis. The fourth component is the force with its sign.
+	for _, f := range []struct {
+		name   string
+		values [][]float64
+		axis   int
+		sign   float64
+	}{{"Vy", e.Vy, 1, 1}, {"Vz", e.Vz, 2, 1}, {"My", e.My, 2, 1}, {"Mz", e.Mz, 1, -1}} {
+		if f.values == nil {
+			continue
+		}
+		header(gidDiagrams+f.name, "Vector", `OnGaussPoints "Bars"`)
+		for k, values := range f.values {
+			if len(values) == 0 || len(e.X[k]) != len(values) || g.m.elems[k].hidden() || g.m.elems[k].bar == nil {
+				continue
+			}
+			side := g.m.elems[k].bar.axes[f.axis].scale(f.sign)
+			for i, v := range gidResample(e.X[k], values, g.stations) {
+				if i == 0 {
+					w.WriteString(strconv.Itoa(g.element(k)))
+				}
+				fmt.Fprintf(w, " %s %s %s %s\n", gidNumber(side[0]*v), gidNumber(side[1]*v), gidNumber(side[2]*v), gidNumber(v))
+			}
+		}
+		end()
+	}
 }
+
+// gidDiagrams begins the names of the diagrams of the bars as vectors, which are only to be drawn.
+const gidDiagrams = "Diagrams//"
 
 // gidResample gives the values at count points equally spaced from the first x to the last. At a jump (two values at
 // one x) the one towards the nearer end.

@@ -123,11 +123,20 @@ func (m *Model) trussPiece(el *element) *piece {
 	if el.slack { // a one-way truss that does not work: only its loads
 		ea, n0 = 0, 0
 	}
-	w := el.loads.body.scale(el.sec.A * el.bar.L / 2)
+	weight := el.loads.body.scale(el.sec.A * el.bar.L / 2)
+	w := [2]vec3{weight, weight}
+	for _, d := range el.loads.dist {
+		// the consistent loads of its linear displacements: ∫q·(1 − s)·ds and ∫q·s·ds, with q linear in [a, b]
+		g0, g1 := el.bar.toGlobal(vec3{d.q0[0], d.q0[1], d.q0[2]}), el.bar.toGlobal(vec3{d.q1[0], d.q1[1], d.q1[2]})
+		l := (d.b - d.a) * el.bar.L
+		whole := g0.add(g1).scale(l / 2)
+		end := whole.scale(d.a).add(g0.add(g1.scale(2)).scale(l * (d.b - d.a) / 6))
+		w[0], w[1] = w[0].add(whole.sub(end)), w[1].add(end)
+	}
 	for i := range 6 {
 		si := float64(2*(i/3) - 1)
 		p.dofs[i] = 6*el.nodes[i/3] + i%3
-		p.f[i] = w[i%3] + si*x[i%3]*n0
+		p.f[i] = w[i/3][i%3] + si*x[i%3]*n0
 		for j := range 6 {
 			sj := float64(2*(j/3) - 1)
 			p.k[i*6+j] = si * sj * ea * x[i%3] * x[j%3]

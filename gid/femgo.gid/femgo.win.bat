@@ -7,7 +7,7 @@ rem ErrorFile: %2\%1.err
 tcl
 set femgoName [lindex $::rargv 1]
 set femgoBase [file join [lindex $::rargv 2] $femgoName]
-foreach femgoExt {.err .post.res .post.msh} {
+foreach femgoExt {.err .post.res .post.msh .summary} {
     file delete -force $femgoBase$femgoExt
 }
 proc femgoFail { text } {

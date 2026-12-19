@@ -1,7 +1,7 @@
 # The problemtype femgo of GiD
 
 `femgo.gid` is a problemtype of [GiD](https://www.gidsimulation.com) (15 or later, with its data tree, CustomLib) that
-calculates with `femgo`: frames and trusses (2D and 3D), shells, the 2D continuum and solids; structural, thermal and
+calculates with `femgo`: frames and trusses (2D and 3D), cables, membranes, shells, the 2D continuum and solids; structural, thermal and
 thermomechanical problems; static (also geometry nonlinear), modal, buckling, transient, thermal transient and
 thermomechanical analyses. The results come back to the postprocess of GiD. It works in Windows, Linux and macOS.
 
@@ -41,26 +41,38 @@ folder `exec`; else with the one in the PATH or in the bin folder of Go.
    by the calculation, even if it was given before.
 2. Make groups of what has the same data, and give them their conditions in the tree:
    - Properties: Bars (lines: frames or trusses, material, section), Shells (surfaces meshed with linear triangles,
-     thickness), 2D continuum (surfaces of a 2D model), Solids (volumes). The materials and the sections are in the
+     thickness), Membranes (the same, see below), 2D continuum (surfaces of a 2D model), Solids (volumes). The materials and the sections are in the
      tree: copy one (right button) to make another. A usual material (S275, C25/30, 6061-T6, C24…) takes its values
      from femgo.
-   - Supports: the displacements and rotations held (at 0 or at a value), springs, temperatures.
-   - Loads: on points, along bars, on shells, on the faces of solids and the edges of the 2D continuum, the weight,
+     The ends of a frame may be hinges (both bendings or one) or semi-rigid: the stiffness of each rotation, empty for
+     a rigid one and 0 for a free one (also the twist). Line hinges of shells: lines along which the shells turn.
+   - Tensile structures (3D, static analysis with Geometry nonlinear): bars of type cable, which only pull, and
+     Membranes, fabrics that wrinkle and go slack, isotropic or orthotropic (E weft in the material; the warp by its
+     direction). The prestress of cables, trusses (N) and membranes (N/m, warp and weft) is that of the geometry drawn:
+     the result is its equilibrium with the loads, so the tension at the end is not the one given. Bar loads on cables and trusses go to their
+     nodes: mesh a cable with several elements, so that it takes its shape.
+   - Constraints: Fix constraints, the displacements and rotations held (at 0 or at a value); Elastic constraints, springs; temperatures. An inclined support or
+     spring gives its angle about Z or, in 3D, its local x and y as vectors; an inclined support holds only at 0.
+   - Loads: on points, along bars, on shells, on the faces of solids and the edges of the 2D continuum, the self weight of the groups given (downwards),
      temperature changes, masses, and the thermal ones. Each may name a load case and a time function.
    - Contact: Contact surfaces (lines of the 2D continuum, faces of solids, shells) with their pair and role (slave,
      master, or self), and in Pairs the method (auto, penalty, dual), friction, search distance, penalty, wear and,
      for the heat, conductance. Two bodies at the same place with their own nodes: give each surface its body (the
      group of its elements). In static analyses and in transient ones with geometry nonlinear; the contact pressure
      is in the postprocess.
-   - Load cases, combinations (ULS and SLS of EN 1990, or their factors), time functions and the analysis.
-3. Mesh: each line of bars as one element (femgo divides the frames inside: Divisions); shells with linear triangles.
+   - Load cases, combinations (ULS and SLS of EN 1990, or their factors), time functions and the analysis (also the
+     iterations and the tolerance of the nonlinear ones, and the solver).
+3. Mesh: each line of bars as one element (femgo divides the frames inside: Divisions; those on the
+   edges of a membrane or a shell take its mesh, and the problemtype tells GiD to mesh them); shells with linear triangles.
 4. Calculate. GiD writes `<project>.dat` (the mesh and the groups), `<project>-tree.xml` (the tree) and
    `<project>.femgo-path` (the program), and runs `femgo gid <folder>/<project>`, which writes `<project>.json` (the
    model of fem, which `femgo run` also takes), `<project>.post.msh` and `<project>.post.res`. How the calculation goes
-   (the time steps; each load step of a nonlinear static analysis with the residual of each iteration of Newton) and its
-   summary (with a line for each load step) (convergence, loads and reactions, largest values, modes) are written to `<project>.log` while it runs, and its errors to `<project>.err`
+   (the time steps; each load step of a nonlinear static analysis with the residual of each iteration of Newton; on the
+   left of each line, the time since the calculation started) is written to `<project>.log` while it runs; its summary
+   (convergence, load steps, loads and reactions, largest values, modes) to `<project>.summary`, and its errors to
+   `<project>.err`
    (Calculate ▸ View process info).
-5. Postprocess, with the nodes and the elements numbered as in the preprocess (also in the summary of the `.log`): the
+5. Postprocess, with the nodes and the elements numbered as in the preprocess (also in the summary): the
    displacements, reactions, forces of the bars along them, forces and stresses of the shells and
    stresses and strains of the continuum; the load steps of a nonlinear static analysis and the snapshots of a
    transient as its steps, each mode and buckling shape as an analysis. The strains are written as the tensor
@@ -71,7 +83,7 @@ folder `exec`; else with the one in the PATH or in the bin folder of Go.
    The panel **femgo results** opens on the left of the drawing with a tree of what the calculation gave, by kind of
    element, and each item is drawn the way it is usually seen with one click: the reactions as vectors (Fx, Fy, Fz as
    arrows along their axes); the axial and shear forces, torsion and bending moments as
-   diagrams along the bars, coloured by their value (GiD's own style of diagrams comes back when the panel closes); the forces, moments and stresses of the shells and the stresses and strains of the continuum as contours,
+   diagrams along the bars (the bending moments on the side of the fibre in tension), coloured by their value (GiD's own style of diagrams comes back when the panel closes); the forces, moments and stresses of the shells and the stresses and strains of the continuum as contours,
    with their principal directions as vectors. Components that are only noise beside the others of their kind (uz of
    a plane model, My of bars that bend only about z) are left out. Above, the analysis and the step (with the
    frequency of a mode, the factor of a buckling shape, the load factor of a load step or the time of a transient), and
@@ -80,7 +92,7 @@ folder `exec`; else with the one in the PATH or in the bin folder of Go.
    displacement), or the factor typed (1: the true size); below the tree, the slider of the animation (the step, or
    where the swing of a shape is: moving it stops the animation there) and Loop (off: the animation runs once); below, Animate (a mode or buckling
    shape swings; a transient or a path goes through its steps, at the scale of the last), Graph (the evolution in time
-   of the item at the nodes that are picked, in the graphs of GiD) and Summary (that of the `.log`).
+   of the item at the nodes that are picked, in the graphs of GiD) and Summary (that of the calculation).
 
 The model is in SI units. With Calculation ▸ Results for OSI4IOT, femgo also leaves `<project>_results/results.zip`,
 which the 3D Model panel of OSI4IOT loads.

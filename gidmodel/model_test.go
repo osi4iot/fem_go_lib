@@ -545,6 +545,10 @@ func TestShowRules(t *testing.T) {
 					switch {
 					case !ok || wanted == "":
 						t.Errorf("%s: condition %q", n.Attrs["n"], c)
+					case strings.HasPrefix(key, "./"):
+						if n.find("value", key[2:]) == nil {
+							t.Errorf("%s: no value %s inside it", n.Attrs["n"], key[2:])
+						}
 					case strings.HasPrefix(key, "."):
 						if parent.value(key[1:]) == "" && parent.find("value", key[1:]) == nil {
 							t.Errorf("%s: no value %s beside it", n.Attrs["n"], key[1:])

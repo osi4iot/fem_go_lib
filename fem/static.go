@@ -659,9 +659,9 @@ func (s *system) number(ctx context.Context, opt Options) error {
 	s.release = release
 	memoryLimitOf(ctx).keep(kept)
 	if solver == "MUMPS" {
-		progressOf(ctx).logf("%d equations, profile %d: %.0f MB of matrices", len(first), s.profile, kept)
+		progressOf(ctx).logf("%d equations, profile %d: %s of matrices", len(first), s.profile, Megabytes(kept))
 	} else {
-		progressOf(ctx).logf("%d equations, profile %d: about %.0f MB", len(first), s.profile, mb)
+		progressOf(ctx).logf("%d equations, profile %d: about %s of memory", len(first), s.profile, Megabytes(mb))
 	}
 	if choice, ok := ctx.Value(solverKey{}).(chosen); ok {
 		why := ""

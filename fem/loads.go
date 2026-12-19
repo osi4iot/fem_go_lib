@@ -734,7 +734,7 @@ func (m *Model) readLineLoad(c *object, sel []int, follow bool) {
 			el.loads.surface = el.loads.surface.add(q)
 			continue
 		}
-		if el.typ.kind == kindSolid || el.typ.kind == kindTruss {
+		if el.typ.kind == kindSolid {
 			c.fail("elements", "element %d is %s, which takes no distributed load", k, el.typ.name)
 			continue
 		}
@@ -746,6 +746,17 @@ func (m *Model) readLineLoad(c *object, sel []int, follow bool) {
 		if a < 0 || b > 1+1e-9 || a >= b {
 			c.fail("span", "must be inside element %d, with its start before its end", k)
 			continue
+		}
+		if el.typ.kind == kindTruss { // its nodes take it (trussPiece)
+			if follow {
+				c.fail("follower", "element %d is %s, whose distributed loads do not turn with it", k, el.typ.name)
+				continue
+			}
+			for i := 3; i < 6; i++ {
+				if q0[i] != 0 || q1[i] != 0 {
+					c.fail(lineKeys[i], "element %d is %s, which takes no moments", k, el.typ.name)
+				}
+			}
 		}
 		if el.typ.kind == kindBar {
 			if a > 0 || b < 1-1e-9 {

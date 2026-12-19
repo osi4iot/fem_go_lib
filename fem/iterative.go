@@ -162,7 +162,7 @@ func factoriseIterative[T scalar](s *skyline[T], ctx context.Context) (done bool
 	runtime.AddCleanup(a, func(free func()) { free() }, f.free)
 	a.iter = f
 	if it.solved == 0 {
-		progressOf(ctx).logf("multigrid ready in %s: it takes %.0f MB", Seconds(time.Since(begin).Seconds()), sys.MB())
+		progressOf(ctx).logf("multigrid ready in %s: it takes %s", Seconds(time.Since(begin).Seconds()), Megabytes(sys.MB()))
 	}
 	return true, nil
 }

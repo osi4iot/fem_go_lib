@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"flag"
@@ -18,7 +19,7 @@ import (
 
 // gidCommand calculates what the problemtype femgo of GiD wrote: <project>.dat (the mesh and the groups) and
 // <project>-tree.xml (its data). It leaves beside them <project>.json (the model), <project>.post.msh and
-// <project>.post.res (the results for the postprocess of GiD) and, if the tree asks for it, <project>_results (the
+// <project>.post.res (the results for the postprocess of GiD), <project>.summary and, if the tree asks for it, <project>_results (the
 // set of results of OSI4IOT).
 func gidCommand(args []string, stdout, stderr io.Writer) error {
 	c := common{log: stdout}
@@ -60,12 +61,16 @@ func gidCommand(args []string, stdout, stderr io.Writer) error {
 	if runOpts.MaxMemoryMB > 0 && !flagGiven(f, "max-memory") {
 		c.maxMemoryMB = runOpts.MaxMemoryMB
 	}
+	c.limitMemory(stdout)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	if runOpts.TimeoutMin > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, time.Duration(runOpts.TimeoutMin*float64(time.Minute)))
 		defer cancel()
+	}
+	if !c.quiet {
+		fmt.Fprint(stdout, "\nProgress of the calculation. On the left, the time since it started.\n\n")
 	}
 	begin := time.Now()
 	var r *fem.Result
@@ -96,13 +101,15 @@ func gidCommand(args []string, stdout, stderr io.Writer) error {
 	if _, err := writeGiD(filepath.Dir(base), filepath.Base(base), m, r, num); err != nil {
 		return fmt.Errorf("the files of GiD could not be written: %w", err)
 	}
-	fmt.Fprintf(stdout, "Solved in %s (%d equations, %s). Results: %s.post.res\n", fem.Seconds(time.Since(begin).Seconds()), r.FreeDOFs, r.Solver, filepath.Base(base))
-	if c.quiet {
-		for _, w := range r.Warnings {
-			fmt.Fprintln(stdout, "Warning:", w)
-		}
-	} else {
-		report(stdout, r, num)
+	fmt.Fprintf(stdout, "\nFinished in %s, with the results written: %s.post.res\n", fem.Seconds(time.Since(begin).Seconds()), filepath.Base(base))
+	for _, w := range r.Warnings {
+		fmt.Fprintln(stdout, "Warning:", w)
+	}
+	// the summary goes to a file of its own, which the button Summary of the postprocess shows
+	var summary bytes.Buffer
+	report(&summary, r, num)
+	if err := os.WriteFile(base+".summary", bytes.TrimLeft(summary.Bytes(), "\n"), 0o644); err != nil {
+		return err
 	}
 	return nil
 }

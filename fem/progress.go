@@ -43,7 +43,7 @@ func progressOf(ctx context.Context) *progress {
 }
 
 func (p *progress) write(line string) {
-	fmt.Fprintf(p.w, "%9.3f s  %s\n", time.Since(p.begin).Seconds(), line)
+	fmt.Fprintf(p.w, "%11s  %s\n", elapsed(time.Since(p.begin)), line)
 	p.last = time.Now()
 }
 
@@ -143,6 +143,27 @@ func startProgress(ctx context.Context, m *Model, opt Options) (context.Context,
 			pr.logf("stopped: %v", err)
 		}
 	}
+}
+
+// elapsed is the time since the start of the calculation, for the first column of the lines.
+func elapsed(d time.Duration) string {
+	if d < time.Microsecond {
+		return "1 µs" // never 0
+	}
+	return Seconds(d.Seconds())
+}
+
+// Megabytes writes an amount of memory given in MB in the unit that suits it.
+func Megabytes(mb float64) string {
+	switch b := mb * (1 << 20); {
+	case b < 1<<10:
+		return fmt.Sprintf("%.0f bytes", b)
+	case mb < 1:
+		return fmt.Sprintf("%.3g KB", b/(1<<10))
+	case mb < 10:
+		return fmt.Sprintf("%.2g MB", mb)
+	}
+	return fmt.Sprintf("%.0f MB", mb)
 }
 
 // Seconds writes a time in the unit that suits it: µs, ms, s, or minutes and seconds.

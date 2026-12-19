@@ -30,7 +30,7 @@ func Model(mesh *Mesh, tree *Node) (model map[string]any, run Run, warnings []st
 
 // Run is what the tree asks of the calculation.
 type Run struct {
-	MaxMemoryMB int     // 0: the default of femgo
+	MaxMemoryMB int     // 0: 80 % of the memory available
 	TimeoutMin  float64 // 0: no limit
 	ResultsSet  bool    // also the set of results of OSI4IOT (results.zip)
 	// the numbers in GiD of the nodes and the elements of the model, in its order: for the postprocess
@@ -52,6 +52,7 @@ type builder struct {
 	problem  string
 	kind     string // of the analysis
 	large    bool   // geometry nonlinear (static or transient)
+	tensile  bool   // it has cables or membranes
 	// the nodes and the elements of the model, by their numbers in GiD
 	nodeIndex, elemIndex     map[int]int
 	nodeIDs, elemIDs         []int          // the numbers in GiD of the nodes and the elements of the model, in its order
@@ -90,6 +91,7 @@ func (b *builder) build() {
 		b.cases[c.Attrs["name"]] = true
 	}
 	b.elements(general)
+	b.lineHinges()
 	b.supports()
 	b.structuralLoads()
 	b.thermalLoads()
@@ -189,7 +191,7 @@ func (b *builder) group(g *Node) *Group {
 }
 
 // kinds of the properties and the elements of fem they make, by the type of GiD and its nodes
-var propertyKinds = []string{"bars", "shells", "plane", "solids"}
+var propertyKinds = []string{"bars", "shells", "membranes", "plane", "solids"}
 
 func (b *builder) fem(kind string, g *Node, e Element) string {
 	key := fmt.Sprintf("%s %d", e.Type, len(e.Nodes))
@@ -198,7 +200,12 @@ func (b *builder) fem(kind string, g *Node, e Element) string {
 		if key != "Linear 2" {
 			fail("the bars of %s must be lines of 2 nodes (they are %s): mesh the lines as linear elements", where(g), key)
 		}
-		t := map[bool]string{true: "FRAME", false: "TRUSS"}[or(g.value("type"), "frame") == "frame"]
+		kind := or(g.value("type"), "frame")
+		if kind == "cable" && b.problem != "thermal" { // in a thermal problem the tree hides the type: all conduct alike
+			b.onlyTensile("the cables", g)
+			return "CABLE3D"
+		}
+		t := map[bool]string{true: "FRAME", false: "TRUSS"}[kind == "frame"]
 		return t + map[int]string{2: "2D", 3: "3D"}[b.dim]
 	case "shells":
 		if b.dim != 3 {
@@ -208,6 +215,12 @@ func (b *builder) fem(kind string, g *Node, e Element) string {
 			fail("the shells of %s must be triangles of 3 nodes (they are %s): mesh their surfaces with linear triangles", where(g), key)
 		}
 		return "SHELL3D"
+	case "membranes":
+		b.onlyTensile("the membranes", g)
+		if key != "Triangle 3" {
+			fail("the membranes of %s must be triangles of 3 nodes (they are %s): mesh their surfaces with linear triangles", where(g), key)
+		}
+		return "MEMBRANE3"
 	case "plane":
 		if b.dim != 2 {
 			fail("the 2D continuum (%s) is in 2D models: choose 2D in Problem", where(g))
@@ -227,6 +240,17 @@ func (b *builder) fem(kind string, g *Node, e Element) string {
 		}
 		return t
 	}
+}
+
+// onlyTensile refuses the cables and the membranes where fem does not take them.
+func (b *builder) onlyTensile(what string, g *Node) {
+	if b.dim != 3 {
+		fail("%s (%s) are in 3D models", what, where(g))
+	}
+	if b.problem != "structural" || b.kind != "static" || !b.large {
+		fail("%s (%s) need a static structural analysis with geometry nonlinear: choose it in Analysis", what, where(g))
+	}
+	b.tensile = true
 }
 
 // assigned is the group that gives an element its properties, and their kind.
@@ -361,7 +385,11 @@ func (b *builder) properties(of map[int]assigned) {
 							p["orientation"] = o
 						}
 					}
-					if d := number(g, "divisions", 0); d > 0 {
+					if n := number(g, "prestress", 0); n != 0 && b.problem != "thermal" && !strings.HasPrefix(t, "FRAME") {
+						b.prestressed(g)
+						p["prestress"] = n
+					}
+					if d := number(g, "divisions", 0); d > 0 && strings.HasPrefix(t, "FRAME") {
 						p["divisions"] = int(d)
 					}
 					if strings.HasPrefix(t, "FRAME") {
@@ -369,23 +397,26 @@ func (b *builder) properties(of map[int]assigned) {
 							p["releases"] = r
 						}
 					}
-					if only := g.value("only"); only == "tension" || only == "compression" {
+					if only := g.value("only"); strings.HasPrefix(t, "TRUSS") && (only == "tension" || only == "compression") {
 						p["only"] = only
 					}
-				case "shells", "plane":
+				case "shells", "membranes", "plane":
 					thickness := number(g, "thickness", 0)
-					if thickness <= 0 && kind == "shells" {
-						fail("the shells of %s need a thickness", where(g))
+					if thickness <= 0 && kind != "plane" {
+						fail("the %s of %s need a thickness", kind, where(g))
 					}
 					if thickness > 0 {
 						sec := fmt.Sprintf("t=%g", thickness)
 						sections[sec] = map[string]any{"t": thickness}
 						p["section"] = sec
 					}
-					if kind == "shells" {
+					if kind != "plane" {
 						if o := vector(g, "orientation"); o != nil {
 							p["orientation"] = o
 						}
+					}
+					if warp, weft := number(g, "prestress_warp", 0), number(g, "prestress_weft", 0); kind == "membranes" && (warp != 0 || weft != 0) {
+						p["prestress"] = []float64{warp, weft}
 					}
 				}
 				props = append(props, p)
@@ -405,8 +436,8 @@ func (b *builder) properties(of map[int]assigned) {
 			continue
 		}
 		mat := map[string]any{}
-		for _, k := range []string{"E", "nu", "G", "rho", "alpha", "k", "c", "fy"} {
-			if v := m.value(k); v != "" {
+		for _, k := range []string{"E", "E2", "nu", "G", "rho", "alpha", "k", "c", "fy"} {
+			if v := m.value(k); v != "" && (k != "E2" || b.dim == 3) { // in 2D the tree hides E2
 				mat[k] = number(m, k, 0)
 			}
 		}
@@ -483,7 +514,15 @@ func vector(n *Node, name string) []float64 {
 	return out
 }
 
-// releases of the ends of the frames: hinge (all the bending moments), hinge_y, hinge_z (one), or none.
+// prestressed refuses a prestress where fem does not take it.
+func (b *builder) prestressed(g *Node) {
+	if b.problem != "structural" || b.kind != "static" || !b.large {
+		fail("the prestress of %s needs a static structural analysis with geometry nonlinear: choose it in Analysis", where(g))
+	}
+}
+
+// releases of the ends of the frames: hinge (all the bending moments), hinge_y, hinge_z (one), semirigid (the stiffness
+// of each rotation given), or none.
 func (b *builder) releases(g *Node) map[string]any {
 	out := map[string]any{}
 	for _, end := range []string{"start", "end"} {
@@ -498,6 +537,21 @@ func (b *builder) releases(g *Node) map[string]any {
 			dofs = []string{"ry"}
 		case "hinge_z":
 			dofs = []string{"rz"}
+		case "semirigid":
+			k := map[string]any{}
+			for _, d := range b.dofsOf([]string{"rx", "ry", "rz"}) {
+				if name := "k" + d[1:] + "_" + end; g.value(name) != "" { // empty: rigid
+					v := number(g, name, 0)
+					if v < 0 {
+						fail("%s of %s must be 0 or more", name, where(g))
+					}
+					k[d] = v
+				}
+			}
+			if len(k) == 0 {
+				fail("the semi-rigid %s of %s has no stiffness: give that of some rotation", end, where(g))
+			}
+			out[end] = k
 		}
 		if b.dim == 2 && slices.Contains(dofs, "ry") {
 			fail("%s: in 2D a frame turns only about z (hinge or hinge_z)", where(g))
@@ -595,8 +649,12 @@ func (b *builder) supports() {
 			continue
 		}
 		s := map[string]any{"nodes": b.nodes(g), "fix": fix(fixed, b.dofsOf(dofs))}
-		if a := number(g, "angle", 0); a != 0 {
-			s["angle"] = a
+		if b.axes(g, s) {
+			for d, v := range fixed {
+				if v != 0 {
+					fail("%s is inclined and gives %s a value: an inclined support only holds at 0", where(g), d)
+				}
+			}
 		}
 		supports = append(supports, s)
 	}
@@ -611,7 +669,9 @@ func (b *builder) supports() {
 			}
 		}
 		if len(k) > 0 {
-			springs = append(springs, map[string]any{"nodes": b.nodes(g), "k": k})
+			s := map[string]any{"nodes": b.nodes(g), "k": k}
+			b.axes(g, s)
+			springs = append(springs, s)
 		}
 	}
 	for _, g := range b.groups("temperatures") {
@@ -630,6 +690,51 @@ func (b *builder) supports() {
 	}
 	if temperatures != nil {
 		b.model["temperatures"] = temperatures
+	}
+}
+
+// axes gives a support or a spring its local axes, if the group has them: in 3D two vectors, or the angle about z.
+func (b *builder) axes(g *Node, s map[string]any) bool {
+	if b.dim == 3 {
+		x, y := vector(g, "axis_x"), vector(g, "axis_y")
+		if (x == nil) != (y == nil) {
+			fail("%s has only one of its two local axes: give Local x and Local y", where(g))
+		}
+		if x != nil {
+			s["axes"] = map[string]any{"x": x, "y": y}
+			return true
+		}
+	}
+	if a := number(g, "angle", 0); a != 0 {
+		s["angle"] = a
+		return true
+	}
+	return false
+}
+
+// lineHinges are the lines along which the shells turn.
+func (b *builder) lineHinges() {
+	var out []any
+	for _, g := range b.groups("line_hinges") {
+		if b.dim != 3 || b.problem == "thermal" {
+			break
+		}
+		h := map[string]any{"nodes": b.nodes(g)}
+		if k := number(g, "k", 0); k < 0 {
+			fail("k of %s must be 0 or more", where(g))
+		} else if k > 0 {
+			h["k"] = k
+		}
+		if leaf := g.value("leaf"); leaf != "" {
+			if b.mesh.Groups[leaf] == nil {
+				fail("the shells that turn of %s, %q, are not a group with a condition (give it the properties of its shells)", where(g), leaf)
+			}
+			h["elements"] = b.elems(&Node{Tag: "group", Attrs: map[string]string{"n": leaf}})
+		}
+		out = append(out, h)
+	}
+	if out != nil {
+		b.model["lineHinges"] = out
 	}
 }
 
@@ -700,7 +805,7 @@ func (b *builder) caseOf(g *Node, load map[string]any) {
 	if flag(g, "follower") && b.large { // as the tree: only with large displacements
 		load["follower"] = true
 	}
-	if flag(g, "fixed") && (b.kind == "static" || b.kind == "buckling") {
+	if flag(g, "fixed") && (b.kind == "static" && b.large || b.kind == "buckling") { // as the tree
 		load["fixed"] = true
 	}
 }
@@ -714,6 +819,62 @@ func components(g *Node, names []string) map[string]any {
 		}
 	}
 	return out
+}
+
+// selfWeight is the weight of the elements of its groups, downwards unless they say where.
+func (b *builder) selfWeight() {
+	if b.problem == "thermal" {
+		return
+	}
+	weighed, all := map[string]bool{}, false
+	for _, g := range b.groups("self_weight") {
+		a := number(g, "g", 9.81)
+		if a == 0 {
+			continue
+		}
+		to := []float64{0, 0, -1}
+		if b.dim == 2 {
+			to = []float64{0, -1, 0}
+		}
+		if v := vector(g, "towards"); v != nil {
+			to = v
+		}
+		l := math.Sqrt(to[0]*to[0] + to[1]*to[1] + to[2]*to[2])
+		acceleration := make([]float64, b.dim)
+		for i := range acceleration {
+			if to[i] != 0 {
+				acceleration[i] = a * to[i] / l
+			}
+		}
+		load := map[string]any{"gravity": acceleration}
+		b.caseOf(g, load)
+		name := b.elems(g)
+		for _, k := range b.elemSets[name] {
+			key := fmt.Sprintf("%v %d", load["case"], k)
+			if weighed[key] {
+				b.warn("elements of the group %q have their self weight twice: it is added up", g.Attrs["n"])
+				break
+			}
+		}
+		for _, k := range b.elemSets[name] {
+			weighed[fmt.Sprintf("%v %d", load["case"], k)] = true
+		}
+		if len(b.elemSets[name]) == len(b.elemIDs) {
+			all = true // with the masses of the nodes
+		} else {
+			load["elements"] = name
+		}
+		b.loads = append(b.loads, load)
+	}
+	if len(weighed) == 0 {
+		return
+	}
+	if b.groups("masses") != nil && !all {
+		b.warn("the weight of Masses is not in the self weight, which is not of all the elements: give it as Point loads")
+	}
+	if gravity := b.tree.find("container", "gravity"); gravity != nil && flag(gravity, "active") {
+		b.warn("the model has both Self weight and Gravity: the weight is added up")
+	}
 }
 
 func (b *builder) add(load map[string]any, g *Node) {
@@ -764,6 +925,7 @@ func (b *builder) structuralLoads() {
 			b.add(c, g)
 		}
 	}
+	b.selfWeight()
 	if gravity := b.tree.find("container", "gravity"); gravity != nil && flag(gravity, "active") {
 		g := []float64{number(gravity, "gx", 0), number(gravity, "gy", 0), number(gravity, "gz", 0)}[:b.dim]
 		load := map[string]any{"gravity": g}
@@ -936,6 +1098,18 @@ func (b *builder) analysis() {
 		integer("frameDivisions")
 		if flag(a, "shearDeformation") {
 			out["shearDeformation"] = true
+		}
+	}
+	if s := or(a.value("solver"), "auto"); s != "auto" {
+		out["solver"] = s
+	}
+	if b.large {
+		if b.tensile {
+			out["maxIterations"] = 400
+		}
+		integer("maxIterations")
+		if t := number(a, "tolerance", 0); t > 0 {
+			out["tolerance"] = t
 		}
 	}
 	switch kind {
