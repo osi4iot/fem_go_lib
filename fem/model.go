@@ -35,16 +35,19 @@ var elemTypes = map[string]*elemType{
 	"TRUSS3D": {"TRUSS3D", kindTruss, 2, 3, 0, "3D structures"},
 	"FRAME3D": {"FRAME3D", kindFrame, 2, 3, 0, "3D structures"},
 	"SHELL3D": {"SHELL3D", kindShell, 3, 3, 3, "3D structures"},
-	"TR03":    {"TR03", kindSolid, 3, 2, 3, "linear 2D continuum"},
-	"QU04":    {"QU04", kindSolid, 4, 2, 4, "linear 2D continuum"},
-	"TR06":    {"TR06", kindSolid, 6, 2, 3, "quadratic 2D continuum"},
-	"QU08":    {"QU08", kindSolid, 8, 2, 4, "quadratic 2D continuum"},
-	"QU09":    {"QU09", kindSolid, 9, 2, 4, "quadratic 2D continuum"},
-	"TETRA4":  {"TETRA4", kindSolid, 4, 3, 0, "3D structures"},
-	"TETRA10": {"TETRA10", kindSolid, 10, 3, 0, "3D structures"},
-	"HEXA8":   {"HEXA8", kindSolid, 8, 3, 0, "3D structures"},
-	"WEDGE6":  {"WEDGE6", kindSolid, 6, 3, 0, "3D structures"},
-	"PYRA5":   {"PYRA5", kindSolid, 5, 3, 0, "3D structures"},
+	// in the static analysis with geometry nonlinear (fabric.go); the membrane analysis has its own (memTypes)
+	"CABLE3D":   {cableName, kindTruss, 2, 3, 0, "3D structures"},
+	"MEMBRANE3": {"MEMBRANE3", kindMembrane, 3, 3, 3, "3D structures"},
+	"TR03":      {"TR03", kindSolid, 3, 2, 3, "linear 2D continuum"},
+	"QU04":      {"QU04", kindSolid, 4, 2, 4, "linear 2D continuum"},
+	"TR06":      {"TR06", kindSolid, 6, 2, 3, "quadratic 2D continuum"},
+	"QU08":      {"QU08", kindSolid, 8, 2, 4, "quadratic 2D continuum"},
+	"QU09":      {"QU09", kindSolid, 9, 2, 4, "quadratic 2D continuum"},
+	"TETRA4":    {"TETRA4", kindSolid, 4, 3, 0, "3D structures"},
+	"TETRA10":   {"TETRA10", kindSolid, 10, 3, 0, "3D structures"},
+	"HEXA8":     {"HEXA8", kindSolid, 8, 3, 0, "3D structures"},
+	"WEDGE6":    {"WEDGE6", kindSolid, 6, 3, 0, "3D structures"},
+	"PYRA5":     {"PYRA5", kindSolid, 5, 3, 0, "3D structures"},
 }
 
 var typeAlias = map[string]string{"TRUSS02": "TRUSS2D", "FRAME02": "FRAME2D", "PENTA6": "WEDGE6", "PYRAMID5": "PYRA5"}
@@ -123,6 +126,7 @@ type element struct {
 	gav        [2]float64 // frames: G times the shear area along local y and z (Timoshenko); 0: Euler–Bernoulli
 	law        *shellLaw  // structural shells: the law through the thickness (shell_layers.go)
 	slack      bool       // a truss with only that does not work now
+	prestress  *prestress // cables, trusses and membranes (fabric.go)
 }
 
 // barGeometry is the axis of a bar: its ends (after the offsets) and local axes.
@@ -668,9 +672,13 @@ func (m *Model) readProperties(o *object, s *selector, divisions int) {
 		j2, hasJ2 := m.readPlasticity(c)
 		only, hasOnly := readOnly(c)
 		compatible, hasModes := readIncompatible(c)
+		pre := readPrestress(c)
 		for _, k := range sel {
 			if hasOnly {
 				m.elems[k].only = only
+			}
+			if pre != nil {
+				m.elems[k].prestress = pre
 			}
 			if hasModes {
 				m.elems[k].compatible, m.elems[k].modesGiven = compatible, true
@@ -748,6 +756,9 @@ func (m *Model) readProperties(o *object, s *selector, divisions int) {
 		}
 		m.checkProperties(o.e, path, el)
 	}
+	if len(o.e.list) == 0 {
+		m.settleFabric(o.e)
+	}
 }
 
 func (m *Model) checkProperties(e *errorList, path string, el *element) {
@@ -757,8 +768,8 @@ func (m *Model) checkProperties(e *errorList, path string, el *element) {
 		}
 	}
 	mat, sec := "material "+el.matName, "section "+el.secName
-	line := el.typ.kind != kindSolid && el.typ.kind != kindShell
-	if el.typ.kind == kindShell {
+	line := el.typ.kind != kindSolid && !el.typ.sheet()
+	if el.typ.sheet() {
 		need(el.sec.T, sec, "t")
 	}
 	m.checkOrtho(e, path, el)
@@ -796,7 +807,7 @@ func (m *Model) checkProperties(e *errorList, path string, el *element) {
 	if el.offset[0] != nil && el.typ.kind != kindFrame {
 		e.add(path, "%s takes no offset", el.typ.name)
 	}
-	if el.orient != nil && el.typ.name != "FRAME3D" && el.typ.kind != kindShell {
+	if el.orient != nil && el.typ.name != "FRAME3D" && !el.typ.sheet() {
 		e.add(path, "%s takes no orientation", el.typ.name)
 	}
 }
@@ -968,7 +979,7 @@ func (m *Model) geometry(e *errorList) {
 			}
 			continue
 		}
-		if el.typ.kind == kindShell {
+		if el.typ.sheet() {
 			g, msg := newShellGeometry(m, el)
 			if msg != "" {
 				e.add(path, "%s", msg)

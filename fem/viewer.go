@@ -823,7 +823,7 @@ func (x *viewerExporter) checkSize() error {
 			if x.m.Dim != 3 {
 				vertices += 60
 			}
-		case el.typ.kind == kindShell:
+		case el.typ.sheet():
 			vertices += 3
 		case x.s.frames[k] != nil:
 			vertices += (x.m.Stations + 2*len(el.cuts)) * (72 + 8*len(x.p.diagrams)) // (and the zeros of the strips)
@@ -941,6 +941,9 @@ func (x *viewerExporter) build() {
 	}
 	if has[kindShell] {
 		x.shells(x.mesh(suffix("_shells")))
+	}
+	if has[kindMembrane] {
+		x.membranes(x.mesh(suffix("_membranes")))
 	}
 	if has[kindFrame] {
 		x.bars(x.mesh(suffix("_frames")), kindFrame)

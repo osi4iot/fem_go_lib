@@ -121,7 +121,7 @@ func (m *Model) Structure() *Structure {
 	at := map[int][]int{} // the bars of each node
 	for k, el := range m.elems {
 		out.Elements[el.typ.name]++
-		if el.typ.kind == kindSolid || el.typ.kind == kindShell {
+		if el.typ.kind == kindSolid || el.typ.sheet() {
 			continue
 		}
 		g := key{along: "inclined"}
@@ -511,7 +511,7 @@ func (m *Model) PointLoads() int { return len(m.points) }
 func (m *Model) lines() int {
 	n := 0
 	for _, el := range m.elems {
-		if el.typ.kind != kindSolid && el.typ.kind != kindShell {
+		if el.typ.kind != kindSolid && !el.typ.sheet() {
 			n++
 		}
 	}

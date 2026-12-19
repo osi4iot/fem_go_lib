@@ -356,6 +356,8 @@ func (m *Model) resultValues() int {
 		switch el.typ.kind {
 		case kindShell:
 			v += 90 * snapshots
+		case kindMembrane:
+			v += 8 * snapshots
 		case kindSolid:
 			v += 8 * len(el.typ.stiffnessPoints()) * snapshots
 		case kindFrame:
@@ -446,6 +448,8 @@ func (m *Model) elementPieces() []*piece {
 			out[k] = m.solidPiece(el)
 		case el.typ.kind == kindShell:
 			out[k] = m.shellPiece(el)
+		case el.typ.kind == kindMembrane:
+			out[k] = m.membranePiece(el)
 		case !m.structural():
 			out[k] = m.fieldLine(el)
 		case el.typ.kind == kindBar:
@@ -1059,6 +1063,7 @@ func (s *system) result() *Result {
 	s.lineResults(r)
 	s.solidResults(r)
 	s.shellResults(r)
+	s.membraneResults(r)
 	r.Hinges = s.hingeResults()
 	return r
 }
@@ -1250,7 +1255,7 @@ func (s *system) idleSupports(react []float64, scale float64) []string {
 	notBars := map[int]bool{}
 	for _, el := range m.elems {
 		for _, n := range el.nodes {
-			if el.typ.kind == kindSolid || el.typ.kind == kindShell {
+			if el.typ.kind == kindSolid || el.typ.sheet() {
 				notBars[n] = true
 			} else {
 				ofBars[n] = true
@@ -1309,7 +1314,7 @@ func (s *system) lineResults(r *Result) {
 	}
 	any := false
 	for k, el := range m.elems {
-		if el.typ.kind == kindSolid || el.typ.kind == kindShell {
+		if el.typ.kind == kindSolid || el.typ.sheet() {
 			continue
 		}
 		any = true
@@ -1344,6 +1349,9 @@ func (s *system) lineResults(r *Result) {
 		strain := mean / (el.mat.E * el.sec.A)
 		if el.loads.dT[0] != 0 {
 			strain += el.mat.Alpha * el.loads.dT[0]
+		}
+		if s.geo != nil && (el.cable() || el.prestress != nil) { // from the geometry given, with its prestress
+			strain = s.geo.trussOf[k].eps
 		}
 		value(&out.Strain, k, strain)
 	}

@@ -133,7 +133,7 @@ func (m *Model) viewerVertices(p *viewerOptions) int {
 		case el.hidden():
 		case el.typ.kind == kindSolid:
 			n += 60
-		case el.typ.kind == kindShell:
+		case el.typ.sheet():
 			n += 3
 		case el.typ.kind == kindFrame:
 			n += m.Stations * (72 + 8*len(p.diagrams))

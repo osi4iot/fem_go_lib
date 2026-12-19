@@ -226,6 +226,7 @@ type LoadStep struct {
 	Reactions map[string]map[string]float64 `json:"reactions"`
 	Elements  *ElementResults               `json:"elements,omitempty"`
 	Shells    *ShellResults                 `json:"shells,omitempty"`
+	Membranes *MembraneResults              `json:"membranes,omitempty"`
 }
 
 // loadSteps gives the results of the steps of the path kept, without the start (no loads), and leaves the system as
@@ -249,7 +250,7 @@ func (s *system) loadSteps() []LoadStep {
 		if err != nil {
 			load = step.lam
 		}
-		out = append(out, LoadStep{Load: load, Nodes: r.Nodes, Reactions: r.Reactions, Elements: r.Elements, Shells: r.Shells})
+		out = append(out, LoadStep{Load: load, Nodes: r.Nodes, Reactions: r.Reactions, Elements: r.Elements, Shells: r.Shells, Membranes: r.Membranes})
 	}
 	f.end()
 	return out

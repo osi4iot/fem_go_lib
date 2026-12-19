@@ -33,6 +33,9 @@ type geoTruss struct {
 	n0    float64    // EA·α·ΔT
 	load  [6]float64 // its loads on the nodes (translations), at full load
 	N     float64    // the axial force (true, l/L times the second Piola–Kirchhoff one) of the last evaluation
+	pre   float64    // its prestress (fabric.go)
+	cable bool       // it only pulls
+	eps   float64    // the Green strain of the last evaluation
 }
 
 // geoBeam is a sub-element of a FRAME2D bar.
@@ -51,34 +54,42 @@ type geoBeam struct {
 }
 
 type geoProblem struct {
-	s        *system
-	x0       []vec3 // the position of every node, hidden ones included
-	trusses  []*geoTruss
-	beams    []*geoBeam
-	corots   []*geoCorot
-	solids   []*geoSolid
-	solidOf  map[*element]*geoSolid
-	beamOf   map[*subElement]*geoBeam
-	trussOf  map[int]*geoTruss
-	corotOf  map[*element]*geoCorot // SHELL3D
-	corotSub map[*subElement]*geoCorot
-	F        []float64 // the loads on every degree of freedom, at full load
-	fixed    []float64 // the prescribed values, at full load
-	u        []float64 // the displacements now (in 3D, the rotation vectors of rot)
-	rot      []mat3    // in 3D, the rotation of every node
-	fixedRot map[int]vec3
-	fint     []float64   // the internal forces of the last evaluation (springs included)
-	joints   []*geoJoint // the joints of frames held by a penalty (3D; hinges.go)
-	r        []float64   // the out-of-balance forces on the equations
-	scale    float64
-	floor    float64 // a scale of the forces at full load from the prescribed values, for a structure without loads
-	noise    float64 // the rounding of the internal forces, over the tolerance: a residual below it is converged
-	lam      float64
-	size     float64 // the length of a step that is "large", for stepLength
-	follow   []*follower
-	followOf map[*subElement][]*follower // the follower loads along each sub-element of a frame
-	fscale   []float64                   // the factor of each load case now (transient); nil: 1
-	fol      []float64                   // what the follower loads add now to the dead loads F (f − f on the shape given), at full load
+	s       *system
+	x0      []vec3 // the position of every node, hidden ones included
+	trusses []*geoTruss
+	beams   []*geoBeam
+	corots  []*geoCorot
+	// the membranes, and the forces that hold the prestress in the geometry given (fabric.go; nil: there is none)
+	membranes  []*geoMembrane
+	membraneOf map[*element]*geoMembrane
+	pre        []float64
+	let        float64   // how much of those forces is let go now
+	slack      float64   // the least tension of the cables in the tangent (slackFloor)
+	fabric     bool      // there are cables, membranes or prestress: their tangent is the mixed one (membraneTangent)
+	from       []float64 // the displacements that the last step started from (nil: none)
+	solids     []*geoSolid
+	solidOf    map[*element]*geoSolid
+	beamOf     map[*subElement]*geoBeam
+	trussOf    map[int]*geoTruss
+	corotOf    map[*element]*geoCorot // SHELL3D
+	corotSub   map[*subElement]*geoCorot
+	F          []float64 // the loads on every degree of freedom, at full load
+	fixed      []float64 // the prescribed values, at full load
+	u          []float64 // the displacements now (in 3D, the rotation vectors of rot)
+	rot        []mat3    // in 3D, the rotation of every node
+	fixedRot   map[int]vec3
+	fint       []float64   // the internal forces of the last evaluation (springs included)
+	joints     []*geoJoint // the joints of frames held by a penalty (3D; hinges.go)
+	r          []float64   // the out-of-balance forces on the equations
+	scale      float64
+	floor      float64 // a scale of the forces at full load from the prescribed values, for a structure without loads
+	noise      float64 // the rounding of the internal forces, over the tolerance: a residual below it is converged
+	lam        float64
+	size       float64 // the length of a step that is "large", for stepLength
+	follow     []*follower
+	followOf   map[*subElement][]*follower // the follower loads along each sub-element of a frame
+	fscale     []float64                   // the factor of each load case now (transient); nil: 1
+	fol        []float64                   // what the follower loads add now to the dead loads F (f − f on the shape given), at full load
 	// the fixed loads (fixed: true), not multiplied by the load factor: on every degree of freedom, and along the
 	// sub-elements of the frames; mu is their factor now (1, or the load factor of the first stage, which applies them)
 	Ff     []float64
@@ -99,7 +110,8 @@ func (s *system) newGeoProblem() *geoProblem {
 	m := s.m
 	p := &geoProblem{s: s, x0: make([]vec3, s.nodes), beamOf: map[*subElement]*geoBeam{}, trussOf: map[int]*geoTruss{},
 		corotOf: map[*element]*geoCorot{}, corotSub: map[*subElement]*geoCorot{}, fixedRot: map[int]vec3{}, solidOf: map[*element]*geoSolid{},
-		F: append([]float64(nil), s.nodal...), fixed: make([]float64, len(s.u)), u: make([]float64, len(s.u)),
+		membraneOf: map[*element]*geoMembrane{},
+		F:          append([]float64(nil), s.nodal...), fixed: make([]float64, len(s.u)), u: make([]float64, len(s.u)),
 		fint: make([]float64, len(s.u)), r: make([]float64, s.k.n)}
 	copy(p.x0, m.Nodes)
 	for d, e := range s.eq {
@@ -128,6 +140,11 @@ func (s *system) newGeoProblem() *geoProblem {
 			t := &geoTruss{el: el, k: k, n: [2]int{el.nodes[0], el.nodes[1]}, ea: el.mat.E * el.sec.A, n0: m.thermalForce(el)}
 			if el.slack { // a one-way truss that does not work (unilateral.go)
 				t.ea, t.n0 = 0, 0
+			}
+			t.cable = el.cable()
+			p.fabric = p.fabric || t.cable || el.prestress != nil
+			if el.prestress != nil {
+				t.pre = el.prestress.v[0]
 			}
 			x := el.bar.axes[0]
 			for i := range 6 {
@@ -186,6 +203,11 @@ func (s *system) newGeoProblem() *geoProblem {
 			}
 			p.solids = append(p.solids, e)
 			p.solidOf[el] = e
+		case kindMembrane:
+			c := m.newGeoMembrane(el)
+			p.membranes = append(p.membranes, c)
+			p.fabric = true
+			p.membraneOf[el] = c
 		case kindShell:
 			kk, _, fth := m.shellMatrices(el)
 			kl := make([]float64, 0, 324)
@@ -328,16 +350,26 @@ func (p *geoProblem) chord(a, b int) (X21, x21 vec3, dl2 float64) {
 // its tangent (6 × 6, by rows).
 func (p *geoProblem) truss(t *geoTruss, lam float64, k *[36]float64) (f [6]float64) {
 	_, x21, dl2 := p.chord(t.n[0], t.n[1])
-	eps := dl2 / (2 * t.L * t.L)
-	n := t.ea*eps - lam*t.n0
+	t.eps = dl2 / (2 * t.L * t.L)
+	ea, n := t.law(t.eps, lam)
 	t.N = n * x21.norm() / t.L
+	if t.cable && n < 0 { // the trace of stiffness that a slack cable keeps is not in the results
+		t.N = 0
+	}
 	for c := range 3 {
 		f[c], f[3+c] = -n/t.L*x21[c], n/t.L*x21[c]
 	}
 	if k == nil {
 		return f
 	}
-	a := t.ea / (t.L * t.L * t.L)
+	if p.from != nil {
+		d := p.lastStep(t.n[1]).sub(p.lastStep(t.n[0]))
+		ea, n = t.law(t.eps-d.dot(d)/(2*t.L*t.L), lam)
+	}
+	if t.cable { // a slack one keeps a little stiffness across it too, or a chain of them would have none
+		n = math.Max(n, p.slack*t.ea)
+	}
+	a := ea / (t.L * t.L * t.L)
 	for i := range 3 {
 		for j := range 3 {
 			v := a * x21[i] * x21[j]
@@ -349,6 +381,15 @@ func (p *geoProblem) truss(t *geoTruss, lam float64, k *[36]float64) (f [6]float
 		}
 	}
 	return f
+}
+
+// law gives the stiffness EA and the second Piola–Kirchhoff force of a truss under a Green strain.
+func (t *geoTruss) law(eps, lam float64) (ea, n float64) {
+	ea, n = t.ea, t.pre+t.ea*eps-lam*t.n0
+	if t.cable && n < 0 { // slack
+		return residualStiffness * ea, residualStiffness * n
+	}
+	return ea, n
 }
 
 // beam evaluates a co-rotational sub-element on (ux₁, uy₁, rz₁, ux₂, uy₂, rz₂): its internal forces and, if k is not
@@ -443,7 +484,10 @@ func (p *geoProblem) evaluate(lambda float64) {
 			lambda, p.mu = 0, lambda
 		}
 	}
-	p.lam = lambda
+	p.lam, p.let = lambda, lambda
+	if p.Ff != nil {
+		p.let = p.mu
+	}
 	for d, e := range s.eq {
 		if e == -1 {
 			p.u[d] = lambda * p.fixed[d]
@@ -461,6 +505,11 @@ func (p *geoProblem) evaluate(lambda float64) {
 	})
 	for k, f := range p.corotForces(lambda) {
 		for i, d := range corotDofs(p.corots[k]) {
+			p.fint[d] += f[i]
+		}
+	}
+	for k, f := range p.membraneForces(lambda) {
+		for i, d := range p.membranes[k].dofs() {
 			p.fint[d] += f[i]
 		}
 	}
@@ -523,6 +572,9 @@ func (p *geoProblem) external(d int) float64 {
 	f := p.lam * p.load(d)
 	if p.Ff != nil {
 		f += p.mu * p.Ff[d]
+	}
+	if p.pre != nil { // let go as the loads come (holdPrestress)
+		f += (1 - p.let) * p.pre[d]
 	}
 	return f
 }
@@ -643,6 +695,7 @@ func (p *geoProblem) outOfBalanceOn(r []float64) { copy(r, p.r) }
 
 func (p *geoProblem) tangent(k *skyline[float64]) {
 	s := p.s
+	p.slack = p.slackFloor()
 	add := func(dofs []int, kk func(i, j int) float64) {
 		for i, di := range dofs {
 			ei := s.eq[di]
@@ -669,6 +722,10 @@ func (p *geoProblem) tangent(k *skyline[float64]) {
 	}, func(k int, kt []float64) {
 		m := p.corots[k].size()
 		add(corotDofs(p.corots[k]), func(i, j int) float64 { return kt[i*m+j] })
+	})
+	inGroups(len(p.membranes), 64, func(k int) []float64 { return p.membraneTangent(p.membranes[k]) }, func(k int, kt []float64) {
+		dofs := p.membranes[k].dofs()
+		add(dofs[:], func(i, j int) float64 { return kt[i*9+j] })
 	})
 	inGroups(len(p.solids), 32, func(k int) []float64 {
 		m := len(p.solids[k].dofs)
@@ -826,6 +883,7 @@ func (p *geoProblem) restore(state any) {
 	st := state.(geoState)
 	copy(p.u, st.u)
 	copy(p.rot, st.rot)
+	p.from = nil
 	if dc := p.dual(); dc != nil {
 		for i, dn := range dc.nodes {
 			dn.lam = st.lam[i]
@@ -896,6 +954,9 @@ func (p *geoProblem) states() []int8 {
 // rotation of each node with the spin of the step, Rₐ ← exp(α·δωₐ)·Rₐ.
 func (p *geoProblem) advance(from any, du []float64, alpha float64) {
 	st := from.(geoState)
+	if p.fabric {
+		p.from = st.u
+	}
 	du = globalCopy(p.s.skew, du)
 	for d, e := range p.s.eq {
 		if e >= 0 {
@@ -969,6 +1030,7 @@ func (s *system) geometric(ctx context.Context, opt Options) (*Result, error) {
 	if err := s.fixedLoads(ctx, opt, p); err != nil {
 		return nil, err
 	}
+	p.holdPrestress()
 	s.con = newContactRun(m, len(s.u))
 	p.addDual(ns)
 	if m.plasticRun() || s.con != nil { // the state of the plastic hinges and of the contact is kept at each step reached
@@ -1159,7 +1221,7 @@ func (s *system) geometric(ctx context.Context, opt Options) (*Result, error) {
 		r.Solver = "arc-length"
 	}
 	if unstableAtStart > 0 {
-		r.Warnings = append(r.Warnings, fmt.Sprintf("the fixed loads alone leave the structure unstable in %d directions: they passed a "+
+		r.Warnings = append(r.Warnings, fmt.Sprintf(m.firstStage()+" alone leave the structure unstable in %d directions: they passed a "+
 			"bifurcation, and the perfect structure stayed on its own path (give it an imperfection)", unstableAtStart))
 	}
 	if ns.stop != nil {
@@ -1170,7 +1232,7 @@ func (s *system) geometric(ctx context.Context, opt Options) (*Result, error) {
 	switch {
 	case conv.Converged:
 	case fixedReached < 1:
-		r.Warnings = append(r.Warnings, fmt.Sprintf("the fixed loads alone could not be reached: the analysis stopped at %.0f%% of them "+
+		r.Warnings = append(r.Warnings, fmt.Sprintf(m.firstStage()+" alone could not be reached: the analysis stopped at %.0f%% of them "+
 			"(after %d iterations): they buckle or snap the structure, or it is a mechanism; the other loads were not applied, and the "+
 			"results are those of that fraction", 100*fixedReached, conv.Iterations))
 	case m.geo.arc && conv.TimedOut:

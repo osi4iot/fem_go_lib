@@ -70,6 +70,7 @@ type gidWriter struct {
 	nodeTop, elemTop int   // the largest of them
 	bars             bool  // there are bars with forces
 	shells           bool
+	membranes        bool
 	stations         int
 }
 
@@ -81,13 +82,14 @@ type gidState struct {
 	reactions map[string]map[string]float64
 	elements  *ElementResults
 	shells    *ShellResults
+	membranes *MembraneResults
 	mode      bool // the nodes are a shape: written as "Mode"
 }
 
 // gidTypes: the element of GiD of each element of the library, whose nodes are in the same order.
 var gidTypes = map[string]string{
 	"BAR02": "Linear", "BAR03": "Linear", "TRUSS2D": "Linear", "FRAME2D": "Linear", "TRUSS3D": "Linear", "FRAME3D": "Linear",
-	"SHELL3D": "Triangle", "TR03": "Triangle", "TR06": "Triangle", "QU04": "Quadrilateral", "QU08": "Quadrilateral", "QU09": "Quadrilateral",
+	"CABLE3D": "Linear", "MEMBRANE3": "Triangle", "SHELL3D": "Triangle", "TR03": "Triangle", "TR06": "Triangle", "QU04": "Quadrilateral", "QU08": "Quadrilateral", "QU09": "Quadrilateral",
 	"TETRA4": "Tetrahedra", "TETRA10": "Tetrahedra", "HEXA8": "Hexahedra", "WEDGE6": "Prism", "PYRA5": "Pyramid",
 }
 
@@ -183,7 +185,7 @@ func (g *gidWriter) states() []gidState {
 	if len(r.LoadSteps) > 0 { // a nonlinear static analysis: each load step, by its load factor
 		var out []gidState
 		for _, s := range r.LoadSteps {
-			out = append(out, gidState{analysis: "Static", step: s.Load, nodes: s.Nodes, reactions: s.Reactions, elements: s.Elements, shells: s.Shells})
+			out = append(out, gidState{analysis: "Static", step: s.Load, nodes: s.Nodes, reactions: s.Reactions, elements: s.Elements, shells: s.Shells, membranes: s.Membranes})
 		}
 		return out
 	}
@@ -193,7 +195,7 @@ func (g *gidWriter) states() []gidState {
 	} else if r.Analysis != "" && r.Analysis != "static" {
 		analysis = gidLabel(r.Analysis)
 	}
-	return []gidState{{analysis: analysis, step: 1, nodes: r.Nodes, reactions: r.Reactions, elements: r.Elements, shells: r.Shells}}
+	return []gidState{{analysis: analysis, step: 1, nodes: r.Nodes, reactions: r.Reactions, elements: r.Elements, shells: r.Shells, membranes: r.Membranes}}
 }
 
 func (g *gidWriter) results(w *bufio.Writer) {
@@ -206,6 +208,7 @@ func (g *gidWriter) results(w *bufio.Writer) {
 		if s.shells != nil && s.shells.Nx != nil {
 			g.shells = true
 		}
+		g.membranes = g.membranes || s.membranes != nil
 	}
 	w.WriteString("GiD Post Results File 1.0\n")
 	if g.bars {
@@ -213,6 +216,9 @@ func (g *gidWriter) results(w *bufio.Writer) {
 	}
 	if g.shells {
 		w.WriteString("GaussPoints \"Shells\" ElemType Triangle\nNumber Of Gauss Points: 3\nNatural Coordinates: Given\n0 0\n1 0\n0 1\nEnd GaussPoints\n")
+	}
+	if g.membranes {
+		w.WriteString("GaussPoints \"Membranes\" ElemType Triangle\nNumber Of Gauss Points: 1\nNatural Coordinates: Internal\nEnd GaussPoints\n")
 	}
 	for _, s := range states {
 		g.state(w, s)
@@ -341,6 +347,7 @@ func (g *gidWriter) state(w *bufio.Writer, s gidState) {
 	}
 	g.barForces(w, s, header, end)
 	g.shellForces(w, s, header, end)
+	g.membraneForces(w, s, header, end)
 }
 
 func all(nodes map[string][]float64, keys []string) bool {
@@ -548,6 +555,26 @@ func (g *gidWriter) shellForces(w *bufio.Writer, s gidState, header gidHeader, e
 		if face.s != nil {
 			matrix(face.name, face.s.Sxx, face.s.Syy, face.s.Sxy)
 		}
+	}
+}
+
+// membraneForces writes the principal forces per width of the membranes and their state, at their centre.
+func (g *gidWriter) membraneForces(w *bufio.Writer, s gidState, header gidHeader, end func()) {
+	mr := s.membranes
+	if mr == nil {
+		return
+	}
+	for _, f := range []struct {
+		name   string
+		values []*float64
+	}{{"Membranes//N1", mr.N1}, {"Membranes//N2", mr.N2}, {"Membranes//State", mr.State}} {
+		header(f.name, "Scalar", `OnGaussPoints "Membranes"`)
+		for k, v := range f.values {
+			if v != nil && !g.m.elems[k].hidden() {
+				fmt.Fprintf(w, "%d %s\n", g.element(k), gidNumber(*v))
+			}
+		}
+		end()
 	}
 }
 

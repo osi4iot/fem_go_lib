@@ -60,7 +60,7 @@ Specification of the input and output of the `fem` package of fem_go_lib. In OSI
 | `elements` | `[[n0, n1, …]]` | yes | Connectivities, node indices from 0, in the order of §4. |
 | `materials` | `{name: Material}` | yes | §4.2. |
 | `sections` | `{name: Section}` | element-dependent | §4.3. |
-| `properties` | `[{elements, elemType?, material, section?, orientation?, offset?, releases?, plasticHinges?, plasticity?, only?, divisions?}]` | yes | Assigns element type, material, section, (`FRAME3D`, `SHELL3D`) orientation and (frames) rigid offset (§4.6), releases of the ends (hinges and semi-rigid connections, §4.7), plastic hinges (§4.9), the plasticity of the continuum (§4.10), trusses that work one way (`only`, §5.1c) and internal divisions (§4.1) to elements. Later entries override earlier ones; an element left without a material is an error. When there is a single material (and a single section), `properties` may be omitted. |
+| `properties` | `[{elements, elemType?, material, section?, orientation?, offset?, releases?, plasticHinges?, plasticity?, only?, prestress?, divisions?}]` | yes | Assigns element type, material, section, (`FRAME3D`, `SHELL3D`) orientation and (frames) rigid offset (§4.6), releases of the ends (hinges and semi-rigid connections, §4.7), plastic hinges (§4.9), the plasticity of the continuum (§4.10), trusses that work one way (`only`, §5.1c), the prestress of cables, trusses and membranes (§6.1b) and internal divisions (§4.1) to elements. Later entries override earlier ones; an element left without a material is an error. When there is a single material (and a single section), `properties` may be omitted. |
 | `sets` | `{name: NodeSelector}` | no | Named node selections (§3). The generators fill them. |
 | `supports`, `springs`, `loads`, `masses`, `initial` | arrays | no | §5. |
 | `lineHinges` | `[{nodes, k?, elements?}]` | no | Line hinges of shells (§4.8). |
@@ -104,6 +104,8 @@ Specification of the input and output of the `fem` package of fem_go_lib. In OSI
 | `FRAME2D` | 2 | 2 | structural, thermal, thermomechanical | u, v, θz (thermal: T) | Euler–Bernoulli; Timoshenko with the shear deformation (§4.1b). |
 | `FRAME3D` | 2 | 3 | structural, thermal, thermomechanical | u, v, w, θx, θy, θz (thermal: T) | Euler–Bernoulli (Timoshenko with the shear deformation, §4.1b), Saint-Venant torsion (GJ); end releases §4.7. |
 | `SHELL3D` | 3 | 3 | structural, thermal, thermomechanical | u, v, w, θx, θy, θz (thermal: T) | Flat triangular shell, §4.4. |
+| `CABLE3D` | 2 | 3 | structural (static analysis with geometry nonlinear; membrane analysis) | u, v, w | A truss that only pulls, §6.1b. |
+| `MEMBRANE3` | 3 | 3 | structural (the same) | u, v, w | Fabric: it has no bending stiffness and wrinkles instead of being compressed, §6.1b. |
 | `TR03`, `TR06` | 3, 6 | 2 | structural, thermal, thermomechanical | u, v or T | Counter-clockwise corners, then mid-sides 0–1, 1–2, 2–0. |
 | `QU04`, `QU08`, `QU09` | 4, 8, 9 | 2 | structural, thermal, thermomechanical | u, v or T | Counter-clockwise corners, then mid-sides 0–1, 1–2, 2–3, 3–0, then the centre (`QU09`). |
 | `TETRA4` | 4 | 3 | structural, thermal, thermomechanical | u, v, w or T | Linear tetrahedron, the 3D continuum: constant strain and flux. Node 3 on the side of face 0 1 2 from which 0 1 2 are counter-clockwise (a positive volume), else an error. No section (`t` is not used). Stiff in bending: put at least three or four across the depth of anything that bends, and expect it to bend somewhat less than it should (a cantilever with 2 × 2 cells of 6 across its depth: half of it). |
@@ -255,7 +257,7 @@ Isotropic, orthotropic or layered (§4.4b), constant thickness per element, refe
 | Family | Types |
 |---|---|
 | 2D bars | `TRUSS2D`, `FRAME2D` |
-| 3D structures | `TRUSS3D`, `FRAME3D`, `SHELL3D`, `TETRA4`, `TETRA10`, `HEXA8`, `WEDGE6`, `PYRA5` |
+| 3D structures | `TRUSS3D`, `CABLE3D`, `FRAME3D`, `SHELL3D`, `MEMBRANE3`, `TETRA4`, `TETRA10`, `HEXA8`, `WEDGE6`, `PYRA5` |
 | 2D continuum, linear | `TR03`, `QU04` |
 | 2D continuum, quadratic | `TR06`, `QU08`, `QU09` |
 
@@ -623,6 +625,24 @@ The critical loads of the path are those of each element's nonlinear formulation
 **Pushover.** `pushover: {node, dof, target}` (a translation): the loads (not the fixed ones) are the lateral pattern, and the path goes on past them by arc length until the displacement of that node along `dof` reaches `target` (with its sign), or `maxSteps`; `path` is the **capacity curve** (the load factor against that displacement; the base shear is the load factor times the sum of the loads along `dof`, `plastic.pushover.peakBaseShear` at the peak). With plastic hinges and geometry linear the curve has the plateau of the mechanism; with geometry nonlinear it falls after the peak (P-Δ). Without plastic hinges it needs geometry nonlinear. Not with load combinations.
 
 With radiation (§5.4) the thermal problem is nonlinear: `solver` is `Newton-Raphson`, from the solution with the radiation linearised about `Tsur`, and the result has `convergence` (§7.8). One that does not converge is an error. The reactions and the balance count the heat radiated.
+
+### 6.1b Membranes, cables and prestress among the bars (`static`, `geometry: "nonlinear"`)
+
+Tensile structures: a fabric, the cables that hold it and the frame, shells or solids they pull from, in one model with the tension it is built with. (The fabric that is cut without stress and blown up by air is the membrane analysis, §6.8, which has no bars in bending.)
+
+```json
+{"elements": "fabric", "elemType": "MEMBRANE3", "material": "ptfe", "section": "fabric", "orientation": [1, 0, 0], "prestress": [5850, 5550]},
+{"elements": "ridge",  "elemType": "CABLE3D", "material": "cable", "section": "d60", "prestress": 3.0e5}
+```
+
+- **`CABLE3D`**: the total Lagrangian truss of §6.1 that only pulls: N = N₀ + EA·(ε − α·ΔT) and, where that is negative, slack: it carries nothing and `elements.N` is 0. Its section has `A`; it takes no distributed loads (`qz`…): its weight by `gravity`, the rest on its nodes.
+- **`MEMBRANE3`**: a triangle of constant strain, total Lagrangian, in plane stress; `t` in its section. Its material is isotropic (`E`, `nu`) or orthotropic (`E` the warp, `E2` the weft, `nu`, `G`), the warp by `orientation` as in `SHELL3D`. Where the plane stress would have a compression it is wrinkled (tension field: only N1, along the wrinkles) or slack, as in §6.8; both keep a thousandth of their stiffness, so that the matrix is not singular. Loads: those of `SHELL3D` (`p`, with `follower` to turn with it; `qx`, `qy`, `qz`; `hydrostatic`; `gravity`; `dT`).
+- **`prestress`** (in `properties`): for `CABLE3D`, `TRUSS3D` and `TRUSS2D`, the axial force in N (a truss may have a compression); for `MEMBRANE3`, the force per width in N/m, a number or `[warp, weft]`.
+- **The prestress is that of the geometry given**, which need not be in equilibrium with it. The forces it lacks there hold the structure at the start and are let go as the loads come (the fixed ones of §5.6 if there are any, else the load factor): the result is the equilibrium of the prestress and the loads, and the tension at the end is not the one given. Displacements are from the geometry given. With no loads the result is the shape of the prestress alone. The intermediate steps of `path` have, so, only a part of the prestress let go. With arc length, a collapse or a pushover the prestress is let go whole before the load factor grows.
+- **Convergence.** A cable that goes slack, or that is nearly so, finds its sag piece by piece: a structure with many secondary cables may take some hundreds of iterations in one step, so give it `maxIterations` (300 or 400) rather than more `increments`.
+- Nodes with only cables and membranes have no rotations: a bar that ends in a fabric is hinged there.
+- For `static` with geometry nonlinear: not in the linear analysis, nor in buckling, modal, harmonic or transient. A solution is for one set of loads: they do not superpose.
+- Results: `elements.N` of the cables, `membranes` (§7.8), `summary.membrane` (`{wrinkledArea, slackArea, slackCables}`) and `N1`, `N2` in `summary.max`; the fields `Membrane_N1`, `Membrane_N2` and `Membrane_State` in the viewer and `Membranes//N1`, `N2`, `State` in GiD. With combinations each has its own; the envelope has the cables but not the membranes.
 
 ### 6.2 `modal`
 

@@ -460,7 +460,7 @@ func (m *Model) readPointLoad(c *object, has [][6]bool, follow bool) {
 	}
 	var bars []int
 	for k, el := range m.elems {
-		if el.typ.kind == kindSolid || el.typ.kind == kindShell {
+		if el.typ.kind == kindSolid || el.typ.sheet() {
 			continue
 		}
 		a := m.Nodes[el.nodes[0]]
@@ -588,8 +588,8 @@ func (m *Model) readElementLoad(c *object, sel []int, follow bool) {
 		p, _ := c.num("p")
 		for _, k := range sel {
 			el := m.elems[k]
-			if el.typ.kind != kindShell {
-				c.fail("elements", "element %d is %s: only shells take a pressure", k, el.typ.name)
+			if !el.typ.sheet() {
+				c.fail("elements", "element %d is %s: only shells and membranes take a pressure", k, el.typ.name)
 				continue
 			}
 			el.loads.surface[2] += p
@@ -664,8 +664,8 @@ func (m *Model) readHydrostatic(c *object, sel []int, follow bool) {
 	}()
 	for _, k := range sel {
 		el := m.elems[k]
-		if el.typ.kind != kindShell {
-			c.fail("elements", "element %d is %s: only shells take a hydrostatic load", k, el.typ.name)
+		if !el.typ.sheet() {
+			c.fail("elements", "element %d is %s: only shells and membranes take a hydrostatic load", k, el.typ.name)
 			continue
 		}
 		a, b, d := m.Nodes[el.nodes[0]], m.Nodes[el.nodes[1]], m.Nodes[el.nodes[2]]
@@ -718,9 +718,9 @@ func (m *Model) readLineLoad(c *object, sel []int, follow bool) {
 	for _, k := range sel {
 		el := m.elems[k]
 		a, b := 0.0, 1.0
-		if el.typ.kind == kindShell {
+		if el.typ.sheet() {
 			if q0 != q1 || q0[3] != 0 || q0[4] != 0 || q0[5] != 0 || span != nil || dist != nil {
-				c.e.add(c.path, "element %d is SHELL3D, which only takes uniform qx, qy and qz", k)
+				c.e.add(c.path, "element %d is %s, which only takes uniform qx, qy and qz", k, el.typ.name)
 				continue
 			}
 			if follow {

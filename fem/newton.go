@@ -686,7 +686,11 @@ func (ns *nlSolver) watch(ctx context.Context, p nlProblem, lambda float64, befo
 	p.advance(before, du, alpha)
 	p.evaluate(lambda)
 	r := make([]float64, ns.n)
-	for range 6 {
+	more := 6 // a chain of cables that goes slack takes more
+	if g, ok := p.(*geoProblem); ok && g.fabric {
+		more = 12
+	}
+	for range more {
 		if ctx.Err() != nil || (!ns.soft.IsZero() && time.Now().After(ns.soft)) {
 			break
 		}

@@ -425,8 +425,8 @@ func (m *Model) checkOrtho(e *errorList, path string, el *element) {
 		}
 		return
 	}
-	if el.mat.isOrtho() {
-		e.add(path, "an orthotropic material (E2) applies to structural shells (SHELL3D)")
+	if el.mat.isOrtho() && el.typ.kind != kindMembrane { // (that of a membrane, in settleFabric)
+		e.add(path, "an orthotropic material (E2) applies to structural shells (SHELL3D) and membranes (MEMBRANE3)")
 	}
 	if len(el.sec.layers) > 0 {
 		e.add(path, "layers apply to structural shells (SHELL3D)")
