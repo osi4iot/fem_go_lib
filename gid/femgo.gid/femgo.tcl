@@ -29,8 +29,16 @@ proc GiD_Event_LoadModelSPD { filespd } {
     if { $saved ne $::femgo::version } {
         set old [list]
         catch { set old [femgo::OldEntities] }
+        set every [femgo::Value analysis results_every] ;# in Analysis before 0.23
+        set revolution [expr { [femgo::Value general dimension] eq "2D" && [femgo::Value general planeType] eq "axisymmetric" }]
         GiD_Project transform_problemtype [GiD_Info project ProblemType]
         catch { femgo::MoveEntities $old }
+        if { $every ne "" } {
+            catch { femgo::SetValue output results_every $every }
+        }
+        if { $revolution } {
+            catch { femgo::ToRevolution }
+        }
         if { [femgo::Before021 $saved] } {
             catch { femgo::Downwards }
             catch { femgo::ChooseAxes }
@@ -149,6 +157,34 @@ proc femgo::MoveEntities { old } {
     return $moved
 }
 
+# SetValue gives a value of a container of the tree its v.
+proc femgo::SetValue { container name v } {
+    set node [[customlib::GetBaseRoot] selectNodes [format_xpath {//container[@n=%s]//value[@n=%s]} $container $name]]
+    [lindex $node 0] setAttribute v $v
+}
+
+# ToRevolution makes a 2D model of a project whose 2D continuum was axisymmetric (before 0.23) one of Revolution solids.
+proc femgo::ToRevolution { } {
+    femgo::SetValue general dimension revolution
+    femgo::SetValue general planeType planeStress
+    set root [customlib::GetBaseRoot]
+    set condition [$root selectNodes {//condition[@n='revolution']}]
+    foreach node [$root selectNodes {//condition[@n='plane']/group}] {
+        set material [$node selectNodes {./value[@n='material']}]
+        set new [gid_groups_conds::addF [gid_groups_conds::nice_xpath $condition] group [list n [$node @n] ov surface]]
+        set attributes [list]
+        set value [$condition selectNodes {./value[@n='material']}]
+        foreach a [$value attributes] {
+            if { [llength $a] == 1 } {
+                lappend attributes $a [$value getAttribute $a]
+            }
+        }
+        dict set attributes v [$material @v ""]
+        gid_groups_conds::addF [gid_groups_conds::nice_xpath $new] value $attributes
+        $node delete
+    }
+}
+
 # RefreshStates gives the values of the groups of an old project the rules by which those of the conditions are shown now:
 # the groups keep their own, of when they were made.
 proc femgo::RefreshStates { } {
@@ -168,12 +204,12 @@ proc femgo::RefreshStates { } {
 
 # AxesOf are the axes that a support or a spring may have.
 proc femgo::AxesOf { } {
-    return [expr { [femgo::Value general dimension] eq "2D" ? "global,angle" : "global,angle,vectors" }]
+    return [expr { [femgo::Value general dimension] eq "3D" ? "global,angle,vectors" : "global,angle" }]
 }
 
 # PushesOf are the ways an elastic constraint may push alone.
 proc femgo::PushesOf { } {
-    return [expr { [femgo::Value general dimension] eq "2D" ? "no,+X,-X,+Y,-Y" : "no,+X,-X,+Y,-Y,+Z,-Z" }]
+    return [expr { [femgo::Value general dimension] eq "3D" ? "no,+X,-X,+Y,-Y,+Z,-Z" : "no,+X,-X,+Y,-Y" }]
 }
 
 # Downwards gives the gravity its direction in a 2D project made before it was in Problem (the tree has that of 3D).

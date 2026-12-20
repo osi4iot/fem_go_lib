@@ -208,6 +208,8 @@ type numbers struct {
 	first           int
 	nodes, elements []int
 	gid             bool // the forces with their names in the postprocess of GiD
+	every           int  // fem.GiDOptions
+	without         []string
 }
 
 // field is the name of a largest value. In GiD those of the bars and the shells in their local axes end in ', and the

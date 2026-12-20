@@ -20,6 +20,10 @@ xcode-select -p >/dev/null 2>&1 || fail "the command line tools of Xcode are mis
 version=${1:-v$(sed -n 's|.*<Version>\([^<]*\)</Version>.*|\1|p' "$problemtype/femgo.xml")}
 case $(uname -m) in arm64) arch=arm64 ;; *) arch=amd64 ;; esac
 echo "femgo $version with MUMPS and the iterative solver, for macOS $arch. It takes some minutes."
+if [ $arch = amd64 ] && ! brew list --versions gcc >/dev/null 2>&1; then
+	echo "Homebrew has no gcc built for Macs with an Intel processor: it compiles it now, which may take hours. Ctrl+C stops it;"
+	echo "the problemtype works without this, with its skyline solver."
+fi
 
 for f in gcc openblas go; do
 	brew list --versions "$f" >/dev/null 2>&1 || { [ "$f" = go ] && command -v go >/dev/null; } ||

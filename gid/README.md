@@ -32,7 +32,8 @@ instead of 4 minutes), and Solver: auto chooses among them. The log says the sol
 - **macOS**: the zip brings the program with the skyline alone, and the script `solvers/install-solvers.command`, which
   builds the complete one in the Mac and puts it in `exec`: double click on it, or `sh install-solvers.command` in a terminal.
   It needs [Homebrew](https://brew.sh) and the command line tools of Xcode, and installs gcc, openblas and go where they are missing. Run it again
-  with each version of the problemtype.
+  with each version of the problemtype. In a Mac with an Intel processor Homebrew has to compile
+  gcc, which may take hours.
 - **Windows**: the skyline alone.
 
 MUMPS takes up to 4 threads, or up to 8 for large matrices; `OPENBLAS_NUM_THREADS` sets another number.
@@ -49,7 +50,8 @@ folder `exec` (that with MUMPS if it is there and runs); else with the one in th
 
 ## Use
 
-1. Draw the geometry; a 2D model in the plane XY (Problem ▸ Model: 2D).
+1. Draw the geometry; a 2D model in the plane XY (Problem ▸ Model: 2D). A body of revolution (Model: Revolution solids),
+   half its section in the plane XY: x ≥ 0 is the radius and Y the axis. Forces at points, reactions and springs are those of the whole turn.
    The tree shows only what the problem (structural, thermal, thermomechanical), the model (2D, 3D) and the analysis
    chosen use: shells and solids only in 3D, the supports and loads of the structure or the temperatures and heat by
    the problem, the time functions only in analyses in time, the follower loads only with large displacements, the
@@ -57,7 +59,7 @@ folder `exec` (that with MUMPS if it is there and runs); else with the one in th
    by the calculation, even if it was given before.
 2. Make groups of what has the same data, and give them their conditions in the tree:
    - Properties: Bars (lines: frames or trusses, material, section), Shells (surfaces meshed with linear triangles,
-     thickness), Membranes (the same, see below), 2D continuum (surfaces of a 2D model), Solids (volumes). The materials and the sections are in the
+     thickness), Membranes (the same, see below), 2D continuum (surfaces of a 2D model), Revolution solids (surfaces of the section), Solids (volumes). The materials and the sections are in the
      tree: copy one (right button) to make another. A section is a steel profile of the catalogue (Shape: profile, then
      its Series and Profile: IPE, HE, UPN, angles, hollow sections, UB, UC…), a rectangle, a circle, a tube, or its
      own properties (none). A usual material (S275, C25/30, 6061-T6, C24…) takes its values
@@ -77,7 +79,7 @@ folder `exec` (that with MUMPS if it is there and runs); else with the one in th
      points (N/m), along lines (per metre: N/m²) and on surfaces (per m²: the modulus of the ground, N/m³), whatever the
      mesh. Under frames they are continuous in linear analyses.
    - Loads: on points, along bars, on shells, on the faces of solids and the edges of the 2D continuum, the self weight of the groups given (with the g and the direction of Problem),
-     temperature changes, and the thermal ones. Each may name a load case and a time function.
+     temperature changes, the rotation of a body of revolution about its axis (its centrifugal force, by the speed in rpm; static analyses), and the thermal ones. Each may name a load case and a time function.
      Shell loads and Pressures on solids are uniform or hydrostatic: the level of the liquid, its density and a point in
      it (the shells need it: they are pushed away from it).
    - Plasticity (static analysis): of the shells, the 2D continuum and the solids, in their material (fy, hardening); of
@@ -92,6 +94,10 @@ folder `exec` (that with MUMPS if it is there and runs); else with the one in th
      is in the postprocess.
    - Load cases, combinations (ULS and SLS of EN 1990, or their factors), time functions and the analysis (also the
      iterations and the tolerance of the nonlinear ones, and the solver).
+   - Output results: what the postprocess has. Results every (steps): one of every so many load steps or steps in time, and always
+     the last (0: all the load steps of a static analysis, twenty states of one in time); and each kind of results, Yes or No
+     (rotations, reactions, forces of the bars, forces, moments, stresses and Von Mises of the shells…). The displacements and the temperatures
+     are always there. Fewer results make smaller files, which GiD reads sooner; the calculation is the same.
 3. Mesh: each line of bars as one element (femgo divides the frames inside: Divisions; those on the
    edges of a membrane or a shell take its mesh, and the problemtype tells GiD to mesh them); shells with linear triangles.
 4. Calculate. GiD writes `<project>.dat` (the mesh and the groups), `<project>-tree.xml` (the tree) and

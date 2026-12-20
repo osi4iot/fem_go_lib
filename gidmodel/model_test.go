@@ -446,7 +446,8 @@ end group
 	assign(t, tree, "bars", "Bar", nil)
 	assign(t, tree, "supports", "Root", map[string]string{"fix_rz": "1"})
 	assign(t, tree, "point_loads", "Tip", map[string]string{"fy": "-100", "function": "ramp"})
-	set(t, tree, "analysis", map[string]string{"type": "transient", "dt": "0.01", "steps": "50", "results_every": "10"})
+	set(t, tree, "analysis", map[string]string{"type": "transient", "dt": "0.01", "steps": "50"})
+	set(t, tree, "output", map[string]string{"results_every": "10"})
 	model, r := solve(t, m, tree)
 	if s := fmt.Sprint(model["output"]); s != "map[fields:[0.1 0.2 0.3 0.4 0.5]]" {
 		t.Errorf("output %s", s)

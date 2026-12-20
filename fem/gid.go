@@ -25,7 +25,7 @@ import (
 // temperature or the potential, and the stresses, the strains and the other values of the continuum averaged at the
 // nodes (as in Result.Nodes). On the bars their forces along them, at Stations + 1 points equally spaced, ends included
 // (the jumps of a point load are taken on the side of the end); on the shells their forces and moments per unit length
-// and the stresses of their faces, at their corners and averaged at the nodes, in the local axes of each element. The names are those that
+// and the stresses of their faces (with their von Mises stress, Shells//Von_Mises_Top and _Bottom), at their corners and averaged at the nodes, in the local axes of each element. The names are those that
 // results.ProcessGiDFiles knows: Displacements, Rotations, Reactions, M_Reactions, Beams//Axial_Force…, Shells//…,
 // Solids//Stresses, and the von Mises stress (Solids//Von_Mises, or Von_Mises in 2D), which GiD does not calculate.
 //
@@ -44,7 +44,17 @@ func WriteGiD(m *Model, r *Result, msh, res io.Writer) error {
 // from (the preprocess of GiD), nodes[i] of node i and elements[k] of element k. Nodes or elements past those given
 // (none: nil) are numbered after the largest given.
 func WriteGiDNumbered(m *Model, r *Result, msh, res io.Writer, nodes, elements []int) error {
-	g := &gidWriter{m: m, r: r, nodeIDs: nodes, elemIDs: elements}
+	return writeGiD(m, r, msh, res, GiDOptions{Nodes: nodes, Elements: elements})
+}
+
+func writeGiD(m *Model, r *Result, msh, res io.Writer, o GiDOptions) error {
+	nodes, elements := o.Nodes, o.Elements
+	for _, name := range o.Without {
+		if !slices.Contains(GiDResults, name) {
+			return fmt.Errorf("the result %q is not one of %s", name, strings.Join(GiDResults, ", "))
+		}
+	}
+	g := &gidWriter{m: m, r: r, nodeIDs: nodes, elemIDs: elements, every: o.Every, without: o.Without}
 	if len(nodes) > len(m.Nodes) || len(elements) > len(m.elems) {
 		return fmt.Errorf("%d numbers of nodes and %d of elements for a model of %d nodes and %d elements", len(nodes), len(elements), len(m.Nodes), len(m.elems))
 	}
@@ -63,7 +73,8 @@ func WriteGiDNumbered(m *Model, r *Result, msh, res io.Writer, nodes, elements [
 	if err := bm.Flush(); err != nil {
 		return err
 	}
-	br := bufio.NewWriter(res)
+	g.gate = &gidGate{w: res}
+	br := bufio.NewWriter(g.gate)
 	g.results(br)
 	return br.Flush()
 }
@@ -77,6 +88,9 @@ type gidWriter struct {
 	shells           bool
 	membranes        bool
 	stations         int
+	every            int      // one of every so many load steps
+	without          []string // the results left out
+	gate             *gidGate
 }
 
 // gidState is what is written of one step.
@@ -189,7 +203,7 @@ func (g *gidWriter) states() []gidState {
 	}
 	if len(r.LoadSteps) > 0 { // a nonlinear static analysis: each load step, by its load factor
 		var out []gidState
-		for _, s := range r.LoadSteps {
+		for _, s := range everyOf(r.LoadSteps, g.every) {
 			out = append(out, gidState{analysis: "Static", step: s.Load, nodes: s.Nodes, reactions: s.Reactions, elements: s.Elements, shells: s.Shells, membranes: s.Membranes})
 		}
 		return out
@@ -228,7 +242,9 @@ func (g *gidWriter) results(w *bufio.Writer) {
 	for _, s := range states {
 		g.state(w, s)
 	}
-	g.localAxes(w)
+	if !slices.Contains(g.without, "localAxes") {
+		g.localAxes(w)
+	}
 }
 
 // localAxes writes the local axes of the elements that have them, as GiD draws them (x red, y green, z blue).
@@ -306,6 +322,10 @@ func gidEuler(axes [3]vec3) (a, b, c float64) {
 
 func (g *gidWriter) state(w *bufio.Writer, s gidState) {
 	header := func(name, kind, location string, components ...string) {
+		if !g.wants(name) { // what comes until its end is not written
+			w.Flush()
+			g.gate.shut = true
+		}
 		fmt.Fprintf(w, "Result %q %q %s %s %s\n", name, s.analysis, gidNumber(s.step), kind, location)
 		if len(components) > 0 {
 			quoted := make([]string, len(components))
@@ -319,7 +339,13 @@ func (g *gidWriter) state(w *bufio.Writer, s gidState) {
 		}
 		w.WriteString("Values\n")
 	}
-	end := func() { w.WriteString("End Values\n") }
+	end := func() {
+		w.WriteString("End Values\n")
+		if g.gate.shut {
+			w.Flush()
+			g.gate.shut = false
+		}
+	}
 	n := len(g.m.Nodes)
 	// three components on the nodes, those without values at 0
 	vector := func(name string, of [3]string, components ...string) bool {
@@ -515,7 +541,7 @@ func gidUnit(name string) string {
 			return "N/m"
 		case "Moments", "M1", "M2":
 			return "N·m/m"
-		case "Stresses_Top", "Stresses_Bottom", "S1_Top", "S2_Top", "S1_Bottom", "S2_Bottom":
+		case "Stresses_Top", "Stresses_Bottom", "S1_Top", "S2_Top", "S1_Bottom", "S2_Bottom", "Von_Mises_Top", "Von_Mises_Bottom":
 			return "Pa"
 		}
 	}
@@ -525,6 +551,9 @@ func gidUnit(name string) string {
 type gidHeader func(name, kind, location string, components ...string)
 
 func (g *gidWriter) scalar(w *bufio.Writer, header gidHeader, end func(), name string, v []float64) {
+	if !g.wants(name) {
+		return
+	}
 	header(name, "Scalar", "OnNodes")
 	for i, x := range v {
 		fmt.Fprintf(w, "%d %s\n", g.node(i), gidNumber(x))
@@ -534,6 +563,9 @@ func (g *gidWriter) scalar(w *bufio.Writer, header gidHeader, end func(), name s
 
 // tensor writes some values of the nodes as a tensor; a column without a name is 0.
 func (g *gidWriter) tensor(w *bufio.Writer, header gidHeader, end func(), name, kind string, nodes map[string][]float64, cols, components []string, scale func(string) float64) {
+	if !g.wants(name) {
+		return
+	}
 	header(name, kind, "OnNodes", components...)
 	for i := range g.m.Nodes {
 		w.WriteString(strconv.Itoa(g.node(i)))
@@ -596,7 +628,7 @@ func (g *gidWriter) reactions(w *bufio.Writer, s gidState, header gidHeader, end
 // barForces writes the forces along the bars at their points.
 func (g *gidWriter) barForces(w *bufio.Writer, s gidState, header gidHeader, end func()) {
 	e := s.elements
-	if e == nil || e.X == nil {
+	if e == nil || e.X == nil || !g.wants("Beams//Axial_Force") {
 		return
 	}
 	// what is only the rounding of the solution (the torsion of a frame loaded symmetrically) is written as 0, so that it
@@ -720,7 +752,7 @@ func (g *gidWriter) shellForces(w *bufio.Writer, s gidState, header gidHeader, e
 		if smooth[0] != nil && smooth[1] != nil && smooth[2] != nil {
 			xx, yy, xy = smooth[0], smooth[1], smooth[2]
 		}
-		if xx == nil || yy == nil || xy == nil {
+		if xx == nil || yy == nil || xy == nil || !g.wants(name) {
 			return
 		}
 		corners := func(value func(k, c int) string) {
@@ -778,8 +810,32 @@ func (g *gidWriter) shellForces(w *bufio.Writer, s gidState, header gidHeader, e
 	}{{"_Top", sh.Top}, {"_Bottom", sh.Bottom}} {
 		if face.s != nil {
 			matrix("Shells//Stresses"+face.name, "S", face.name, face.s.Sxx, face.s.Syy, face.s.Sxy, face.s.smooth[:])
+			g.shellVonMises(w, "Shells//Von_Mises"+face.name, face.s, header, end)
 		}
 	}
+}
+
+// shellVonMises writes the von Mises stress of a face at the corners: that of the stresses averaged at each node, as they
+// are written.
+func (g *gidWriter) shellVonMises(w *bufio.Writer, name string, s *ShellStress, header gidHeader, end func()) {
+	values := s.Smoothed
+	if values == nil {
+		values = s.VonMises
+	}
+	if values == nil || !g.wants(name) {
+		return
+	}
+	header(name, "Scalar", `OnGaussPoints "Shells"`, "Von_Mises")
+	for k, v := range values {
+		if len(v) < 3 {
+			continue
+		}
+		w.WriteString(strconv.Itoa(g.element(k)))
+		for _, x := range v[:3] {
+			w.WriteString(" " + gidNumber(x) + "\n")
+		}
+	}
+	end()
 }
 
 // membraneForces writes the principal forces per width of the membranes and their state, at their centre.

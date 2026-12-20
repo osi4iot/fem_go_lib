@@ -34,7 +34,7 @@ proc femgo::post::Catalog { } {
     set t \u03c4 ;# tau
     set e \u03b5 ;# epsilon
     set g \u03b3 ;# gamma
-    return [list \
+    set list [list \
         [list Displacements "Total |u|" Displacements |Displacements| contour] \
         [list Displacements ux Displacements X-Displ contour] \
         [list Displacements uy Displacements Y-Displ contour] \
@@ -105,11 +105,13 @@ proc femgo::post::Catalog { } {
         [list "Shells//Shear forces" Qx' Shells//Shear Qx' contour] \
         [list "Shells//Shear forces" Qy' Shells//Shear Qy' contour] \
         [list "Shells//Shear forces" |Q| Shells//Shear |Shear| contour] \
+        [list "Shells//Stresses, top face" "Von Mises" Shells//Von_Mises_Top "" contour] \
         [list "Shells//Stresses, top face" ${s}x' Shells//Stresses_Top {Sx' Sxx} contour] \
         [list "Shells//Stresses, top face" ${s}y' Shells//Stresses_Top {Sy' Syy} contour] \
         [list "Shells//Stresses, top face" ${t}xy' Shells//Stresses_Top {Txy' Sxy} contour] \
         [list "Shells//Stresses, top face" ${s}1 Shells//S1_Top "" contour] \
         [list "Shells//Stresses, top face" ${s}2 Shells//S2_Top "" contour] \
+        [list "Shells//Stresses, bottom face" "Von Mises" Shells//Von_Mises_Bottom "" contour] \
         [list "Shells//Stresses, bottom face" ${s}x' Shells//Stresses_Bottom {Sx' Sxx} contour] \
         [list "Shells//Stresses, bottom face" ${s}y' Shells//Stresses_Bottom {Sy' Syy} contour] \
         [list "Shells//Stresses, bottom face" ${t}xy' Shells//Stresses_Bottom {Txy' Sxy} contour] \
@@ -154,6 +156,31 @@ proc femgo::post::Catalog { } {
         [list "2D continuum//Strains" ${e}1 Eps_1 "" contour] \
         [list "2D continuum//Strains" ${e}2 Eps_2 "" contour] \
     ]
+    if { ![Revolution] } {
+        return $list
+    }
+    # a body of revolution: x is the radius, y the axis and z the hoop direction
+    set th \u03b8 ;# theta
+    set names [dict create ux "ux (radial)" uy "uy (axial)" \
+        ${s}x "${s}r (radial)" ${s}y "${s}y (axial)" ${s}z "${s}$th (hoop)" ${t}xy ${t}ry ${s}1 "${s}1 (in the section)" ${s}2 "${s}2 (in the section)" \
+        ${e}xx "${e}r (radial)" ${e}yy "${e}y (axial)" ${e}zz "${e}$th (hoop)" ${g}xy ${g}ry ${e}1 "${e}1 (in the section)" ${e}2 "${e}2 (in the section)"]
+    set out [list]
+    foreach entry $list {
+        lassign $entry group label
+        if { $group eq "Displacements" || [string match "2D continuum//*" $group] } {
+            if { [dict exists $names $label] } {
+                lset entry 1 [dict get $names $label]
+            }
+            lset entry 0 [string map {"2D continuum" "Revolution solids"} $group]
+        }
+        lappend out $entry
+    }
+    return $out
+}
+
+# Revolution tells whether the project is of a body of revolution.
+proc femgo::post::Revolution { } {
+    return [expr { ![catch { femgo::Value general dimension } dimension] && $dimension eq "revolution" }]
 }
 
 # Analyses are the analyses of the results loaded (the local axes, the same in all of them, are in one of their own that is
@@ -249,8 +276,8 @@ proc femgo::post::Kin { result } {
         Beams//Torsion - Beams//Y'_Moments - Beams//Z'_Moments { return bar-moments }
         Shells//Axial_Force - Shells//Shear - Shells//N1 - Shells//N2 { return shell-forces }
         Shells//Moments - Shells//M1 - Shells//M2 { return shell-moments }
-        Shells//Stresses_Top - Shells//S1_Top - Shells//S2_Top { return shell-top }
-        Shells//Stresses_Bottom - Shells//S1_Bottom - Shells//S2_Bottom { return shell-bottom }
+        Shells//Stresses_Top - Shells//S1_Top - Shells//S2_Top - Shells//Von_Mises_Top { return shell-top }
+        Shells//Stresses_Bottom - Shells//S1_Bottom - Shells//S2_Bottom - Shells//Von_Mises_Bottom { return shell-bottom }
         Membranes//N1 - Membranes//N2 { return membrane-forces }
         Vx - Vy - Vz { return velocities }
         Ax - Ay - Az { return accelerations }

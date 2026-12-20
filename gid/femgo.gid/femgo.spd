@@ -11,16 +11,19 @@
       <dependencies value="thermal" node="../../container[@n='analysis']/value[@n='type']" att1="v" v1="static"/>
       <dependencies value="thermomechanical" node="../../container[@n='analysis']/value[@n='type']" att1="v" v1="thermomechanical"/>
     </value>
-    <value n="dimension" actualize_tree="1" pn="Model" v="3D" values="3D,2D" help="2D: drawn in the plane XY (z = 0): 2D frames and trusses, and the 2D continuum. 3D: frames, trusses, shells and solids. Changing it puts the gravity downwards again: −Y in 2D, −Z in 3D.">
+    <value n="dimension" actualize_tree="1" pn="Model" v="3D" values="3D,2D,revolution" dict="3D,3D,2D,2D,revolution,Revolution solids" help="3D: frames, trusses, shells and solids. 2D: drawn in the plane XY (z = 0): 2D frames and trusses, and the 2D continuum. Revolution solids: half the section of a body that turns about the axis Y, drawn in the plane XY with x ≥ 0 (x is the radius). Changing it puts the gravity downwards again: −Y in 2D and revolution, −Z in 3D.">
       <dependencies node="../value[@n='planeType' or @n='gravity_nz']"/>
       <dependencies value="2D" node="../value[@n='gravity_ny']" att1="v" v1="-1"/>
+      <dependencies value="revolution" node="../value[@n='gravity_ny']" att1="v" v1="-1"/>
       <dependencies value="2D" node="../value[@n='gravity_nz']" att1="v" v1="0"/>
+      <dependencies value="revolution" node="../value[@n='gravity_nz']" att1="v" v1="0"/>
       <dependencies value="2D" node="../value[@n='gravity_nx']" att1="v" v1="0"/>
+      <dependencies value="revolution" node="../value[@n='gravity_nx']" att1="v" v1="0"/>
       <dependencies value="3D" node="../value[@n='gravity_ny']" att1="v" v1="0"/>
       <dependencies value="3D" node="../value[@n='gravity_nz']" att1="v" v1="-1"/>
       <dependencies value="3D" node="../value[@n='gravity_nx']" att1="v" v1="0"/>
     </value>
-    <value n="planeType" state="[femgo::Show %W {dimension=2D}]" actualize_tree="1" pn="2D continuum" v="planeStress" values="planeStress,planeStrain,axisymmetric" help="Of the 2D continuum: plane stress (a plate of thickness t), plane strain (per unit thickness) or a body of revolution about Y."/>
+    <value n="planeType" state="[femgo::Show %W {dimension=2D}]" actualize_tree="1" pn="2D continuum" v="planeStress" values="planeStress,planeStrain" help="Of the 2D continuum: plane stress (a plate of thickness t) or plane strain (per unit thickness)."/>
     <value n="gravity" state="[femgo::Show %W {mechanics}]" pn="Gravity g (m/s²)" v="9.81" help="Of the loads Self weight: without them nothing weighs."/>
     <value n="gravity_nx" state="[femgo::Show %W {mechanics}]" pn="Gravity nx" v="0" help="The direction in which the gravity acts, in global axes (its length does not matter): 0, 0, −1 in 3D and 0, −1 in 2D."/>
     <value n="gravity_ny" state="[femgo::Show %W {mechanics}]" pn="Gravity ny" v="0"/>
@@ -28,7 +31,7 @@
   </container>
 
   <container n="properties" pn="Properties" help="What each part of the model is. The elements of a group given twice take the last.">
-    <condition n="bars" pn="Bars" ov="line" ovm="element" help="Frames (with bending), trusses (only axial force) or cables (only tension). Mesh each line with one element: femgo divides the frames inside (Analysis - Frame divisions).">
+    <condition n="bars" state="[femgo::Show %W {dimension=2D|3D}]" pn="Bars" ov="line" ovm="element" help="Frames (with bending), trusses (only axial force) or cables (only tension). Mesh each line with one element: femgo divides the frames inside (Analysis - Frame divisions).">
       <value n="type" state="[femgo::Show %W {mechanics}]" actualize_tree="1" pn="Type" v="frame" values="frame,truss,cable" help="cable: it only pulls and goes slack; in 3D, with Analysis - Geometry nonlinear.">
         <dependencies node="../value[@n='prestress' or @n='axes' or @n='orientation' or @n='release_start' or @n='kz_start' or @n='ky_start' or @n='kx_start' or @n='release_end' or @n='kz_end' or @n='ky_end' or @n='kx_end' or @n='plasticHinges' or @n='Mpz' or @n='Mpy' or @n='hinge_hardening' or @n='capacity' or @n='divisions' or @n='only']"/>
       </value>
@@ -85,7 +88,10 @@
     </condition>
     <condition n="plane" state="[femgo::Show %W {dimension=2D}]" pn="2D continuum" ov="surface" ovm="element" help="Surfaces of a 2D model: triangles or quadrilaterals, linear or quadratic.">
       <value n="material" pn="Material" v="Steel" values="[femgo::Names material]" editable="0"/>
-      <value n="thickness" state="[femgo::Show %W {planeType=planeStress|planeStrain}]" pn="Thickness" v="1" help="Plane stress: the thickness of the plate."/>
+      <value n="thickness" pn="Thickness" v="1" help="Plane stress: the thickness of the plate."/>
+    </condition>
+    <condition n="revolution" state="[femgo::Show %W {dimension=revolution}]" pn="Revolution solids" ov="surface" ovm="element" help="Surfaces of the section of the body, in the plane XY with x ≥ 0: x is the radius and Y the axis. Triangles or quadrilaterals, linear or quadratic. Forces at points, reactions and springs are those of the whole turn (N); pressures are per unit area. The points on the axis hold their radial displacement by themselves.">
+      <value n="material" pn="Material" v="Steel" values="[femgo::Names material]" editable="0"/>
     </condition>
     <condition n="solids" state="[femgo::Show %W {dimension=3D}]" pn="Solids" ov="volume" ovm="element" help="Volumes of a 3D model: tetrahedra (linear or quadratic), hexahedra, prisms or pyramids.">
       <value n="material" pn="Material" v="Steel" values="[femgo::Names material]" editable="0"/>
@@ -242,8 +248,8 @@
       <value n="rx" state="[femgo::Show %W {dimension=3D}]" pn="rx (rad)" v="0"/>
       <value n="fix_ry" state="[femgo::Show %W {dimension=3D}]" pn="Hold ry" v="0" values="1,0" dict="1,Yes,0,No"/>
       <value n="ry" state="[femgo::Show %W {dimension=3D}]" pn="ry (rad)" v="0"/>
-      <value n="fix_rz" pn="Hold rz" v="0" values="1,0" dict="1,Yes,0,No"/>
-      <value n="rz" pn="rz (rad)" v="0"/>
+      <value n="fix_rz" state="[femgo::Show %W {dimension=2D|3D}]" pn="Hold rz" v="0" values="1,0" dict="1,Yes,0,No"/>
+      <value n="rz" state="[femgo::Show %W {dimension=2D|3D}]" pn="rz (rad)" v="0"/>
       <value n="axes" actualize_tree="1" pn="Axes" v="global" values="[femgo::AxesOf]" help="Those of the displacements held; those that are not global hold only at 0. global: X, Y, Z. angle: turned about Z by an angle. vectors (3D): any, by their x and y. For a support on a slope, say: it slides along it and is held across it.">
         <dependencies node="../value[@n='angle' or @n='axis_x' or @n='axis_y']"/>
       </value>
@@ -252,30 +258,33 @@
       <value n="axis_y" state="[femgo::Show %W {dimension=3D .axes=vectors}]" pn="Local y (x,y,z)" v="0,1,0" help="A vector in global axes (its part perpendicular to the local x counts); the local z is x × y."/>
     </condition>
     <condition n="springs" state="[femgo::Show %W {mechanics}]" pn="Elastic constraints" ov="point,line,surface" ovm="node,element,element" help="Elastic supports: springs at points (N/m); a wall or a beam on the ground, per metre of line (N/m²: the modulus of the ground times the width); a slab on the ground, per m² of surface (N/m³: its modulus of subgrade reaction, 50e6 = 50 MN/m³). Along lines and surfaces they do not depend on the mesh; mesh again after giving them. They work both ways, unless they only push.">
-      <dependencies node="value[@n='kux' or @n='kuy' or @n='krz']" att1="state" v1="[femgo::Show %W {ov=point}]"/>
+      <dependencies node="value[@n='kux' or @n='kuy']" att1="state" v1="[femgo::Show %W {ov=point}]"/>
+      <dependencies node="value[@n='krz']" att1="state" v1="[femgo::Show %W {ov=point dimension=2D|3D}]"/>
       <dependencies node="value[@n='kuz' or @n='krx' or @n='kry']" att1="state" v1="[femgo::Show %W {ov=point dimension=3D}]"/>
-      <dependencies node="value[@n='line_kux' or @n='line_kuy' or @n='line_krz']" att1="state" v1="[femgo::Show %W {ov=line}]"/>
+      <dependencies node="value[@n='line_kux' or @n='line_kuy']" att1="state" v1="[femgo::Show %W {ov=line}]"/>
+      <dependencies node="value[@n='line_krz']" att1="state" v1="[femgo::Show %W {ov=line dimension=2D|3D}]"/>
       <dependencies node="value[@n='line_kuz' or @n='line_krx' or @n='line_kry']" att1="state" v1="[femgo::Show %W {ov=line dimension=3D}]"/>
-      <dependencies node="value[@n='surface_kux' or @n='surface_kuy' or @n='surface_krz']" att1="state" v1="[femgo::Show %W {ov=surface}]"/>
+      <dependencies node="value[@n='surface_kux' or @n='surface_kuy']" att1="state" v1="[femgo::Show %W {ov=surface}]"/>
+      <dependencies node="value[@n='surface_krz']" att1="state" v1="[femgo::Show %W {ov=surface dimension=2D|3D}]"/>
       <dependencies node="value[@n='surface_kuz' or @n='surface_krx' or @n='surface_kry']" att1="state" v1="[femgo::Show %W {ov=surface dimension=3D}]"/>
       <value n="kux" state="[femgo::Show %W {ov=point}]" pn="k ux (N/m)" v="0"/>
       <value n="kuy" state="[femgo::Show %W {ov=point}]" pn="k uy (N/m)" v="0"/>
       <value n="kuz" state="[femgo::Show %W {ov=point dimension=3D}]" pn="k uz (N/m)" v="0"/>
       <value n="krx" state="[femgo::Show %W {ov=point dimension=3D}]" pn="k rx (N·m/rad)" v="0"/>
       <value n="kry" state="[femgo::Show %W {ov=point dimension=3D}]" pn="k ry (N·m/rad)" v="0"/>
-      <value n="krz" state="[femgo::Show %W {ov=point}]" pn="k rz (N·m/rad)" v="0"/>
+      <value n="krz" state="[femgo::Show %W {ov=point dimension=2D|3D}]" pn="k rz (N·m/rad)" v="0"/>
       <value n="line_kux" state="[femgo::Show %W {ov=line}]" pn="k ux (N/m²)" v="0"/>
       <value n="line_kuy" state="[femgo::Show %W {ov=line}]" pn="k uy (N/m²)" v="0"/>
       <value n="line_kuz" state="[femgo::Show %W {ov=line dimension=3D}]" pn="k uz (N/m²)" v="0"/>
       <value n="line_krx" state="[femgo::Show %W {ov=line dimension=3D}]" pn="k rx (N·m/rad per m)" v="0"/>
       <value n="line_kry" state="[femgo::Show %W {ov=line dimension=3D}]" pn="k ry (N·m/rad per m)" v="0"/>
-      <value n="line_krz" state="[femgo::Show %W {ov=line}]" pn="k rz (N·m/rad per m)" v="0"/>
+      <value n="line_krz" state="[femgo::Show %W {ov=line dimension=2D|3D}]" pn="k rz (N·m/rad per m)" v="0"/>
       <value n="surface_kux" state="[femgo::Show %W {ov=surface}]" pn="k ux (N/m³)" v="0"/>
       <value n="surface_kuy" state="[femgo::Show %W {ov=surface}]" pn="k uy (N/m³)" v="0"/>
       <value n="surface_kuz" state="[femgo::Show %W {ov=surface dimension=3D}]" pn="k uz (N/m³)" v="0"/>
       <value n="surface_krx" state="[femgo::Show %W {ov=surface dimension=3D}]" pn="k rx (N·m/rad per m²)" v="0"/>
       <value n="surface_kry" state="[femgo::Show %W {ov=surface dimension=3D}]" pn="k ry (N·m/rad per m²)" v="0"/>
-      <value n="surface_krz" state="[femgo::Show %W {ov=surface}]" pn="k rz (N·m/rad per m²)" v="0"/>
+      <value n="surface_krz" state="[femgo::Show %W {ov=surface dimension=2D|3D}]" pn="k rz (N·m/rad per m²)" v="0"/>
       <value n="pushes" state="[femgo::Show %W {.axes=global}]" pn="Only pushes" v="no" values="[femgo::PushesOf]" help="no: it works both ways, it also pulls. Else the ground only pushes the structure, towards this axis, and the structure comes off where it would be pulled: +Z for a slab on the ground. The stiffnesses along the other axes work both ways. In static and buckling analyses (the others take it both ways), not with plasticity; it takes several solutions, one after another, until it is known where it pushes."/>
       <value n="axes" actualize_tree="1" pn="Axes" v="global" values="[femgo::AxesOf]" help="Those of the springs. global: X, Y, Z. angle: turned about Z by an angle. vectors (3D): any, by their x and y. For a support on a slope, say: it slides along it and is held across it.">
         <dependencies node="../value[@n='pushes' or @n='angle' or @n='axis_x' or @n='axis_y']"/>
@@ -308,13 +317,13 @@
       <value n="fz" state="[femgo::Show %W {dimension=3D}]" pn="Fz (N)" v="0"/>
       <value n="mx" state="[femgo::Show %W {dimension=3D}]" pn="Mx (N·m)" v="0"/>
       <value n="my" state="[femgo::Show %W {dimension=3D}]" pn="My (N·m)" v="0"/>
-      <value n="mz" pn="Mz (N·m)" v="0"/>
+      <value n="mz" state="[femgo::Show %W {dimension=2D|3D}]" pn="Mz (N·m)" v="0"/>
       <value n="case" state="[femgo::Show %W {type=static|buckling}]" pn="Load case" v=""/>
       <value n="function" state="[femgo::Show %W {type=transient|thermalTransient|thermomechanical}]" pn="Time function" v=""/>
       <value n="follower" state="[femgo::Show %W {geometry=nonlinear type=static|transient}]" pn="Follower" v="0" values="1,0" dict="1,Yes,0,No" help="It turns with the node (geometry nonlinear)."/>
       <value n="fixed" state="[femgo::Show %W {type=buckling or type=static geometry=nonlinear or type=static plastic}]" pn="Constant load" v="0" values="1,0" dict="1,Yes,0,No" help="It acts whole from the start (the weight, say), and the load factor multiplies only the others: in the load steps of a nonlinear static analysis, and in the critical load of a buckling one."/>
     </condition>
-    <condition n="bar_loads" state="[femgo::Show %W {mechanics}]" pn="Bar loads" ov="line" ovm="element" help="Force per unit length of the bars (N/m). On trusses and cables it goes to their nodes: mesh a cable with several elements, so that it takes its shape.">
+    <condition n="bar_loads" state="[femgo::Show %W {mechanics dimension=2D|3D}]" pn="Bar loads" ov="line" ovm="element" help="Force per unit length of the bars (N/m). On trusses and cables it goes to their nodes: mesh a cable with several elements, so that it takes its shape.">
       <value n="qx" pn="qx (N/m)" v="0"/>
       <value n="qy" pn="qy (N/m)" v="0"/>
       <value n="qz" state="[femgo::Show %W {dimension=3D}]" pn="qz (N/m)" v="0"/>
@@ -365,6 +374,11 @@
       <value n="dTy" pn="ΔTy (°C)" v="0"/>
       <value n="dTz" state="[femgo::Show %W {dimension=3D}]" pn="ΔTz (°C)" v="0"/>
       <value n="case" state="[femgo::Show %W {type=static|buckling}]" pn="Load case" v=""/>
+    </condition>
+    <condition n="rotation" state="[femgo::Show %W {problem=structural type=static dimension=revolution}]" pn="Rotation about the axis" ov="surface" ovm="element" help="The centrifugal force of a body that turns about its axis Y at a constant speed (a disc, a flywheel, a rotor): ρ·ω²·r, outwards, from the density of its materials. Give it all the parts that turn.">
+      <value n="rpm" pn="Speed (rpm)" v="0" help="Turns per minute: ω = 2π·rpm/60. The force grows with its square; the sense does not matter."/>
+      <value n="case" state="[femgo::Show %W {type=static|buckling}]" pn="Load case" v=""/>
+      <value n="fixed" state="[femgo::Show %W {type=static geometry=nonlinear or type=static plastic}]" pn="Constant load" v="0" values="1,0" dict="1,Yes,0,No" help="It acts whole from the start, and the load factor multiplies only the others, in the load steps of a nonlinear static analysis."/>
     </condition>
     <condition n="self_weight" state="[femgo::Show %W {mechanics}]" pn="Self weight" ov="line,surface,volume" ovm="element" help="The weight of the elements of the group, from the density of their materials and the gravity given in Problem (g and its direction). That of Masses is in it when all the elements of the model have self weight (those on bars, when the bars have it).">
       <value n="case" state="[femgo::Show %W {type=static|buckling}]" pn="Load case" v=""/>
@@ -451,7 +465,7 @@
 
   <container n="analysis" pn="Analysis">
     <value n="type" actualize_tree="1" pn="Type" v="static" values="[femgo::Analyses]">
-      <dependencies node="../value[@n='geometry' or @n='increments' or @n='control' or @n='collapse' or @n='maxIterations' or @n='tolerance' or @n='modes' or @n='mass' or @n='dt' or @n='steps' or @n='results_every' or @n='method' or @n='damping' or @n='ratio' or @n='f1' or @n='xi1' or @n='f2' or @n='xi2' or @n='T0' or @n='Tref' or @n='theta' or @n='mechanics' or @n='combination']"/>
+      <dependencies node="../value[@n='geometry' or @n='increments' or @n='control' or @n='collapse' or @n='maxIterations' or @n='tolerance' or @n='modes' or @n='mass' or @n='dt' or @n='steps' or @n='method' or @n='damping' or @n='ratio' or @n='f1' or @n='xi1' or @n='f2' or @n='xi2' or @n='T0' or @n='Tref' or @n='theta' or @n='mechanics' or @n='combination']"/>
     </value>
     <value n="geometry" state="[femgo::Show %W {problem=structural type=static|transient}]" actualize_tree="1" pn="Geometry" v="linear" values="linear,nonlinear" help="nonlinear: large displacements and rotations (static and transient).">
       <dependencies node="../value[@n='increments' or @n='control' or @n='maxIterations' or @n='tolerance']"/>
@@ -463,11 +477,10 @@
     <value n="tolerance" state="[femgo::Show %W {problem=structural type=static|transient geometry=nonlinear or problem=structural type=static plastic}]" pn="Tolerance" v="" help="The largest force out of balance over the largest force. Empty: 1e-8."/>
     <value n="modes" state="[femgo::Show %W {type=modal|buckling or type=transient method=modal}]" pn="Modes" v="6" help="Modal, buckling, transient by modes."/>
     <value n="mass" state="[femgo::Show %W {type=modal|transient}]" pn="Mass" v="consistent" values="consistent,lumped"/>
-    <value n="frameDivisions" state="[femgo::Show %W {problem=structural}]" pn="Frame divisions" v="4"/>
-    <value n="shearDeformation" state="[femgo::Show %W {problem=structural}]" pn="Shear deformation" v="0" values="1,0" dict="1,Yes,0,No" help="Timoshenko frames and thick shells."/>
+    <value n="frameDivisions" state="[femgo::Show %W {problem=structural dimension=2D|3D}]" pn="Frame divisions" v="4"/>
+    <value n="shearDeformation" state="[femgo::Show %W {problem=structural dimension=2D|3D}]" pn="Shear deformation" v="0" values="1,0" dict="1,Yes,0,No" help="Timoshenko frames and thick shells."/>
     <value n="dt" state="[femgo::Show %W {type=transient|thermalTransient|thermomechanical}]" pn="Time step (s)" v="0.01"/>
     <value n="steps" state="[femgo::Show %W {type=transient|thermalTransient|thermomechanical}]" pn="Steps" v="100"/>
-    <value n="results_every" state="[femgo::Show %W {type=transient|thermalTransient|thermomechanical}]" pn="Results every (steps)" v="0" help="The states of the postprocess: every so many steps (0: twenty states)."/>
     <value n="method" state="[femgo::Show %W {type=transient}]" actualize_tree="1" pn="Method" v="direct" values="direct,modal" help="Transient: direct integration or by modes.">
       <dependencies node="../value[@n='modes']"/>
     </value>
@@ -484,7 +497,37 @@
     <value n="theta" state="[femgo::Show %W {type=thermalTransient|thermomechanical}]" pn="θ" v="1" help="Thermal transient: 1 backward Euler, 0.5 Crank–Nicolson."/>
     <value n="mechanics" state="[femgo::Show %W {type=thermomechanical}]" pn="Structure" v="quasiStatic" values="quasiStatic,dynamic" help="Thermomechanical."/>
     <value n="combination" state="[femgo::Show %W {problem=structural type=static}]" pn="Combination shown" v="" help="Static with combinations: the one whose fields are written (empty: the first)."/>
-    <value n="solver" pn="Solver" v="auto" values="auto,skyline,mumps,iterative" help="auto: femgo chooses. mumps and iterative (large 3D solids, static) need a femgo built with them, which those of the releases are not."/>
+    <value n="solver" pn="Solver" v="auto" values="auto,skyline,mumps,iterative" help="auto: femgo chooses. mumps and iterative (large 3D solids, static) need a femgo built with them: that of the Linux zips, or in macOS the one that solvers/install-solvers.command makes."/>
+  </container>
+
+  <container n="output" state="[femgo::Show %W {type=static|transient|thermalTransient|thermomechanical}]" pn="Output results" help="What the postprocess has: fewer results and steps make smaller files, written and read sooner. The displacements and the temperatures are always there.">
+    <value n="results_every" state="[femgo::Show %W {problem=structural type=static geometry=nonlinear or problem=structural type=static plastic or type=transient|thermalTransient|thermomechanical}]" pn="Results every (steps)" v="0" help="One of every so many steps, and always the last. 0: all the load steps of a static analysis, or twenty states of one in time."/>
+    <container n="out_general" state="[femgo::Show %W {mechanics}]" pn="General">
+      <value n="out_rotations" state="[femgo::Show %W {mechanics dimension=2D|3D}]" pn="Rotations" v="1" values="1,0" dict="1,Yes,0,No"/>
+      <value n="out_reactions" state="[femgo::Show %W {mechanics}]" pn="Reactions" v="1" values="1,0" dict="1,Yes,0,No" help="Of the supports and of the elastic constraints."/>
+      <value n="out_velocities" state="[femgo::Show %W {type=transient|thermomechanical}]" pn="Velocities and accelerations" v="1" values="1,0" dict="1,Yes,0,No"/>
+      <value n="out_contact" state="[femgo::Show %W {mechanics}]" pn="Contact" v="1" values="1,0" dict="1,Yes,0,No" help="The pressure and the wear, where there is contact."/>
+      <value n="out_plasticStrain" state="[femgo::Show %W {plastic}]" pn="Plastic strain" v="1" values="1,0" dict="1,Yes,0,No"/>
+      <value n="out_localAxes" state="[femgo::Show %W {mechanics dimension=3D}]" pn="Local axes" v="1" values="1,0" dict="1,Yes,0,No"/>
+    </container>
+    <container n="out_bars" state="[femgo::Show %W {mechanics dimension=2D|3D}]" pn="Bars">
+      <value n="out_barForces" state="[femgo::Show %W {mechanics dimension=2D|3D}]" pn="Forces and moments" v="1" values="1,0" dict="1,Yes,0,No" help="N, Q, T and M along the bars, and their diagrams."/>
+    </container>
+    <container n="out_shells" state="[femgo::Show %W {mechanics dimension=3D}]" pn="Shells">
+      <value n="out_shellForces" state="[femgo::Show %W {mechanics dimension=3D}]" pn="Membrane forces" v="1" values="1,0" dict="1,Yes,0,No"/>
+      <value n="out_shellMoments" state="[femgo::Show %W {mechanics dimension=3D}]" pn="Moments" v="1" values="1,0" dict="1,Yes,0,No"/>
+      <value n="out_shellShear" state="[femgo::Show %W {mechanics dimension=3D}]" pn="Shear forces" v="1" values="1,0" dict="1,Yes,0,No"/>
+      <value n="out_shellStresses" state="[femgo::Show %W {mechanics dimension=3D}]" pn="Stresses" v="1" values="1,0" dict="1,Yes,0,No" help="Of the top and bottom faces, with their principal values."/>
+      <value n="out_shellVonMises" state="[femgo::Show %W {mechanics dimension=3D}]" pn="Von Mises" v="1" values="1,0" dict="1,Yes,0,No" help="Of the top and bottom faces."/>
+    </container>
+    <container n="out_membranes_of" state="[femgo::Show %W {problem=structural dimension=3D}]" pn="Membranes">
+      <value n="out_membranes" state="[femgo::Show %W {problem=structural dimension=3D}]" pn="Forces and state" v="1" values="1,0" dict="1,Yes,0,No"/>
+    </container>
+    <container n="out_solids" state="[femgo::Show %W {mechanics}]" pn="Solids and 2D continuum">
+      <value n="out_stresses" state="[femgo::Show %W {mechanics}]" pn="Stresses" v="1" values="1,0" dict="1,Yes,0,No"/>
+      <value n="out_vonMises" state="[femgo::Show %W {mechanics}]" pn="Von Mises" v="1" values="1,0" dict="1,Yes,0,No"/>
+      <value n="out_strains" state="[femgo::Show %W {mechanics}]" pn="Strains" v="1" values="1,0" dict="1,Yes,0,No"/>
+    </container>
   </container>
 
   <container n="run" pn="Calculation">

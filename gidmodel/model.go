@@ -33,6 +33,10 @@ type Run struct {
 	MaxMemoryMB int     // 0: 80 % of the memory available
 	TimeoutMin  float64 // 0: no limit
 	ResultsSet  bool    // also the set of results of OSI4IOT (results.zip)
+	// what the postprocess has (Output results): one of every so many load steps (0: all) and the results left out, by
+	// the names of fem.GiDResults
+	Every   int
+	Without []string
 	// the numbers in GiD of the nodes and the elements of the model, in its order: for the postprocess
 	NodeIDs, ElementIDs []int
 }
@@ -44,17 +48,18 @@ func (e modelError) Error() string { return e.msg }
 func fail(format string, a ...any) { panic(modelError{fmt.Sprintf(format, a...)}) }
 
 type builder struct {
-	mesh     *Mesh
-	tree     *Node
-	model    map[string]any
-	warnings []string
-	dim      int
-	problem  string
-	kind     string // of the analysis
-	large    bool   // geometry nonlinear (static or transient)
-	tensile  bool   // it has cables or membranes
-	plastic  bool   // it has plastic hinges or plasticity, which the static analysis follows by steps
-	moved    bool   // a support has a displacement given
+	mesh       *Mesh
+	tree       *Node
+	model      map[string]any
+	warnings   []string
+	dim        int
+	problem    string
+	kind       string // of the analysis
+	revolution bool   // a body of revolution: the section in the plane xy
+	large      bool   // geometry nonlinear (static or transient)
+	tensile    bool   // it has cables or membranes
+	plastic    bool   // it has plastic hinges or plasticity, which the static analysis follows by steps
+	moved      bool   // a support has a displacement given
 	// the nodes and the elements of the model, by their numbers in GiD
 	nodeIndex, elemIndex     map[int]int
 	nodeIDs, elemIDs         []int          // the numbers in GiD of the nodes and the elements of the model, in its order
@@ -73,8 +78,12 @@ func (b *builder) build() {
 	general := b.tree.find("container", "general")
 	b.problem = or(general.value("problem"), "structural")
 	b.dim = 3
-	if general.value("dimension") == "2D" {
+	switch general.value("dimension") {
+	case "2D":
 		b.dim = 2
+		b.revolution = general.value("planeType") == "axisymmetric" // of projects before 0.23
+	case "revolution":
+		b.dim, b.revolution = 2, true
 	}
 	b.model["problem"] = b.problem
 	if a := b.tree.find("container", "analysis"); a != nil {
@@ -204,7 +213,7 @@ func (b *builder) group(g *Node) *Group {
 }
 
 // kinds of the properties and the elements of fem they make, by the type of GiD and its nodes
-var propertyKinds = []string{"bars", "shells", "membranes", "plane", "solids"}
+var propertyKinds = []string{"bars", "shells", "membranes", "plane", "revolution", "solids"}
 
 func (b *builder) fem(kind string, g *Node, e Element) string {
 	key := fmt.Sprintf("%s %d", e.Type, len(e.Nodes))
@@ -234,13 +243,16 @@ func (b *builder) fem(kind string, g *Node, e Element) string {
 			fail("the membranes of %s must be triangles of 3 nodes (they are %s): mesh their surfaces with linear triangles", where(g), key)
 		}
 		return "MEMBRANE3"
-	case "plane":
+	case "plane", "revolution":
+		if kind == "revolution" && !b.revolution {
+			fail("%s is in models of revolution: choose Revolution solids in Problem, Model", where(g))
+		}
 		if b.dim != 2 {
 			fail("the 2D continuum (%s) is in 2D models: choose 2D in Problem", where(g))
 		}
 		t := map[string]string{"Triangle 3": "TR03", "Triangle 6": "TR06", "Quadrilateral 4": "QU04", "Quadrilateral 8": "QU08", "Quadrilateral 9": "QU09"}[key]
 		if t == "" {
-			fail("the 2D continuum of %s cannot be of %s", where(g), key)
+			fail("the surfaces of %s cannot be meshed with %s", where(g), key)
 		}
 		return t
 	default:
@@ -287,7 +299,7 @@ func (b *builder) elements(general *Node) {
 		}
 	}
 	if len(of) == 0 {
-		fail("no element has properties: assign Bars, Shells, 2D continuum or Solids to the groups of the model, and mesh it")
+		fail("no element has properties: assign Bars, Shells, 2D continuum, Revolution solids or Solids to the groups of the model, and mesh it")
 	}
 	ids := make([]int, 0, len(of))
 	for id := range of {
@@ -316,6 +328,12 @@ func (b *builder) elements(general *Node) {
 			if p[2] != 0 {
 				fail("node %d is not in the plane z = 0: a 2D model is drawn in the plane XY", n)
 			}
+			if b.revolution && p[0] < 0 {
+				if p[0] < -1e-9*b.span() {
+					fail("node %d has x = %g: a body of revolution turns about the axis Y, and its section is drawn with x ≥ 0", n, p[0])
+				}
+				p[0] = 0
+			}
 			nodes[i] = []float64{p[0], p[1]}
 		} else {
 			nodes[i] = []float64{p[0], p[1], p[2]}
@@ -336,11 +354,25 @@ func (b *builder) elements(general *Node) {
 	b.model["nodes"] = nodes
 	b.model["elements"] = elements
 	b.nodeIDs, b.elemIDs = nodeIDs, ids
-	if b.dim == 2 && b.groups("plane") != nil {
+	switch {
+	case b.revolution:
+		b.model["planeType"] = "axisymmetric"
+	case b.dim == 2 && b.groups("plane") != nil:
 		b.model["planeType"] = or(general.value("planeType"), "planeStress")
 	}
 	b.nodeSets, b.elemSets = map[string][]int{}, map[string][]int{}
 	b.properties(of)
+}
+
+// span is the largest side of the box of the mesh.
+func (b *builder) span() float64 {
+	low, high := [3]float64{math.Inf(1), math.Inf(1), math.Inf(1)}, [3]float64{math.Inf(-1), math.Inf(-1), math.Inf(-1)}
+	for _, p := range b.mesh.Nodes {
+		for c := range 3 {
+			low[c], high[c] = min(low[c], p[c]), max(high[c], p[c])
+		}
+	}
+	return max(high[0]-low[0], high[1]-low[1], high[2]-low[2])
 }
 
 // properties: an entry for each group and type of element, after the materials and the sections.
@@ -419,7 +451,7 @@ func (b *builder) properties(of map[int]assigned) {
 					if thickness <= 0 && kind != "plane" {
 						fail("the %s of %s need a thickness", kind, where(g))
 					}
-					if thickness > 0 {
+					if thickness > 0 && !b.revolution {
 						sec := fmt.Sprintf("t=%g", thickness)
 						sections[sec] = map[string]any{"t": thickness}
 						p["section"] = sec
@@ -638,14 +670,14 @@ func (b *builder) elems(g *Node) string {
 
 var dofs = []string{"ux", "uy", "uz", "rx", "ry", "rz"}
 
-// dofsOf the dimension
+// dofsOf are those of the dimension (and a body of revolution has no rotations).
 func (b *builder) dofsOf(names []string) []string {
 	if b.dim == 3 {
 		return names
 	}
 	var out []string
 	for _, n := range names {
-		if n != "uz" && n != "rx" && n != "ry" && n != "fz" && n != "mx" && n != "my" && n != "qz" && n != "gz" {
+		if n != "uz" && n != "rx" && n != "ry" && n != "fz" && n != "mx" && n != "my" && n != "qz" && n != "gz" && !(b.revolution && (n == "rz" || n == "mz")) {
 			out = append(out, n)
 		}
 	}
@@ -1015,6 +1047,16 @@ func (b *builder) structuralLoads() {
 			b.add(c, g)
 		}
 	}
+	for _, g := range b.groups("rotation") {
+		if !b.revolution || b.problem != "structural" || b.kind != "static" { // as the tree
+			break
+		}
+		if rpm := number(g, "rpm", 0); rpm != 0 {
+			b.add(map[string]any{"spin": rpm * math.Pi / 30, "elements": b.elems(g)}, g)
+		} else {
+			b.warn("the rotation of the group %q has no speed", g.Attrs["n"])
+		}
+	}
 	b.selfWeight(b.masses())
 	if gravity := b.tree.find("container", "gravity"); gravity != nil && flag(gravity, "active") {
 		g := []float64{number(gravity, "gx", 0), number(gravity, "gy", 0), number(gravity, "gz", 0)}[:b.dim]
@@ -1247,13 +1289,16 @@ func (b *builder) analysis() {
 				}
 			}
 		}
-		every := max(1, int(number(a, "results_every", 0)))
-		if number(a, "results_every", 0) <= 0 {
+		every := b.every()
+		if every == 0 {
 			every = max(1, int(steps)/20) // twenty states
 		}
 		var times []float64
 		for k := every; k <= int(steps); k += every {
 			times = append(times, round(float64(k)*dt))
+		}
+		if int(steps)%every != 0 { // and the last
+			times = append(times, round(float64(int(steps))*dt))
 		}
 		b.model["output"] = map[string]any{"fields": times}
 	default:
@@ -1284,12 +1329,36 @@ func round(t float64) float64 {
 	return r
 }
 
-func (b *builder) run() Run {
-	r := b.tree.find("container", "run")
-	if r == nil {
-		return Run{}
+// every is Results every (steps), in Output results, or in Analysis in projects before 0.23; 0: automatic.
+func (b *builder) every() int {
+	for _, container := range []string{"output", "analysis"} {
+		if c := b.tree.find("container", container); c.value("results_every") != "" {
+			return max(0, int(number(c, "results_every", 0)))
+		}
 	}
-	return Run{MaxMemoryMB: int(number(r, "max_memory", 0)), TimeoutMin: number(r, "timeout", 0), ResultsSet: flag(r, "results_set")}
+	return 0
+}
+
+// without are the results that Output results leaves out: its values out_… that are No. Those hidden have nothing to
+// leave out.
+func (b *builder) without() []string {
+	var out []string
+	if c := b.tree.find("container", "output"); c != nil {
+		for _, v := range c.all("value", "") {
+			if name, ok := strings.CutPrefix(v.Attrs["n"], "out_"); ok && v.Attrs["v"] == "0" {
+				out = append(out, name)
+			}
+		}
+	}
+	return out
+}
+
+func (b *builder) run() Run {
+	out := Run{Every: b.every(), Without: b.without()}
+	if r := b.tree.find("container", "run"); r != nil {
+		out.MaxMemoryMB, out.TimeoutMin, out.ResultsSet = int(number(r, "max_memory", 0)), number(r, "timeout", 0), flag(r, "results_set")
+	}
+	return out
 }
 
 // contacts makes the pairs of contact: the groups of Contact surfaces of each pair, by their role, as its slave and

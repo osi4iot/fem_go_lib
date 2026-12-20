@@ -336,7 +336,7 @@ func writeGiD(dir, name string, m *fem.Model, r *fem.Result, num numbers) ([2]st
 		defer f.Close()
 		files[i] = f
 	}
-	if err := fem.WriteGiDNumbered(m, r, files[0], files[1], num.nodes, num.elements); err != nil {
+	if err := fem.WriteGiDWith(m, r, files[0], files[1], fem.GiDOptions{Nodes: num.nodes, Elements: num.elements, Every: num.every, Without: num.without}); err != nil {
 		return names, err
 	}
 	for _, f := range files {

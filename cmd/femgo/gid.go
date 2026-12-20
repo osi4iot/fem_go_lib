@@ -97,7 +97,7 @@ func gidCommand(args []string, stdout, stderr io.Writer) error {
 		return errModel{err}
 	}
 	// the nodes and elements with their numbers in GiD
-	num := numbers{nodes: runOpts.NodeIDs, elements: runOpts.ElementIDs, gid: true}
+	num := numbers{nodes: runOpts.NodeIDs, elements: runOpts.ElementIDs, gid: true, every: runOpts.Every, without: runOpts.Without}
 	if _, err := writeGiD(filepath.Dir(base), filepath.Base(base), m, r, num); err != nil {
 		return fmt.Errorf("the files of GiD could not be written: %w", err)
 	}

@@ -47,7 +47,7 @@ func (b *builder) masses() bool {
 // spread gives what is of a line or a surface (v per unit length or area) to the nodes of its elements, each the share of
 // its shape function. The elements that are bars of the model whose type takes it along its length are given apart.
 func (b *builder) spread(g *Node, kind string, v float64, along func(elemType string) bool) (bars []int, at map[int]float64) {
-	if b.dim == 2 && b.tree.find("container", "general").value("planeType") == "axisymmetric" && b.groups("plane") != nil {
+	if b.revolution {
 		fail("%s is per unit length or area, which a body of revolution does not take: give it On points, for the whole turn", where(g))
 	}
 	at = map[int]float64{}
