@@ -86,6 +86,7 @@ type Section struct {
 	// (section_stresses.go)
 	shape string
 	dims  []float64
+	steel *SteelProfile // of the catalogue: how the viewer draws it (viewer_sections.go)
 	// shells (shell_layers.go): the layers, the angle of an orthotropic material, the material of a layered one
 	layers []layerSpec
 	angle  float64
@@ -960,6 +961,7 @@ func readSection(c *object) *Section {
 			break
 		}
 		f = p.section()
+		s.steel = p
 		s.shapeAvy, s.shapeAvz = p.Avy, p.Avz
 		if p.round() {
 			s.round, s.shape, s.dims = true, "tube", []float64{p.H, p.Tw}

@@ -136,7 +136,7 @@ func (m *Model) viewerVertices(p *viewerOptions) int {
 		case el.typ.sheet():
 			n += 3
 		case el.typ.kind == kindFrame:
-			n += m.Stations * (72 + 8*len(p.diagrams))
+			n += m.Stations * (6*max(12, el.sec.outlinePoints(p)) + 8*len(p.diagrams))
 		default:
 			n += 90
 		}

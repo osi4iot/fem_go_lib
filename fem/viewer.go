@@ -722,6 +722,8 @@ type viewerExporter struct {
 	// the bars of the system are not those of the analysis of the only state (a point restored, StudyRun): the forces
 	// between their stations are interpolated
 	inexact bool
+	// the sections of their own shape as drawn (viewer_sections.go)
+	outlines map[*Section]*barOutline
 }
 
 // setStates collects the modes of the file. What the analysis leaves in the
@@ -826,7 +828,7 @@ func (x *viewerExporter) checkSize() error {
 		case el.typ.sheet():
 			vertices += 3
 		case x.s.frames[k] != nil:
-			vertices += (x.m.Stations + 2*len(el.cuts)) * (72 + 8*len(x.p.diagrams)) // (and the zeros of the strips)
+			vertices += (x.m.Stations + 2*len(el.cuts)) * (6*max(12, el.sec.outlinePoints(x.p)) + 8*len(x.p.diagrams)) // (and the zeros of the strips)
 		default:
 			vertices += 90
 		}
@@ -1236,28 +1238,6 @@ func (x *viewerExporter) hasForce(name string) bool {
 	return false
 }
 
-// profile is the section of a bar, as offsets in its local y and z.
-func (x *viewerExporter) profile(el *element) [][2]float64 {
-	if el.sec.Hy > 0 && el.sec.Hz > 0 && !el.sec.round && x.p.radius == 0 {
-		y, z := el.sec.Hy/2, el.sec.Hz/2
-		return [][2]float64{{-y, -z}, {y, -z}, {y, z}, {-y, z}}
-	}
-	r := x.p.radius
-	if r == 0 {
-		if r = math.Sqrt(el.sec.A / math.Pi); el.sec.round {
-			r = el.sec.Hy / 2
-		}
-		// An area alone may be far from the size of the model.
-		r = math.Min(r, el.bar.L/10)
-	}
-	out := [][2]float64{}
-	for i := range 12 {
-		a := 2 * math.Pi * float64(i) / 12
-		out = append(out, [2]float64{r * math.Cos(a), r * math.Sin(a)})
-	}
-	return out
-}
-
 // stationsOf gives where the results of a bar are, as distances.
 func (x *viewerExporter) stationsOf(k int) []float64 {
 	el := x.m.elems[k]
@@ -1353,7 +1333,11 @@ func (x *viewerExporter) bars(v *viewerMesh, kind elemKind) {
 			continue
 		}
 		at := x.stationsOf(k)
-		ring := x.profile(el)
+		o := x.outline(el)
+		ring := o.pts
+		if o.balance != nil {
+			ring = append(ring[:len(ring):len(ring)], *o.balance)
+		}
 		n := len(ring)
 		base := len(v.points)
 		cutA, isA := cuts[[2]int{k, 0}]
@@ -1420,30 +1404,47 @@ func (x *viewerExporter) bars(v *viewerMesh, kind elemKind) {
 			if at[next] == at[i] {
 				continue // a jump: the next stretch begins with the other value
 			}
-			for c := range ring {
-				d := (c + 1) % n
-				a1, a2 := base+j*n+c, base+j*n+d
-				b1, b2 := a1+n, a2+n
-				// the sections only at the ends of the element: those of the stations are not of the mesh
-				first, second := byte(2), byte(4)
-				if j == 0 {
-					first |= 1
+			for _, loop := range o.loops {
+				for c := loop[0]; c < loop[0]+loop[1]; c++ {
+					d := loop[0] + (c-loop[0]+1)%loop[1]
+					a1, a2 := base+j*n+c, base+j*n+d
+					b1, b2 := a1+n, a2+n
+					// the sections only at the ends of the element: those of the stations are not of the mesh; no edge
+					// along a round surface
+					first, second := byte(0), byte(0)
+					if !o.smooth[d] {
+						first = 2
+					}
+					if !o.smooth[c] {
+						second = 4
+					}
+					if j == 0 {
+						first |= 1
+					}
+					if j+2 == len(idx) {
+						second |= 2
+					}
+					v.part(a1, a2, b2, first)
+					value(k, i, i, next)
+					v.part(a1, b2, b1, second)
+					value(k, i, next, next)
 				}
-				if j+2 == len(idx) {
-					second |= 2
-				}
-				v.part(a1, a2, b2, first)
-				value(k, i, i, next)
-				v.part(a1, b2, b1, second)
-				value(k, i, next, next)
 			}
 		}
 		last, end := len(idx)-1, idx[len(idx)-1]
-		for c := 1; c+1 < n; c++ {
-			v.part(base, base+c+1, base+c, 0)
+		for _, t := range o.caps {
+			v.part(base+t[0], base+t[2], base+t[1], 0)
 			value(k, 0, 0, 0)
-			v.part(base+last*n, base+last*n+c, base+last*n+c+1, 0)
+			v.part(base+last*n+t[0], base+last*n+t[1], base+last*n+t[2], 0)
 			value(k, end, end, end)
+		}
+		if o.balance != nil {
+			// at each station, a triangle of no area with the balance, so that it is a point of the mesh
+			for j, i := range idx {
+				q := base + j*n + n - 1
+				v.part(q, q, q, 0)
+				value(k, i, i, i)
+			}
 		}
 	}
 	x.blocks(v, blocks, section, value)
