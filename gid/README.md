@@ -32,8 +32,8 @@ instead of 4 minutes), and Solver: auto chooses among them. The log says the sol
 - **macOS**: the zip brings the program with the skyline alone, and the script `solvers/install-solvers.command`, which
   builds the complete one in the Mac and puts it in `exec`: double click on it, or `sh install-solvers.command` in a terminal.
   It needs [Homebrew](https://brew.sh) and the command line tools of Xcode, and installs gcc, openblas and go where they are missing. Run it again
-  with each version of the problemtype. In a Mac with an Intel processor Homebrew has to compile
-  gcc, which may take hours.
+  with each version of the problemtype. It is only for Macs with Apple silicon (M1 or later): those
+  with an Intel processor have the skyline alone, as Homebrew has no gcc built for them.
 - **Windows**: as in Linux, the zip brings `exec/femgo-windows-amd64-solvers.exe` with both inside, and the other program, with the
   skyline alone, for where that does not run. It needs no library but those of Windows.
 
@@ -156,4 +156,4 @@ runs its Tcl.
 The zips of a release are made by `package.sh [version] [folder]` (by default the version of `git describe` and the
 folder `gid/dist`); the programs with MUMPS need docker (`solvers/Dockerfile`; `SOLVERS=no` leaves them out). The workflow `.github/workflows/release.yml` runs it when a tag `v*` is pushed and attaches them to
 the release of the tag; it can also be run by hand for a tag (Actions ▸ Release ▸ Run workflow).
-The workflow `macos-solvers.yml`, by hand, tries the script of macOS in Macs of both kinds.
+The workflow `macos-solvers.yml`, by hand, tries the script of macOS in a Mac with Apple silicon.

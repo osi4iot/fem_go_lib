@@ -1,4 +1,4 @@
-# Tries in Macs, Intel and Apple silicon, the script of the macOS zip that builds femgo with MUMPS and the iterative
+# Tries in a Mac with Apple silicon the script of the macOS zip that builds femgo with MUMPS and the iterative
 # solver (gid/solvers/install-solvers.command). By hand: Actions ▸ macOS solvers ▸ Run workflow.
 name: macOS solvers
 
@@ -9,11 +9,7 @@ permissions:
 
 jobs:
   install:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, macos-15-intel]
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6

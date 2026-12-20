@@ -7,7 +7,8 @@
 #   femgo.gid-<version>-macos.zip         femgo-darwin-amd64 (Intel) and femgo-darwin-arm64 (Apple silicon)
 # Those of Linux and Windows also bring femgo-<system>-<machine>-solvers, with MUMPS and the iterative solver inside,
 # which the problemtype prefers where it runs; it is built with docker (gid/solvers/Dockerfile, Dockerfile.windows), or
-# left out with SOLVERS=no. That of macOS brings solvers/install-solvers.command, which builds it in the Mac.
+# left out with SOLVERS=no. That of macOS brings solvers/install-solvers.command, which builds it in a Mac with
+# Apple silicon.
 # Usage: package.sh [version] [folder]. The version (v0.7.1) goes into femgo version and femgo.xml; by default it is
 # that of git describe. The zips are left in the folder, by default gid/dist,
 # which keeps only the last ones.

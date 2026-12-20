@@ -1,15 +1,22 @@
 #!/bin/sh
-# macOS: builds femgo with MUMPS and the iterative solver (AMGCL) in this Mac and puts it in the folder exec of the
-# problemtype, beside the one it came with, which the problemtype goes on using if this one is deleted or fails.
+# macOS, Macs with Apple silicon: builds femgo with MUMPS and the iterative solver (AMGCL) in this Mac and puts it in the
+# folder exec of the problemtype, beside the one it came with, which the problemtype goes on using if this one is deleted
+# or fails. Not for those with an Intel processor: Homebrew has no gcc built for them, and compiling it takes hours.
 #   Double click, or in a terminal:  sh install-solvers.command [version]
 # It needs Homebrew (https://brew.sh), with which it installs gcc (with gfortran), openblas and go where they are
-# missing. The version is that of the problemtype (femgo.xml); FEMGO_SOURCE, a folder with fem_go_lib, builds that instead.
+# missing. The version is that of the problemtype (femgo.xml); FEMGO_SOURCE, a folder with fem_go_lib, builds that
+# instead.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 problemtype=$(cd "$here/.." && pwd)
 fail() { echo; echo "femgo with MUMPS was not installed: $1" >&2; echo "The problemtype goes on with the femgo it came with."; exit 1; }
 
 [ "$(uname -s)" = Darwin ] || fail "this script is for macOS; the zips of Linux bring that femgo built"
+if [ "$(uname -m)" != arm64 ]; then
+	# a terminal that runs translated (Rosetta) in a Mac with Apple silicon
+	[ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = 1 ] && exec arch -arm64 sh "$here/$(basename "$0")" "$@"
+	fail "it is not available for Macs with an Intel processor, only for those with Apple silicon (M1 or later)"
+fi
 for p in /opt/homebrew/bin /usr/local/bin; do # GiD and the Finder do not know them
 	case ":$PATH:" in *":$p:"*) ;; *) [ -d "$p" ] && PATH="$p:$PATH" ;; esac
 done
@@ -18,12 +25,7 @@ command -v brew >/dev/null || fail "Homebrew is missing: install it from https:/
 xcode-select -p >/dev/null 2>&1 || fail "the command line tools of Xcode are missing: run xcode-select --install and then this again"
 
 version=${1:-v$(sed -n 's|.*<Version>\([^<]*\)</Version>.*|\1|p' "$problemtype/femgo.xml")}
-case $(uname -m) in arm64) arch=arm64 ;; *) arch=amd64 ;; esac
-echo "femgo $version with MUMPS and the iterative solver, for macOS $arch. It takes some minutes."
-if [ $arch = amd64 ] && ! brew list --versions gcc >/dev/null 2>&1; then
-	echo "Homebrew has no gcc built for Macs with an Intel processor: it compiles it now, which may take hours. Ctrl+C stops it;"
-	echo "the problemtype works without this, with its skyline solver."
-fi
+echo "femgo $version with MUMPS and the iterative solver, for this Mac. It takes some minutes."
 
 for f in gcc openblas go; do
 	brew list --versions "$f" >/dev/null 2>&1 || { [ "$f" = go ] && command -v go >/dev/null; } ||
@@ -58,7 +60,7 @@ for s in mumps iterative; do
 		{ tail -n 20 "$work/$s.log"; fail "the femgo built does not solve with the solver $s"; }
 done
 
-target=$problemtype/exec/femgo-darwin-$arch-solvers
+target=$problemtype/exec/femgo-darwin-arm64-solvers
 mkdir -p "$problemtype/exec"
 cp "$work/bin/femgo" "$target.new" && chmod 755 "$target.new" && mv -f "$target.new" "$target" ||
 	fail "$problemtype/exec cannot be written"
