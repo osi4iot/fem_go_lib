@@ -14,6 +14,7 @@ on:
 
 permissions:
   contents: write
+  packages: write # the cache of the builds of MUMPS and OpenBLAS
 
 jobs:
   release:
@@ -39,7 +40,14 @@ jobs:
           sudo apt-get update -q && sudo apt-get install -y -q tcl
           go vet ./...
           go test ./gidmodel ./cmd/femgo
+      - uses: docker/setup-buildx-action@v3
+      - name: Registry of the cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
       - name: Zips
+        env:
+          CACHE: ghcr.io/osi4iot/fem_go_lib-cache
         run: sh gid/package.sh "$TAG" dist
       - name: Publish
         env:

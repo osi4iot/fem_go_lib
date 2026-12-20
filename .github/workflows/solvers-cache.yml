@@ -1,0 +1,34 @@
+# Builds the zips of the problemtype when what compiles MUMPS and OpenBLAS changes (gid/solvers), to try it and to leave them
+# in the cache (ghcr.io/osi4iot/fem_go_lib-cache) that the release of a tag takes: without it OpenBLAS alone takes some
+# twenty minutes. The zips are not published.
+name: Solvers cache
+
+on:
+  push:
+    branches: [main]
+    paths: ["gid/solvers/**", "gid/package.sh", ".github/workflows/solvers-cache.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency: solvers-cache
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: docker/setup-buildx-action@v3
+      - name: Registry of the cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Zips
+        env:
+          CACHE: ghcr.io/osi4iot/fem_go_lib-cache
+        run: sh gid/package.sh v0.0.0-cache "$RUNNER_TEMP/dist"

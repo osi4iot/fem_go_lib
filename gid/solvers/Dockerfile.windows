@@ -3,9 +3,13 @@
 # OpenBLAS from its sources (its kernels chosen by the processor when it runs), and tried with Wine.
 #   docker buildx build -f gid/solvers/Dockerfile.windows --build-arg VERSION=v0.23.0 -o <folder> .
 # leaves in the folder femgo-windows-amd64-solvers.exe and licenses/.
-FROM --platform=linux/amd64 golang:1.26-bookworm AS build
-RUN apt-get update -q && apt-get install -y -q --no-install-recommends gcc-mingw-w64-x86-64-posix \
-        g++-mingw-w64-x86-64-posix gfortran-mingw-w64-x86-64-posix
+FROM --platform=linux/amd64 golang:1.26-bookworm AS go
+
+# OpenBLAS takes long to compile, and is kept in the cache of the builds (CACHE in gid/package.sh): so the image is fixed,
+# and Go, which changes more often, comes after it
+FROM --platform=linux/amd64 debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS libraries
+RUN apt-get update -q && apt-get install -y -q --no-install-recommends ca-certificates curl make perl gcc libc6-dev \
+        gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix gfortran-mingw-w64-x86-64-posix
 ENV T=x86_64-w64-mingw32
 # the compilers with the threads of POSIX, which the C++ library and OpenMP need
 RUN for c in gcc g++ gfortran; do ln -sf /usr/bin/$T-$c-posix /usr/local/bin/$T-$c; done; $T-gcc --version | head -1
@@ -22,14 +26,17 @@ COPY gid/solvers/mumps.sh /mumps.sh
 RUN CC=$T-gcc FC=$T-gfortran AR=$T-ar RANLIB=$T-ranlib sh /mumps.sh /static; \
     cp /usr/share/doc/gcc-mingw-w64-base/copyright /static/licenses/GCC-runtime.txt; \
     cp /usr/share/doc/mingw-w64-common/copyright /static/licenses/MinGW-w64.txt
+
+FROM libraries AS build
+COPY --from=go /usr/local/go /usr/local/go
 WORKDIR /src
-ENV GOFLAGS=-buildvcs=false
+ENV PATH=/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin GOFLAGS=-buildvcs=false
 COPY go.mod go.sum ./
-RUN --mount=type=cache,target=/go/pkg/mod go mod download
+RUN --mount=type=cache,target=/root/go/pkg/mod go mod download
 COPY . .
 ARG VERSION=dev
 ARG ARCH=amd64
-RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build set -e; \
+RUN --mount=type=cache,target=/root/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build set -e; \
     CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC=$T-gcc CXX=$T-g++ CGO_CFLAGS="-O2 -I/static/include" CGO_LDFLAGS="-L/static/lib" \
     go build -trimpath -tags "mumps amgcl" -o /out/femgo-windows-amd64-solvers.exe -ldflags "-s -w -X main.buildVersion=$VERSION \
       -extldflags '-static -L/static/lib -Wl,--start-group -ldmumps_seq -lzmumps_seq -lmumps_common_seq -lpord_seq -lmpiseq_seq \

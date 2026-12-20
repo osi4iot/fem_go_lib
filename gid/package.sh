@@ -9,6 +9,8 @@
 # which the problemtype prefers where it runs; it is built with docker (gid/solvers/Dockerfile, Dockerfile.windows), or
 # left out with SOLVERS=no. That of macOS brings solvers/install-solvers.command, which builds it in a Mac with
 # Apple silicon.
+# CACHE, an image of a registry (ghcr.io/…), keeps there the layers of those builds, for a machine that starts empty, as those
+# of GitHub; it needs a builder of buildx of the kind docker-container, and permission to write in the registry.
 # Usage: package.sh [version] [folder]. The version (v0.7.1) goes into femgo version and femgo.xml; by default it is
 # that of git describe. The zips are left in the folder, by default gid/dist,
 # which keeps only the last ones.
@@ -29,7 +31,10 @@ build() { # os arch name folder
 
 solvers() { # Dockerfile arch folder
 	[ "$SOLVERS" = no ] && return
-	docker buildx build --quiet -f "$here/solvers/$1" --build-arg ARCH=$2 --build-arg "VERSION=$version" \
+	cache=
+	[ -n "$CACHE" ] && cache="--cache-from type=registry,ref=$CACHE:$1-$2 \
+		--cache-to type=registry,ref=$CACHE:$1-$2,mode=max,ignore-error=true"
+	docker buildx build --quiet $cache -f "$here/solvers/$1" --build-arg ARCH=$2 --build-arg "VERSION=$version" \
 		-o "type=local,dest=$work/$1-$2" "$root" >/dev/null
 	cp "$work/$1-$2"/femgo-*-solvers* "$3/femgo.gid/exec/"
 	cp -R "$work/$1-$2/licenses" "$3/femgo.gid/exec/"
