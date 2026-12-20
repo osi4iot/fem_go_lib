@@ -1,0 +1,27 @@
+# Tries in Macs, Intel and Apple silicon, the script of the macOS zip that builds femgo with MUMPS and the iterative
+# solver (gid/solvers/install-solvers.command). By hand: Actions ▸ macOS solvers ▸ Run workflow.
+name: macOS solvers
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Install in a problemtype unpacked from the zip
+        run: |
+          SOLVERS=no sh gid/package.sh v0.0.0-test "$RUNNER_TEMP/dist"
+          cd "$RUNNER_TEMP" && unzip -q dist/femgo.gid-v0.0.0-test-macos.zip
+          FEMGO_SOURCE="$GITHUB_WORKSPACE" sh femgo.gid/solvers/install-solvers.command
+          femgo.gid/exec/femgo-darwin-*-solvers version

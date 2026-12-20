@@ -481,8 +481,20 @@ proc femgo::WriteCalculationFile { filename } {
     close $f
 }
 
+# Runs tells whether a femgo exists and runs here (one with MUMPS asks for a system as recent as that it was built for).
+proc femgo::Runs { program } {
+    if { ![file isfile $program] } {
+        return 0
+    }
+    if { ![file executable $program] } {
+        catch { file attributes $program -permissions u+x }
+    }
+    return [expr { ![catch { exec $program version 2>@1 }] }]
+}
+
 # Program is the femgo that calculates: that of the tree; the one installed with the problemtype, in its folder exec
-# (femgo-<system>-<machine>, as the zips of the releases bring it); or the one in the PATH or in the bin folder of Go.
+# (femgo-<system>-<machine>-solvers, with MUMPS and the iterative solver, if it runs in this machine; else
+# femgo-<system>-<machine>: as the zips of the releases bring them); or the one in the PATH or in the bin folder of Go.
 proc femgo::Program { } {
     variable dir
     set program [femgo::Value run femgo]
@@ -500,6 +512,9 @@ proc femgo::Program { } {
         # an unzip that lost the permissions
         if { [file isfile $candidate] && ![file executable $candidate] } {
             catch { file attributes $candidate -permissions u+x }
+        }
+        if { [femgo::Runs "$candidate-solvers"] } {
+            return [file nativename "$candidate-solvers"]
         }
     }
     if { [file executable $candidate] } {

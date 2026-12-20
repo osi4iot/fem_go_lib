@@ -21,6 +21,22 @@ Unzip it and copy the folder `femgo.gid` into the folder `problemtypes` of GiD, 
 or load it from wherever it is: Data ▸ Problem type ▸ Load. On macOS a program downloaded from the web is held by
 Gatekeeper: after unzipping, `xattr -dr com.apple.quarantine femgo.gid`.
 
+### MUMPS and the iterative solver
+
+With them large models take a fraction of the time (a tank of shells with 30 000 equations and large displacements, 27 s
+instead of 4 minutes), and Solver: auto chooses among them. The log says the solver that calculated.
+
+- **Linux**: the zips bring a second program, `exec/femgo-linux-<machine>-solvers`, with both inside; nothing has to be
+  installed. It needs the C library 2.34 or later (Ubuntu 22.04, Debian 12, RHEL 9); in an older system the problemtype
+  takes the other one, which has the skyline solver alone. Their licences are in `exec/licenses`.
+- **macOS**: the zip brings the program with the skyline alone, and the script `solvers/install-solvers.command`, which
+  builds the complete one in the Mac and puts it in `exec`: double click on it, or `sh install-solvers.command` in a terminal.
+  It needs [Homebrew](https://brew.sh) and the command line tools of Xcode, and installs gcc, openblas and go where they are missing. Run it again
+  with each version of the problemtype.
+- **Windows**: the skyline alone.
+
+MUMPS takes up to 4 threads, or up to 8 for large matrices; `OPENBLAS_NUM_THREADS` sets another number.
+
 With Go: `go install github.com/osi4iot/fem_go_lib/cmd/femgo@latest` (it lands in `~/go/bin`, where the problemtype
 finds it even if it is not in the PATH), and load the folder `gid/femgo.gid` of this repository.
 
@@ -29,7 +45,7 @@ before 0.8.1, which did not write its version in `<project>.gid/<project>.xml`) 
 of the problemtype installed, keeping its data: new sections, such as Contact, appear then.
 
 The problemtype calculates with the `femgo` of Calculation ▸ femgo program, if it is given; else with the one in its
-folder `exec`; else with the one in the PATH or in the bin folder of Go.
+folder `exec` (that with MUMPS if it is there and runs); else with the one in the PATH or in the bin folder of Go.
 
 ## Use
 
@@ -131,5 +147,6 @@ the rest of the file as Tcl with the arguments in `rargv`. So it does not run in
 runs its Tcl.
 
 The zips of a release are made by `package.sh [version] [folder]` (by default the version of `git describe` and the
-folder `gid/dist`). The workflow `.github/workflows/release.yml` runs it when a tag `v*` is pushed and attaches them to
+folder `gid/dist`); the programs with MUMPS need docker (`solvers/Dockerfile`; `SOLVERS=no` leaves them out). The workflow `.github/workflows/release.yml` runs it when a tag `v*` is pushed and attaches them to
 the release of the tag; it can also be run by hand for a tag (Actions ▸ Release ▸ Run workflow).
+The workflow `macos-solvers.yml`, by hand, tries the script of macOS in Macs of both kinds.

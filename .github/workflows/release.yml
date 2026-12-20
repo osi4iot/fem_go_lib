@@ -57,6 +57,8 @@ jobs:
           | Linux arm64 | \`femgo.gid-$TAG-linux-arm64.zip\` |
           | macOS (Intel and Apple silicon) | \`femgo.gid-$TAG-macos.zip\` |
 
+          Those of Linux bring MUMPS and the iterative solver (large models, several times faster). In macOS, \`femgo.gid/solvers/install-solvers.command\` builds them with Homebrew.
+
           macOS holds a program downloaded from the web: after unzipping, run \`xattr -dr com.apple.quarantine femgo.gid\` in the folder where it is.
 
           \`femgo\` alone, with Go: \`go install github.com/osi4iot/fem_go_lib/cmd/femgo@$TAG\`.

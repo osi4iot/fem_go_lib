@@ -8,7 +8,9 @@ package fem
 
 /*
 #cgo CFLAGS: -I/usr/include/mumps_seq
-#cgo LDFLAGS: -ldmumps_seq -lzmumps_seq -lmumps_common_seq -lmpiseq_seq -lpord_seq
+#cgo LDFLAGS: -ldmumps_seq -lzmumps_seq -lmumps_common_seq -lmpiseq_seq -lpord_seq -ldl
+#define _GNU_SOURCE
+#include <dlfcn.h>
 #include <stdlib.h>
 #include <dmumps_c.h>
 #include <zmumps_c.h>
@@ -83,6 +85,18 @@ static void mumps_cntl(int z, void *id, int i, double v) { SET(z, id, cntl[i - 1
 static int mumps_pivnul(int z, void *id, int k) { return GET(z, id, pivnul_list[k]); }
 static int mumps_infog(int z, void *id, int i) { return GET(z, id, infog[i - 1]); }
 static double mumps_rinfog(int z, void *id, int i) { return GET(z, id, rinfog[i - 1]); }
+
+// The threads of OpenBLAS, if that is the BLAS linked: weak when it is inside the program, else looked for among its
+// libraries.
+extern void openblas_set_num_threads(int) __attribute__((weak));
+static void blas_threads(int n) {
+	void (*set)(int) = openblas_set_num_threads;
+	if (!set)
+		set = (void (*)(int))dlsym(RTLD_DEFAULT, "openblas_set_num_threads");
+	if (set)
+		set(n);
+}
+
 static const char *mumps_version(void) { return MUMPS_VERSION; }
 
 static void mumps_free(int z, void *id) {
@@ -99,6 +113,8 @@ import "C"
 
 import (
 	"fmt"
+	"os"
+	"runtime"
 	"unsafe"
 )
 
@@ -142,11 +158,28 @@ func newMumpsOf[T scalar](n int, rows, cols []int32, values []T, sym int) *mumps
 }
 
 func (m *mumpsMatrix) job(job int) error {
+	if n := mumpsThreads(m.rinfog(1), runtime.GOMAXPROCS(0)); job > 1 && n > 0 {
+		C.blas_threads(C.int(n))
+	}
 	C.mumps_job(m.z, m.id, C.int(job))
 	if e := m.infog(1); e < 0 {
 		return fmt.Errorf("MUMPS job %d: INFOG(1) = %d, INFOG(2) = %d", job, e, m.infog(2))
 	}
 	return nil
+}
+
+// mumpsThreads are the threads of OpenBLAS for factors of so many operations (RINFOG(1), of the analysis): with all
+// those of the machine they wait for one another more than they work. In a processor of 8 fast and 4 slow cores, a shell
+// of 30 000 equations took 19 s with 4 and 31 s with 20, and a solid of 148 000, 12.8 s with 4, 11.6 s with 8 and 13.3 s
+// with 12. 0 leaves those of the environment (OPENBLAS_NUM_THREADS, OMP_NUM_THREADS).
+func mumpsThreads(operations float64, cpus int) int {
+	if os.Getenv("OPENBLAS_NUM_THREADS") != "" || os.Getenv("OMP_NUM_THREADS") != "" {
+		return 0
+	}
+	if operations < 1e11 {
+		return min(cpus, 4)
+	}
+	return min(cpus, 8)
 }
 
 // analyse orders the matrix and plans its factors: done once for a pattern of entries.

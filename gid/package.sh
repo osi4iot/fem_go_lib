@@ -5,6 +5,9 @@
 #   femgo.gid-<version>-linux-x64.zip     femgo-linux-amd64
 #   femgo.gid-<version>-linux-arm64.zip   femgo-linux-arm64
 #   femgo.gid-<version>-macos.zip         femgo-darwin-amd64 (Intel) and femgo-darwin-arm64 (Apple silicon)
+# Those of Linux also bring femgo-linux-<machine>-solvers, with MUMPS and the iterative solver inside, which the
+# problemtype prefers where it runs; it is built with docker (gid/solvers/Dockerfile), or left out with SOLVERS=no. That
+# of macOS brings solvers/install-solvers.command, which builds it in the Mac.
 # Usage: package.sh [version] [folder]. The version (v0.7.1) goes into femgo version and femgo.xml; by default it is
 # that of git describe. The zips are left in the folder, by default gid/dist,
 # which keeps only the last ones.
@@ -23,6 +26,14 @@ build() { # os arch name folder
 		-o "$4/femgo.gid/exec/$3" ./cmd/femgo)
 }
 
+solvers() { # arch folder
+	[ "$SOLVERS" = no ] && return
+	docker buildx build --quiet -f "$here/solvers/Dockerfile" --build-arg ARCH=$1 --build-arg "VERSION=$version" \
+		-o "type=local,dest=$work/solvers-$1" "$root" >/dev/null
+	cp "$work/solvers-$1/femgo-linux-$1-solvers" "$2/femgo.gid/exec/"
+	cp -R "$work/solvers-$1/licenses" "$2/femgo.gid/exec/"
+}
+
 for system in windows-x64 linux-x64 linux-arm64 macos; do
 	folder="$work/$system"
 	mkdir -p "$folder"
@@ -33,14 +44,24 @@ for system in windows-x64 linux-x64 linux-arm64 macos; do
 	sed "s|<Version>[^<]*</Version>|<Version>${version#v}</Version>|" "$here/femgo.gid/femgo.xml" >"$folder/femgo.gid/femgo.xml"
 	case $system in
 	windows-x64) build windows amd64 femgo-windows-amd64.exe "$folder" ;;
-	linux-x64) build linux amd64 femgo-linux-amd64 "$folder" ;;
-	linux-arm64) build linux arm64 femgo-linux-arm64 "$folder" ;;
+	linux-x64)
+		build linux amd64 femgo-linux-amd64 "$folder"
+		solvers amd64 "$folder"
+		;;
+	linux-arm64)
+		build linux arm64 femgo-linux-arm64 "$folder"
+		solvers arm64 "$folder"
+		;;
 	macos)
 		build darwin amd64 femgo-darwin-amd64 "$folder"
 		build darwin arm64 femgo-darwin-arm64 "$folder"
+		mkdir "$folder/femgo.gid/solvers"
+		cp "$here/solvers/install-solvers.command" "$here/solvers/mumps.sh" "$here"/solvers/check_*.json \
+			"$folder/femgo.gid/solvers/"
+		chmod 755 "$folder"/femgo.gid/solvers/*.command "$folder"/femgo.gid/solvers/*.sh
 		;;
 	esac
-	chmod 755 "$folder"/femgo.gid/exec/*
+	chmod 755 "$folder"/femgo.gid/exec/femgo*
 	zip="$dist/femgo.gid-$version-$system.zip"
 	rm -f "$zip"
 	(cd "$folder" && zip -qrX "$zip" femgo.gid)
