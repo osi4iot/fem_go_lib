@@ -8,9 +8,12 @@ package fem
 
 /*
 #cgo CFLAGS: -I/usr/include/mumps_seq
-#cgo LDFLAGS: -ldmumps_seq -lzmumps_seq -lmumps_common_seq -lmpiseq_seq -lpord_seq -ldl
+#cgo LDFLAGS: -ldmumps_seq -lzmumps_seq -lmumps_common_seq -lmpiseq_seq -lpord_seq
+#cgo !windows LDFLAGS: -ldl
 #define _GNU_SOURCE
+#ifndef _WIN32
 #include <dlfcn.h>
+#endif
 #include <stdlib.h>
 #include <dmumps_c.h>
 #include <zmumps_c.h>
@@ -87,7 +90,11 @@ static int mumps_infog(int z, void *id, int i) { return GET(z, id, infog[i - 1])
 static double mumps_rinfog(int z, void *id, int i) { return GET(z, id, rinfog[i - 1]); }
 
 // The threads of OpenBLAS, if that is the BLAS linked: weak when it is inside the program, else looked for among its
-// libraries.
+// libraries. On Windows it is always inside (gid/solvers/Dockerfile.windows).
+#ifdef _WIN32
+extern void openblas_set_num_threads(int);
+static void blas_threads(int n) { openblas_set_num_threads(n); }
+#else
 extern void openblas_set_num_threads(int) __attribute__((weak));
 static void blas_threads(int n) {
 	void (*set)(int) = openblas_set_num_threads;
@@ -96,6 +103,7 @@ static void blas_threads(int n) {
 	if (set)
 		set(n);
 }
+#endif
 
 static const char *mumps_version(void) { return MUMPS_VERSION; }
 

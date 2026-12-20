@@ -5,9 +5,9 @@
 #   femgo.gid-<version>-linux-x64.zip     femgo-linux-amd64
 #   femgo.gid-<version>-linux-arm64.zip   femgo-linux-arm64
 #   femgo.gid-<version>-macos.zip         femgo-darwin-amd64 (Intel) and femgo-darwin-arm64 (Apple silicon)
-# Those of Linux also bring femgo-linux-<machine>-solvers, with MUMPS and the iterative solver inside, which the
-# problemtype prefers where it runs; it is built with docker (gid/solvers/Dockerfile), or left out with SOLVERS=no. That
-# of macOS brings solvers/install-solvers.command, which builds it in the Mac.
+# Those of Linux and Windows also bring femgo-<system>-<machine>-solvers, with MUMPS and the iterative solver inside,
+# which the problemtype prefers where it runs; it is built with docker (gid/solvers/Dockerfile, Dockerfile.windows), or
+# left out with SOLVERS=no. That of macOS brings solvers/install-solvers.command, which builds it in the Mac.
 # Usage: package.sh [version] [folder]. The version (v0.7.1) goes into femgo version and femgo.xml; by default it is
 # that of git describe. The zips are left in the folder, by default gid/dist,
 # which keeps only the last ones.
@@ -26,12 +26,12 @@ build() { # os arch name folder
 		-o "$4/femgo.gid/exec/$3" ./cmd/femgo)
 }
 
-solvers() { # arch folder
+solvers() { # Dockerfile arch folder
 	[ "$SOLVERS" = no ] && return
-	docker buildx build --quiet -f "$here/solvers/Dockerfile" --build-arg ARCH=$1 --build-arg "VERSION=$version" \
-		-o "type=local,dest=$work/solvers-$1" "$root" >/dev/null
-	cp "$work/solvers-$1/femgo-linux-$1-solvers" "$2/femgo.gid/exec/"
-	cp -R "$work/solvers-$1/licenses" "$2/femgo.gid/exec/"
+	docker buildx build --quiet -f "$here/solvers/$1" --build-arg ARCH=$2 --build-arg "VERSION=$version" \
+		-o "type=local,dest=$work/$1-$2" "$root" >/dev/null
+	cp "$work/$1-$2"/femgo-*-solvers* "$3/femgo.gid/exec/"
+	cp -R "$work/$1-$2/licenses" "$3/femgo.gid/exec/"
 }
 
 for system in windows-x64 linux-x64 linux-arm64 macos; do
@@ -43,14 +43,17 @@ for system in windows-x64 linux-x64 linux-arm64 macos; do
 	# the version of the problemtype, without the v
 	sed "s|<Version>[^<]*</Version>|<Version>${version#v}</Version>|" "$here/femgo.gid/femgo.xml" >"$folder/femgo.gid/femgo.xml"
 	case $system in
-	windows-x64) build windows amd64 femgo-windows-amd64.exe "$folder" ;;
+	windows-x64)
+		build windows amd64 femgo-windows-amd64.exe "$folder"
+		solvers Dockerfile.windows amd64 "$folder"
+		;;
 	linux-x64)
 		build linux amd64 femgo-linux-amd64 "$folder"
-		solvers amd64 "$folder"
+		solvers Dockerfile amd64 "$folder"
 		;;
 	linux-arm64)
 		build linux arm64 femgo-linux-arm64 "$folder"
-		solvers arm64 "$folder"
+		solvers Dockerfile arm64 "$folder"
 		;;
 	macos)
 		build darwin amd64 femgo-darwin-amd64 "$folder"

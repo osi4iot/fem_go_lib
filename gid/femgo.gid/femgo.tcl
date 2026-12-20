@@ -543,6 +543,10 @@ proc femgo::Program { } {
     set machine [string map {x86_64 amd64 aarch64 arm64 arm64 arm64} $::tcl_platform(machine)]
     if { $::tcl_platform(platform) eq "windows" } {
         set candidate [file join $dir exec "femgo-windows-amd64.exe"]
+        set solvers [file join $dir exec "femgo-windows-amd64-solvers.exe"]
+        if { [femgo::Runs $solvers] } {
+            return [file nativename $solvers]
+        }
     } else {
         set candidate [file join $dir exec "femgo-[string tolower $::tcl_platform(os)]-$machine"]
         # an unzip that lost the permissions

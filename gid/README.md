@@ -34,7 +34,8 @@ instead of 4 minutes), and Solver: auto chooses among them. The log says the sol
   It needs [Homebrew](https://brew.sh) and the command line tools of Xcode, and installs gcc, openblas and go where they are missing. Run it again
   with each version of the problemtype. In a Mac with an Intel processor Homebrew has to compile
   gcc, which may take hours.
-- **Windows**: the skyline alone.
+- **Windows**: as in Linux, the zip brings `exec/femgo-windows-amd64-solvers.exe` with both inside, and the other program, with the
+  skyline alone, for where that does not run. It needs no library but those of Windows.
 
 MUMPS takes up to 4 threads, or up to 8 for large matrices; `OPENBLAS_NUM_THREADS` sets another number.
 

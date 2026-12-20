@@ -1,0 +1,50 @@
+# femgo for the Windows zip of the problemtype (gid/package.sh), with MUMPS and the iterative solver (AMGCL) inside, as
+# that of the Linux zips (Dockerfile): it needs no library but those of Windows. It is compiled on Linux with MinGW-w64,
+# OpenBLAS from its sources (its kernels chosen by the processor when it runs), and tried with Wine.
+#   docker buildx build -f gid/solvers/Dockerfile.windows --build-arg VERSION=v0.23.0 -o <folder> .
+# leaves in the folder femgo-windows-amd64-solvers.exe and licenses/.
+FROM --platform=linux/amd64 golang:1.26-bookworm AS build
+RUN apt-get update -q && apt-get install -y -q --no-install-recommends gcc-mingw-w64-x86-64-posix \
+        g++-mingw-w64-x86-64-posix gfortran-mingw-w64-x86-64-posix
+ENV T=x86_64-w64-mingw32
+# the compilers with the threads of POSIX, which the C++ library and OpenMP need
+RUN for c in gcc g++ gfortran; do ln -sf /usr/bin/$T-$c-posix /usr/local/bin/$T-$c; done; $T-gcc --version | head -1
+ARG OPENBLAS=0.3.28
+ARG OPENBLAS_SHA256=f1003466ad074e9b0c8d421a204121100b0751c96fc6fcf3d1456bd12f8a00a1
+RUN set -e; mkdir /openblas; cd /openblas; \
+    curl -fsSL --retry 3 -o o.tar.gz https://github.com/OpenMathLib/OpenBLAS/releases/download/v$OPENBLAS/OpenBLAS-$OPENBLAS.tar.gz; \
+    echo "$OPENBLAS_SHA256  o.tar.gz" | sha256sum -c; tar xzf o.tar.gz --strip-components 1; \
+    make -j$(nproc) libs netlib HOSTCC=gcc CC=$T-gcc FC=$T-gfortran AR=$T-ar RANLIB=$T-ranlib BINARY=64 TARGET=CORE2 \
+        DYNAMIC_ARCH=1 DYNAMIC_LIST="CORE2 NEHALEM SANDYBRIDGE HASWELL ZEN" USE_THREAD=1 USE_OPENMP=0 NUM_THREADS=64 \
+        NO_SHARED=1 NO_LAPACKE=1 NO_CBLAS=1 >log 2>&1 || { tail -n 40 log; exit 1; }; \
+    mkdir -p /static/lib /static/licenses; cp -L libopenblas.a /static/lib/; cp LICENSE /static/licenses/OpenBLAS.txt
+COPY gid/solvers/mumps.sh /mumps.sh
+RUN CC=$T-gcc FC=$T-gfortran AR=$T-ar RANLIB=$T-ranlib sh /mumps.sh /static; \
+    cp /usr/share/doc/gcc-mingw-w64-base/copyright /static/licenses/GCC-runtime.txt; \
+    cp /usr/share/doc/mingw-w64-common/copyright /static/licenses/MinGW-w64.txt
+WORKDIR /src
+ENV GOFLAGS=-buildvcs=false
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
+COPY . .
+ARG VERSION=dev
+ARG ARCH=amd64
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build set -e; \
+    CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC=$T-gcc CXX=$T-g++ CGO_CFLAGS="-O2 -I/static/include" CGO_LDFLAGS="-L/static/lib" \
+    go build -trimpath -tags "mumps amgcl" -o /out/femgo-windows-amd64-solvers.exe -ldflags "-s -w -X main.buildVersion=$VERSION \
+      -extldflags '-static -L/static/lib -Wl,--start-group -ldmumps_seq -lzmumps_seq -lmumps_common_seq -lpord_seq -lmpiseq_seq \
+      -lopenblas -lgfortran -lquadmath -lgomp -lwinpthread -Wl,--end-group'" ./cmd/femgo; \
+    cp -r /static/licenses /out/; cp fem/amg/include/amgcl/LICENSE.md /out/licenses/AMGCL.txt; \
+    $T-objdump -p /out/femgo-windows-amd64-solvers.exe | grep "DLL Name"; ls -R /out; \
+    ! $T-objdump -p /out/femgo-windows-amd64-solvers.exe | grep -iE "DLL Name: (lib|openblas)"
+# it runs, and solves with both solvers
+FROM --platform=linux/amd64 debian:trixie-slim AS check
+RUN apt-get update -q && apt-get install -y -q --no-install-recommends wine64 wine
+COPY --from=build /out/ /out/
+COPY gid/solvers/check_*.json /
+RUN set -e; export WINEDEBUG=-all; wine /out/femgo-windows-amd64-solvers.exe version | tee /tmp/v; grep -q MUMPS /tmp/v; \
+    grep -q AMGCL /tmp/v; for s in mumps iterative; do \
+        wine /out/femgo-windows-amd64-solvers.exe run -force -o /tmp/$s /check_$s.json; done
+
+FROM scratch
+COPY --from=check /out/ /
