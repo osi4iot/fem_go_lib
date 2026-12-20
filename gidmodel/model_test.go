@@ -55,6 +55,14 @@ func assign(t *testing.T, tree *Node, condition, group string, values map[string
 	c.Children = append(c.Children, g)
 }
 
+// assignOn is assign of a condition that takes points, lines and surfaces.
+func assignOn(t *testing.T, tree *Node, condition, entity, group string, values map[string]string) {
+	t.Helper()
+	assign(t, tree, condition, group, values)
+	c := tree.find("condition", condition)
+	c.Children[len(c.Children)-1].Attrs["ov"] = entity
+}
+
 // set changes values of a container (or a blockdata, by "kind/name").
 func set(t *testing.T, tree *Node, where string, values map[string]string) {
 	t.Helper()
@@ -523,22 +531,36 @@ func TestHidden(t *testing.T) {
 	}
 }
 
+// dependsOn tells whether a value of the tree declares that another one beside it depends on it.
+func dependsOn(selector *Node, name string) bool {
+	for _, d := range selector.Children {
+		if d.Tag == "dependencies" && strings.HasPrefix(d.Attrs["node"], "../value[") && strings.Contains(d.Attrs["node"], "@n='"+name+"'") {
+			return true
+		}
+	}
+	return false
+}
+
 // The rules of the states of the tree (femgo::Show in femgo.tcl) name what exists.
 func TestShowRules(t *testing.T) {
 	tree := spd(t)
-	known := map[string]bool{"problem": true, "dimension": true, "planeType": true, "type": true, "geometry": true, "method": true, "damping": true}
+	known := map[string]bool{"problem": true, "dimension": true, "planeType": true, "type": true, "geometry": true, "method": true, "damping": true, "ov": true}
 	var check func(parent, n *Node)
 	count := 0
 	check = func(parent, n *Node) {
+		// GiD fails when it draws a list of names that does not go in pairs (one with a comma)
+		if d := n.Attrs["dict"]; d != "" && len(strings.Split(d, ","))%2 != 0 {
+			t.Errorf("%s: the names %q do not go in pairs", n.Attrs["n"], d)
+		}
 		if st := n.Attrs["state"]; st != "" {
-			rule, ok := strings.CutPrefix(st, "[femgo::Show %W {")
+			rule, ok := strings.CutPrefix(strings.Replace(st, "femgo::ShowDisabled ", "femgo::Show ", 1), "[femgo::Show %W {")
 			if rule, ok = strings.CutSuffix(rule, "}]"); !ok {
 				t.Fatalf("state %q of %s", st, n.Attrs["n"])
 			}
 			count++
 			for _, alt := range strings.Split(rule, " or ") {
 				for _, c := range strings.Fields(alt) {
-					if c == "mechanics" || c == "heat" {
+					if c == "mechanics" || c == "heat" || c == "plastic" {
 						continue
 					}
 					key, wanted, ok := strings.Cut(c, "=")
@@ -552,6 +574,10 @@ func TestShowRules(t *testing.T) {
 					case strings.HasPrefix(key, "."):
 						if parent.value(key[1:]) == "" && parent.find("value", key[1:]) == nil {
 							t.Errorf("%s: no value %s beside it", n.Attrs["n"], key[1:])
+						}
+						// GiD's windows show or hide a value only when the one it depends on says so
+						if n.Tag == "value" && !dependsOn(parent.find("value", key[1:]), n.Attrs["n"]) {
+							t.Errorf("%s: the value %s beside it has no <dependencies> on it", n.Attrs["n"], key[1:])
 						}
 					case !known[key]:
 						t.Errorf("%s: unknown key %q", n.Attrs["n"], key)

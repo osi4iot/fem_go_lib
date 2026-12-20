@@ -30,7 +30,7 @@ func TestGiDDiagrams(t *testing.T) {
 		if err := WriteGiD(m, r, &msh, &res); err != nil {
 			t.Fatal(err)
 		}
-		_, after, ok := strings.Cut(res.String(), `Result "Diagrams//`+c.force+`"`)
+		_, after, ok := strings.Cut(res.String(), `Result "Diagrams//`+c.force+`'"`)
 		if !ok {
 			t.Fatalf("no diagram of %s", c.force)
 		}

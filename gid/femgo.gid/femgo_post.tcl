@@ -14,7 +14,7 @@ namespace eval femgo::post {
     variable playing ""   ;# the "after" of the animation, "" when stopped
     variable frame 0
     variable deformed 0 ;# on the deformed geometry (off each time the postprocess opens)
-    variable scale 1.0  ;# the deformation, times the scale GiD chooses (the slider)
+    variable scale 1.0  ;# the deformation, times the scale GiD chooses (the slider); it opens at the true size (Start)
     variable factor ""  ;# the factor of the deformation drawn: that scale times GiD's, or what was typed
     variable loop 0     ;# the animation starts again at its end
     variable position 0 ;# where the animation is: the step, or the frame of the swing of a shape (the slider)
@@ -28,7 +28,7 @@ proc femgo::post::Swing { } {
 }
 
 # Catalog: the results of femgo and how each is shown. Each line: the group in the tree, the label, the result of GiD,
-# its component (empty: the only one) and the view: contour, diagram (along the bars) or vectors. The labels use \u escapes so that the file is plain ASCII.
+# its component (empty: the only one; several: the first that is there, the others being the names before 0.21) and the view: contour, diagram (along the bars), vectors or axes (the local ones). The labels use \u escapes so that the file is plain ASCII.
 proc femgo::post::Catalog { } {
     set s \u03c3 ;# sigma
     set t \u03c4 ;# tau
@@ -59,39 +59,43 @@ proc femgo::post::Catalog { } {
         [list Accelerations az Az "" contour] \
         [list Contact Pressure Contact_Pressure "" contour] \
         [list Contact "Wear depth" Wear "" contour] \
+        [list Plasticity "Equivalent plastic strain" Plastic_Strain "" contour] \
         [list "" Temperature Temperature "" contour] \
         [list "" Potential Potential "" contour] \
+        [list Bars "Local axes" Beams//Local_axes All axes] \
         [list Bars "Axial force N" Beams//Axial_Force "" diagram] \
-        [list Bars "Shear force Vy" Beams//Y'_Shear "" diagram] \
-        [list Bars "Shear force Vz" Beams//Z'_Shear "" diagram] \
+        [list Bars "Shear force Qy'" Beams//Y'_Shear "" diagram] \
+        [list Bars "Shear force Qz'" Beams//Z'_Shear "" diagram] \
         [list Bars "Torsion T" Beams//Torsion "" diagram] \
-        [list Bars "Bending moment My" Beams//Y'_Moments "" diagram] \
-        [list Bars "Bending moment Mz" Beams//Z'_Moments "" diagram] \
-        [list "Shells//Membrane forces" Nx Shells//Axial_Force Sxx contour] \
-        [list "Shells//Membrane forces" Ny Shells//Axial_Force Syy contour] \
-        [list "Shells//Membrane forces" Nxy Shells//Axial_Force Sxy contour] \
-        [list "Shells//Membrane forces" N1 Shells//Axial_Force Si-Axial_Force contour] \
-        [list "Shells//Membrane forces" N2 Shells//Axial_Force Sii-Axial_Force contour] \
+        [list Bars "Bending moment My'" Beams//Y'_Moments "" diagram] \
+        [list Bars "Bending moment Mz'" Beams//Z'_Moments "" diagram] \
+        [list Shells "Local axes" Shells//Local_axes All axes] \
+        [list "Shells//Membrane forces" Nx' Shells//Axial_Force {Nx' Sxx} contour] \
+        [list "Shells//Membrane forces" Ny' Shells//Axial_Force {Ny' Syy} contour] \
+        [list "Shells//Membrane forces" Nxy' Shells//Axial_Force {Nxy' Sxy} contour] \
+        [list "Shells//Membrane forces" N1 Shells//N1 "" contour] \
+        [list "Shells//Membrane forces" N2 Shells//N2 "" contour] \
         [list "Shells//Membrane forces" "Principal directions" Shells//Axial_Force All vectors] \
-        [list "Shells//Moments" Mx Shells//Moments Sxx contour] \
-        [list "Shells//Moments" My Shells//Moments Syy contour] \
-        [list "Shells//Moments" Mxy Shells//Moments Sxy contour] \
-        [list "Shells//Moments" M1 Shells//Moments Si-Moments contour] \
-        [list "Shells//Moments" M2 Shells//Moments Sii-Moments contour] \
+        [list "Shells//Moments" Mx' Shells//Moments {Mx' Sxx} contour] \
+        [list "Shells//Moments" My' Shells//Moments {My' Syy} contour] \
+        [list "Shells//Moments" Mxy' Shells//Moments {Mxy' Sxy} contour] \
+        [list "Shells//Moments" M1 Shells//M1 "" contour] \
+        [list "Shells//Moments" M2 Shells//M2 "" contour] \
         [list "Shells//Moments" "Principal directions" Shells//Moments All vectors] \
-        [list "Shells//Shear forces" Qx Shells//Shear Qx' contour] \
-        [list "Shells//Shear forces" Qy Shells//Shear Qy' contour] \
+        [list "Shells//Shear forces" Qx' Shells//Shear Qx' contour] \
+        [list "Shells//Shear forces" Qy' Shells//Shear Qy' contour] \
         [list "Shells//Shear forces" |Q| Shells//Shear |Shear| contour] \
-        [list "Shells//Stresses, top face" ${s}x Shells//Stresses_Top Sxx contour] \
-        [list "Shells//Stresses, top face" ${s}y Shells//Stresses_Top Syy contour] \
-        [list "Shells//Stresses, top face" ${t}xy Shells//Stresses_Top Sxy contour] \
-        [list "Shells//Stresses, top face" ${s}1 Shells//Stresses_Top Si-Stresses_Top contour] \
-        [list "Shells//Stresses, top face" ${s}2 Shells//Stresses_Top Sii-Stresses_Top contour] \
-        [list "Shells//Stresses, bottom face" ${s}x Shells//Stresses_Bottom Sxx contour] \
-        [list "Shells//Stresses, bottom face" ${s}y Shells//Stresses_Bottom Syy contour] \
-        [list "Shells//Stresses, bottom face" ${t}xy Shells//Stresses_Bottom Sxy contour] \
-        [list "Shells//Stresses, bottom face" ${s}1 Shells//Stresses_Bottom Si-Stresses_Bottom contour] \
-        [list "Shells//Stresses, bottom face" ${s}2 Shells//Stresses_Bottom Sii-Stresses_Bottom contour] \
+        [list "Shells//Stresses, top face" ${s}x' Shells//Stresses_Top {Sx' Sxx} contour] \
+        [list "Shells//Stresses, top face" ${s}y' Shells//Stresses_Top {Sy' Syy} contour] \
+        [list "Shells//Stresses, top face" ${t}xy' Shells//Stresses_Top {Txy' Sxy} contour] \
+        [list "Shells//Stresses, top face" ${s}1 Shells//S1_Top "" contour] \
+        [list "Shells//Stresses, top face" ${s}2 Shells//S2_Top "" contour] \
+        [list "Shells//Stresses, bottom face" ${s}x' Shells//Stresses_Bottom {Sx' Sxx} contour] \
+        [list "Shells//Stresses, bottom face" ${s}y' Shells//Stresses_Bottom {Sy' Syy} contour] \
+        [list "Shells//Stresses, bottom face" ${t}xy' Shells//Stresses_Bottom {Txy' Sxy} contour] \
+        [list "Shells//Stresses, bottom face" ${s}1 Shells//S1_Bottom "" contour] \
+        [list "Shells//Stresses, bottom face" ${s}2 Shells//S2_Bottom "" contour] \
+        [list Membranes "Local axes (x': warp)" Membranes//Local_axes All axes] \
         [list Membranes "N1 (force per width)" Membranes//N1 "" contour] \
         [list Membranes "N2 (force per width)" Membranes//N2 "" contour] \
         [list Membranes "State (0 taut, 1 wrinkled, 2 slack)" Membranes//State "" contour] \
@@ -132,13 +136,28 @@ proc femgo::post::Catalog { } {
     ]
 }
 
-# Analyses are the analyses of the results loaded, and Steps the steps of one.
+# Analyses are the analyses of the results loaded (the local axes, the same in all of them, are in one of their own that is
+# not shown as such), and Steps the steps of one.
 proc femgo::post::Analyses { } {
-    return [GiD_Info postprocess get all_analysis]
+    return [lsearch -all -inline -not -exact [GiD_Info postprocess get all_analysis] Local_axes]
 }
 
 proc femgo::post::Steps { analysis } {
     return [GiD_Info postprocess get all_steps $analysis]
+}
+
+# AxesStep is the step with those local axes, which is the length to draw their arrows with; "" when the results do not
+# have them (those of calculations before 0.21).
+proc femgo::post::AxesStep { result } {
+    if { [lsearch -exact [GiD_Info postprocess get all_analysis] Local_axes] < 0 } {
+        return ""
+    }
+    foreach step [Steps Local_axes] {
+        if { $result in [GiD_Info postprocess get results_list Display_Vectors Local_axes $step] } {
+            return $step
+        }
+    }
+    return ""
 }
 
 # Select chooses the analysis and the step (by default the first, and the first step) whose results the tree shows.
@@ -156,8 +175,21 @@ proc femgo::post::Select { {wanted ""} {wantedStep ""} } {
             set wantedStep [lindex $steps end]
         }
     }
+    if { $analysis eq $wanted || $analysis eq "" } {
+        set analysis $wanted
+        set step $wantedStep
+        return
+    }
+    # another analysis is drawn with the same factor (a shape and the displacements have each their own)
+    set was [expr { [catch { Shape } shape] ? "" : $shape }]
     set analysis $wanted
     set step $wantedStep
+    variable factor
+    if { [Shape] ne $was } {
+        Start
+    } elseif { $was ne "Mode" && [string is double -strict $factor] } {
+        Rescale $factor
+    }
 }
 
 # Components are the components of a result in the analysis and step chosen, or "" when it is not there.
@@ -194,7 +226,10 @@ proc femgo::post::Kin { result } {
     switch -- $result {
         Beams//Axial_Force - Beams//Y'_Shear - Beams//Z'_Shear { return bar-forces }
         Beams//Torsion - Beams//Y'_Moments - Beams//Z'_Moments { return bar-moments }
-        Shells//Axial_Force - Shells//Shear { return shell-forces }
+        Shells//Axial_Force - Shells//Shear - Shells//N1 - Shells//N2 { return shell-forces }
+        Shells//Moments - Shells//M1 - Shells//M2 { return shell-moments }
+        Shells//Stresses_Top - Shells//S1_Top - Shells//S2_Top { return shell-top }
+        Shells//Stresses_Bottom - Shells//S1_Bottom - Shells//S2_Bottom { return shell-bottom }
         Membranes//N1 - Membranes//N2 { return membrane-forces }
         Vx - Vy - Vz { return velocities }
         Ax - Ay - Az { return accelerations }
@@ -213,6 +248,14 @@ proc femgo::post::Find { analysis step } {
     set largest [dict create]
     foreach entry [Catalog] {
         lassign $entry group label result component view
+        if { $view eq "axes" } {
+            if { [AxesStep $result] ne "" } {
+                lappend items $entry
+                lappend peaks 1.0
+                dict set largest [Kin $result] 1.0
+            }
+            continue
+        }
         if { ![dict exists $have $result] } {
             continue
         }
@@ -220,8 +263,17 @@ proc femgo::post::Find { analysis step } {
         set components [dict get $have $result]
         if { $component eq "" } {
             set component [lindex $components 0]
-        } elseif { $component ne "All" && [lsearch -exact $components $component] < 0 } {
-            continue
+        } elseif { $component ne "All" } {
+            set there ""
+            foreach name $component {
+                if { $there eq "" && $name in $components } {
+                    set there $name
+                }
+            }
+            if { $there eq "" } {
+                continue
+            }
+            set component $there
         }
         set peak [Peak $result $component $analysis $step]
         set kin [Kin $result]
@@ -283,6 +335,9 @@ proc femgo::post::Show { result component view } {
     set shown [list $result $component $view]
     set last [lindex [Steps $analysis] end]
     set select [list Mescape Results AnalysisSel $analysis $step]
+    if { $view eq "axes" } { ;# alone: not over the contours or the vectors drawn before
+        GiD_Process Mescape Results Geometry NoResults escape
+    }
     variable deformed
     if { $deformed } {
         GiD_Process {*}$select Geometry Deformation [Shape] [Factor] escape
@@ -301,11 +356,14 @@ proc femgo::post::Show { result component view } {
             # GiD draws a scalar diagram in the plane of the screen, to a side that depends on the view: the forces that
             # have a side of the bar are drawn as vectors (the moments towards the fibre in tension)
             set factor [GiD_Info postprocess get cur_diagram_factor $result $component $analysis $last]
-            set vector [Diagram $result]
-            set modulus "|[file tail $vector]|"
-            if { $vector ne "" && $modulus in [GiD_Info postprocess get components_list line_diagram_vector $vector $analysis $step] } {
-                GiD_Process {*}$select LineDiagram VectorDiagram $vector $modulus $factor
-            } else {
+            set drawn 0
+            foreach {vector signed} [Diagram $result] { ;# its component with the force and its sign
+                if { !$drawn && ![catch { GiD_Info postprocess get components_list line_diagram_vector $vector $analysis $step } there] && $signed in $there } {
+                    GiD_Process {*}$select LineDiagram VectorDiagram $vector $signed $factor
+                    set drawn 1
+                }
+            }
+            if { !$drawn } {
                 GiD_Process {*}$select LineDiagram ScalarDiagram $result $component $factor
             }
         }
@@ -323,18 +381,23 @@ proc femgo::post::Show { result component view } {
             }
             GiD_Process {*}$select DisplayVectors $result $component $factor
         }
+        axes { ;# x red, y green, z blue: the colours of GiD
+            set length [AxesStep $result]
+            GiD_Process Mescape Results AnalysisSel Local_axes $length DisplayVectors $result $component $length
+        }
     }
     GiD_Process escape escape escape
     GiD_Redraw
 }
 
-# Diagram is the result with the vectors of the diagram of a force of the bars, if it has one.
+# Diagram is the result with the vectors of the diagram of a force of the bars and its component, if it has one, and then
+# those of the calculations before 0.21.
 proc femgo::post::Diagram { result } {
     switch -- $result {
-        Beams//Y'_Shear { return Diagrams//Vy }
-        Beams//Z'_Shear { return Diagrams//Vz }
-        Beams//Y'_Moments { return Diagrams//My }
-        Beams//Z'_Moments { return Diagrams//Mz }
+        Beams//Y'_Shear { return {Diagrams//Qy' Qy' Diagrams//Vy |Vy|} }
+        Beams//Z'_Shear { return {Diagrams//Qz' Qz' Diagrams//Vz |Vz|} }
+        Beams//Y'_Moments { return {Diagrams//My' My' Diagrams//My |My|} }
+        Beams//Z'_Moments { return {Diagrams//Mz' Mz' Diagrams//Mz |Mz|} }
     }
     return ""
 }
@@ -377,6 +440,37 @@ proc femgo::post::Auto { } {
     return $auto
 }
 
+# Start is the scale that the deformation begins with: the true size of the displacements, but GiD's for a mode or a
+# buckling shape, which has no size of its own.
+proc femgo::post::Start { } {
+    if { [Shape] eq "Mode" } {
+        variable scale 1.0
+    } else {
+        Rescale 1
+    }
+    Factor
+}
+
+# Rescale takes the scale that gives a factor; the slider reaches it, beyond its end too.
+proc femgo::post::Rescale { factor } {
+    variable scale
+    variable w
+    set auto [Auto]
+    set scale [expr { $auto > 0 ? double($factor) / $auto : 1.0 }]
+    catch {
+        if { $scale > [$w.scale.slider cget -to] } {
+            $w.scale.slider configure -to [expr { ceil($scale) }]
+        }
+    }
+}
+
+# Amplified takes the scale of GiD: the largest displacement drawn as a tenth of the diagonal of the model.
+proc femgo::post::Amplified { } {
+    variable scale 1.0
+    Factor
+    Again
+}
+
 # Factor is the factor of the deformation drawn: the scale of the slider times GiD's.
 proc femgo::post::Factor { } {
     variable scale
@@ -400,17 +494,12 @@ proc femgo::post::Scaled { args } {
 # Typed: a factor was typed (1: the true size of the displacements); the slider takes it, beyond its end too.
 proc femgo::post::Typed { } {
     variable factor
-    variable scale
-    variable w
     set auto [Auto]
     if { ![string is double -strict $factor] || $factor < 0 || $auto <= 0 } {
         Factor
         return
     }
-    set scale [expr { $factor / $auto }]
-    if { $scale > [$w.scale.slider cget -to] } {
-        $w.scale.slider configure -to [expr { ceil($scale) }]
-    }
+    Rescale $factor
     Again
 }
 
@@ -624,10 +713,9 @@ proc femgo::post::Open { } {
         return
     }
     variable deformed 0
-    variable scale 1.0
     variable position 0
     variable autos [dict create]
-    Factor
+    Start
     Window
 }
 
@@ -734,10 +822,11 @@ proc femgo::post::Window { } {
         grid $w.top.deformed - -sticky w -padx 2 -pady {2 0}
         ttk::frame $w.scale
         ttk::label $w.scale.label -text [= "Scale"]
-        ttk::scale $w.scale.slider -from 0 -to 3 -variable ::femgo::post::scale -command femgo::post::Scaled
+        ttk::scale $w.scale.slider -from 0 -to [expr { max(3, ceil($::femgo::post::scale)) }] -variable ::femgo::post::scale -command femgo::post::Scaled
         ttk::entry $w.scale.factor -textvariable ::femgo::post::factor -width 9
         bind $w.scale.factor <Return> femgo::post::Typed
-        grid $w.scale.label $w.scale.slider $w.scale.factor -sticky ew -padx 2 -pady {0 4}
+        ttk::button $w.scale.auto -text [= "Auto"] -width 5 -command femgo::post::Amplified
+        grid $w.scale.label $w.scale.slider $w.scale.factor $w.scale.auto -sticky ew -padx 2 -pady {0 4}
         grid columnconfigure $w.scale 1 -weight 1
         grid configure $w.top.analysis $w.top.step -sticky ew
         grid columnconfigure $w.top 1 -weight 1
@@ -837,7 +926,7 @@ proc femgo::post::UpdateButtons { } {
             UpdateSlider $position
         }
     }
-    foreach part [list $w.scale.slider $w.scale.factor] {
+    foreach part [list $w.scale.slider $w.scale.factor $w.scale.auto] {
         $part state [expr { $::femgo::post::deformed ? "!disabled" : "disabled" }]
     }
 }
@@ -852,8 +941,8 @@ proc femgo::post::Picked { } {
     }
 }
 
-# Summary shows the summary that femgo wrote at the end of the calculation, in <project>.summary (before 0.20, in the log).
-proc femgo::post::Summary { } {
+# SummaryFile is the file of the summary of the calculation (before 0.20, the log).
+proc femgo::post::SummaryFile { } {
     set model [GiD_Info Project ModelName]
     if { [file extension $model] eq ".gid" } {
         set model [file rootname $model]
@@ -862,6 +951,12 @@ proc femgo::post::Summary { } {
     if { ![file exists $log] } {
         set log [file rootname $log].log
     }
+    return $log
+}
+
+# Summary shows the summary that femgo wrote at the end of the calculation, in <project>.summary.
+proc femgo::post::Summary { } {
+    set log [SummaryFile]
     if { [catch { set f [open $log r]; fconfigure $f -encoding utf-8; set text [read $f]; close $f }] } {
         WarnWin [= "There is no summary of the calculation: %s" $log]
         return

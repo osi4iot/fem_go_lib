@@ -25,9 +25,14 @@ import (
 // temperature or the potential, and the stresses, the strains and the other values of the continuum averaged at the
 // nodes (as in Result.Nodes). On the bars their forces along them, at Stations + 1 points equally spaced, ends included
 // (the jumps of a point load are taken on the side of the end); on the shells their forces and moments per unit length
-// and the stresses of their faces, at their corners, in the local axes of each element. The names are those that
+// and the stresses of their faces, at their corners and averaged at the nodes, in the local axes of each element. The names are those that
 // results.ProcessGiDFiles knows: Displacements, Rotations, Reactions, M_Reactions, Beams//Axial_Force…, Shells//…,
 // Solids//Stresses, and the von Mises stress (Solids//Von_Mises, or Von_Mises in 2D), which GiD does not calculate.
+//
+// The local axes of the frames, the shells and the membranes (x the warp) are in an analysis of their own, Local_axes, as
+// they are the same in all the steps: Beams//Local_axes, Shells//Local_axes and Membranes//Local_axes, at the middle of
+// each element, those of the geometry not deformed. The step of each is the length to draw its arrows with (the factor of
+// GiD), somewhat less than an element.
 
 // WriteGiD writes the mesh of m in msh and the results r of its analysis in res, its nodes and elements numbered from 1
 // in their order.
@@ -223,6 +228,80 @@ func (g *gidWriter) results(w *bufio.Writer) {
 	for _, s := range states {
 		g.state(w, s)
 	}
+	g.localAxes(w)
+}
+
+// localAxes writes the local axes of the elements that have them, as GiD draws them (x red, y green, z blue).
+func (g *gidWriter) localAxes(w *bufio.Writer) {
+	for _, kind := range []struct{ name, shape string }{{"Beams", "Linear"}, {"Shells", "Triangle"}, {"Membranes", "Triangle"}} {
+		started := false
+		for k, el := range g.m.elems {
+			of, axes := g.axesOf(k)
+			if of != kind.name || el.hidden() {
+				continue
+			}
+			if !started {
+				started = true
+				fmt.Fprintf(w, "GaussPoints \"%s_axes\" ElemType %s\nNumber Of Gauss Points: 1\nNatural Coordinates: Internal\nEnd GaussPoints\n", kind.name, kind.shape)
+				fmt.Fprintf(w, "Result \"%s//Local_axes\" \"Local_axes\" %s LocalAxes OnGaussPoints \"%s_axes\"\nValues\n", kind.name, g.axesLength(kind.name), kind.name)
+			}
+			a, b, c := gidEuler(axes)
+			fmt.Fprintf(w, "%d %s %s %s\n", g.element(k), gidNumber(a), gidNumber(b), gidNumber(c))
+		}
+		if started {
+			w.WriteString("End Values\n")
+		}
+	}
+}
+
+// axesLength is the length of the arrows of the local axes of a kind of elements: 0.6 of the median side of them, so that
+// those of neighbours do not cover each other, between 1 % and 10 % of the diagonal of the model.
+func (g *gidWriter) axesLength(kind string) string {
+	var sides []float64
+	for k, el := range g.m.elems {
+		if of, _ := g.axesOf(k); of == kind && !el.hidden() {
+			sides = append(sides, g.m.Nodes[el.nodes[1]].sub(g.m.Nodes[el.nodes[0]]).norm())
+		}
+	}
+	slices.Sort(sides)
+	low, high := g.m.Nodes[0], g.m.Nodes[0]
+	for _, p := range g.m.Nodes {
+		for c := range 3 {
+			low[c], high[c] = min(low[c], p[c]), max(high[c], p[c])
+		}
+	}
+	diagonal := high.sub(low).norm()
+	return strconv.FormatFloat(min(max(0.8*sides[len(sides)/2], 0.01*diagonal), 0.1*diagonal), 'g', 4, 64)
+}
+
+// axesOf gives the local axes of an element and the group of results it is in; "" for those without axes that matter
+// (trusses, cables, solids).
+func (g *gidWriter) axesOf(k int) (string, [3]vec3) {
+	el := g.m.elems[k]
+	switch {
+	case el.typ.name == "MEMBRANE3" && g.m.mem != nil: // the membrane analysis
+		a := g.m.mem.el[k].axes
+		return "Membranes", [3]vec3{a[0], a[1], a[0].cross(a[1])}
+	case el.typ.name == "MEMBRANE3" && el.shell != nil:
+		return "Membranes", el.shell.axes
+	case el.typ.name == "SHELL3D" && el.shell != nil:
+		return "Shells", el.shell.axes
+	case (el.typ.name == "FRAME2D" || el.typ.name == "FRAME3D") && el.bar != nil:
+		return "Beams", el.bar.axes
+	}
+	return "", [3]vec3{}
+}
+
+// gidEuler gives the three angles (z, x, z, in radians) with which GiD has some axes: x = (cc·ca − sc·cb·sa,
+// −sc·ca − cc·cb·sa, sb·sa), y = (cc·sa + sc·cb·ca, −sc·sa + cc·cb·ca, −sb·ca), z = (sc·sb, cc·sb, cb).
+func gidEuler(axes [3]vec3) (a, b, c float64) {
+	x, y, z := axes[0], axes[1], axes[2]
+	s := math.Hypot(z[0], z[1])
+	b = math.Atan2(s, z[2])
+	if s < 1e-9 { // z is ± the global one: one angle is enough
+		return math.Atan2(0-x[1]*math.Copysign(1, z[2]), x[0]), b, 0
+	}
+	return math.Atan2(x[2], 0-y[2]), b, math.Atan2(z[0], z[1])
 }
 
 func (g *gidWriter) state(w *bufio.Writer, s gidState) {
@@ -452,14 +531,14 @@ func (g *gidWriter) barForces(w *bufio.Writer, s gidState, header gidHeader, end
 		return
 	}
 	for _, f := range []struct {
-		name   string
-		values [][]float64
-	}{{"Beams//Axial_Force", e.N}, {"Beams//Y'_Shear", e.Vy}, {"Beams//Z'_Shear", e.Vz}, {"Beams//Torsion", e.T},
-		{"Beams//Y'_Moments", e.My}, {"Beams//Z'_Moments", e.Mz}} {
+		name, symbol string
+		values       [][]float64
+	}{{"Beams//Axial_Force", "N", e.N}, {"Beams//Y'_Shear", "Qy'", e.Vy}, {"Beams//Z'_Shear", "Qz'", e.Vz}, {"Beams//Torsion", "T", e.T},
+		{"Beams//Y'_Moments", "My'", e.My}, {"Beams//Z'_Moments", "Mz'", e.Mz}} {
 		if f.values == nil {
 			continue
 		}
-		header(f.name, "Scalar", `OnGaussPoints "Bars"`)
+		header(f.name, "Scalar", `OnGaussPoints "Bars"`, f.symbol)
 		for k, values := range f.values {
 			if len(values) == 0 || len(e.X[k]) != len(values) || g.m.elems[k].hidden() {
 				continue
@@ -481,11 +560,11 @@ func (g *gidWriter) barForces(w *bufio.Writer, s gidState, header gidHeader, end
 		values [][]float64
 		axis   int
 		sign   float64
-	}{{"Vy", e.Vy, 1, 1}, {"Vz", e.Vz, 2, 1}, {"My", e.My, 2, 1}, {"Mz", e.Mz, 1, -1}} {
+	}{{"Qy'", e.Vy, 1, 1}, {"Qz'", e.Vz, 2, 1}, {"My'", e.My, 2, 1}, {"Mz'", e.Mz, 1, -1}} {
 		if f.values == nil {
 			continue
 		}
-		header(gidDiagrams+f.name, "Vector", `OnGaussPoints "Bars"`)
+		header(gidDiagrams+f.name, "Vector", `OnGaussPoints "Bars"`, "x", "y", "z", f.name)
 		for k, values := range f.values {
 			if len(values) == 0 || len(e.X[k]) != len(values) || g.m.elems[k].hidden() || g.m.elems[k].bar == nil {
 				continue
@@ -536,33 +615,54 @@ func gidResample(x, v []float64, count int) []float64 {
 	return out
 }
 
-// shellForces writes the forces, moments and stresses of the shells at their corners.
+// shellForces writes the forces, moments and stresses of the shells at their corners, averaged at each node with those of
+// the elements round it that go on in its plane, of the same thickness and material (continues), as the viewer draws
+// them: continuous over a wall, but not round its edges. Those of each element alone are in the results of fem.
 func (g *gidWriter) shellForces(w *bufio.Writer, s gidState, header gidHeader, end func()) {
 	sh := s.shells
 	if sh == nil || sh.Nx == nil {
 		return
 	}
-	// the matrices: xx, yy, zz, xy, yz, xz
-	matrix := func(name string, xx, yy, xy [][]float64) {
+	// The matrices: xx, yy, zz, xy, yz, xz, named by their symbol and the local axes (Nx', Ny', Nxy'). And their principal
+	// values in the plane of the shell (N1, N2), each as a result of its own: GiD sorts the 0 of the normal among those that
+	// it calculates, so its second one is 0 where the first is a tension and the other a compression.
+	matrix := func(name, symbol, suffix string, xx, yy, xy [][]float64, smooth [][][]float64) {
+		if smooth[0] != nil && smooth[1] != nil && smooth[2] != nil {
+			xx, yy, xy = smooth[0], smooth[1], smooth[2]
+		}
 		if xx == nil || yy == nil || xy == nil {
 			return
 		}
-		header(name, "Matrix", `OnGaussPoints "Shells"`, "Sxx", "Syy", "Szz", "Sxy", "Syz", "Sxz")
-		for k := range xx {
-			if len(xx[k]) < 3 {
-				continue
-			}
-			for c := range 3 {
-				if c == 0 {
-					w.WriteString(strconv.Itoa(g.element(k)))
+		corners := func(value func(k, c int) string) {
+			for k := range xx {
+				if len(xx[k]) < 3 {
+					continue
 				}
-				fmt.Fprintf(w, " %s %s 0 %s 0 0\n", gidNumber(xx[k][c]), gidNumber(yy[k][c]), gidNumber(xy[k][c]))
+				w.WriteString(strconv.Itoa(g.element(k)))
+				for c := range 3 {
+					w.WriteString(" " + value(k, c) + "\n")
+				}
 			}
+			end()
 		}
-		end()
+		shear := symbol
+		if symbol == "S" {
+			shear = "T" // the stresses: Sx', Sy', Txy'
+		}
+		header(name, "Matrix", `OnGaussPoints "Shells"`, symbol+"x'", symbol+"y'", symbol+"z'", shear+"xy'", shear+"yz'", shear+"xz'")
+		corners(func(k, c int) string {
+			return gidNumber(xx[k][c]) + " " + gidNumber(yy[k][c]) + " 0 " + gidNumber(xy[k][c]) + " 0 0"
+		})
+		for i, label := range []string{symbol + "1", symbol + "2"} {
+			header("Shells//"+label+suffix, "Scalar", `OnGaussPoints "Shells"`, label)
+			corners(func(k, c int) string {
+				p1, p2 := planePrincipal(xx[k][c:c+1], yy[k][c:c+1], xy[k][c:c+1], 1)
+				return gidNumber([2]float64{p1[0], p2[0]}[i])
+			})
+		}
 	}
-	matrix("Shells//Axial_Force", sh.Nx, sh.Ny, sh.Nxy)
-	matrix("Shells//Moments", sh.Mx, sh.My, sh.Mxy)
+	matrix("Shells//Axial_Force", "N", "", sh.Nx, sh.Ny, sh.Nxy, sh.smooth[:3])
+	matrix("Shells//Moments", "M", "", sh.Mx, sh.My, sh.Mxy, sh.smooth[3:])
 	if sh.Qx != nil && sh.Qy != nil {
 		header("Shells//Shear", "Vector", `OnGaussPoints "Shells"`, "Qx'", "Qy'", "Q0")
 		for k := range sh.Qx {
@@ -573,7 +673,11 @@ func (g *gidWriter) shellForces(w *bufio.Writer, s gidState, header gidHeader, e
 				if c == 0 {
 					w.WriteString(strconv.Itoa(g.element(k)))
 				}
-				fmt.Fprintf(w, " %s %s 0\n", gidNumber(*sh.Qx[k]), gidNumber(*sh.Qy[k]))
+				qx, qy := *sh.Qx[k], *sh.Qy[k]
+				if x, y := sh.smoothQ[0], sh.smoothQ[1]; x != nil && y != nil && len(x[k]) > c && len(y[k]) > c {
+					qx, qy = x[k][c], y[k][c]
+				}
+				fmt.Fprintf(w, " %s %s 0\n", gidNumber(qx), gidNumber(qy))
 			}
 		}
 		end()
@@ -581,9 +685,9 @@ func (g *gidWriter) shellForces(w *bufio.Writer, s gidState, header gidHeader, e
 	for _, face := range []struct {
 		name string
 		s    *ShellStress
-	}{{"Shells//Stresses_Top", sh.Top}, {"Shells//Stresses_Bottom", sh.Bottom}} {
+	}{{"_Top", sh.Top}, {"_Bottom", sh.Bottom}} {
 		if face.s != nil {
-			matrix(face.name, face.s.Sxx, face.s.Syy, face.s.Sxy)
+			matrix("Shells//Stresses"+face.name, "S", face.name, face.s.Sxx, face.s.Syy, face.s.Sxy, face.s.smooth[:])
 		}
 	}
 }

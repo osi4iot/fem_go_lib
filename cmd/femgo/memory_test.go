@@ -15,7 +15,7 @@ func TestLimitMemory(t *testing.T) {
 	var log bytes.Buffer
 	c := common{}
 	c.limitMemory(&log)
-	if share := float64(c.maxMemoryMB) / float64(free); share < 0.6 || share > 1 || !strings.Contains(log.String(), "80 %") {
+	if share := float64(c.maxMemoryMB) / float64(free); share < 0.6 || share > 1 || !strings.Contains(log.String(), "Available memory: ") || !strings.Contains(log.String(), "Available CPUs: ") {
 		t.Errorf("%d of %d MB: %s", c.maxMemoryMB, free, log.String())
 	}
 	c = common{maxMemoryMB: 300}

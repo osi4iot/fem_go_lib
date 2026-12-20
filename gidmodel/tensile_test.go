@@ -123,7 +123,7 @@ nodes 1 2 3 4
 end group
 `)
 	tree := spd(t)
-	assign(t, tree, "membranes", "Fabric", map[string]string{"orientation": "1,0,0", "prestress_warp": "5850", "prestress_weft": "5550"})
+	assign(t, tree, "membranes", "Fabric", map[string]string{"axes": "direction", "orientation": "1,0,0", "prestress_warp": "5850", "prestress_weft": "5550"})
 	assign(t, tree, "supports", "Edge", nil)
 	if _, _, _, err := Model(m, tree); err == nil || !strings.Contains(err.Error(), "geometry nonlinear") {
 		t.Fatalf("membranes in a linear analysis: %v", err)
@@ -188,7 +188,7 @@ func TestSemirigid(t *testing.T) {
 // A bar pushed along its axis on a roller over a plane at 30° from the horizontal about y: the tip moves along it.
 func TestInclined(t *testing.T) {
 	m := mesh(t, cantilever)
-	inclined := map[string]string{"fix_ux": "0", "fix_uy": "1", "fix_uz": "1", "axis_x": "0.8660254037844386,0,0.5", "axis_y": "0,1,0"}
+	inclined := map[string]string{"fix_ux": "0", "fix_uy": "1", "fix_uz": "1", "axes": "vectors", "axis_x": "0.8660254037844386,0,0.5", "axis_y": "0,1,0"}
 	tree := spd(t)
 	assign(t, tree, "bars", "Bar", nil)
 	assign(t, tree, "supports", "Start", map[string]string{"fix_rx": "1"})
@@ -201,8 +201,8 @@ func TestInclined(t *testing.T) {
 	near(t, "slope", r.Nodes["uz"][1]/r.Nodes["ux"][1], math.Tan(math.Pi/6), 1e-6)
 
 	for want, values := range map[string]map[string]string{
-		"only one":      {"axis_x": "1,0,0"},
-		"only holds at": {"angle": "30", "uz": "0.01"},
+		"only one":      {"axes": "vectors", "axis_x": "1,0,0", "axis_y": ""},
+		"only holds at": {"axes": "angle", "angle": "30", "uz": "0.01"},
 	} {
 		tree = spd(t)
 		assign(t, tree, "bars", "Bar", nil)
@@ -216,7 +216,7 @@ func TestInclined(t *testing.T) {
 	tree = spd(t)
 	assign(t, tree, "bars", "Bar", nil)
 	assign(t, tree, "supports", "Start", map[string]string{"fix_rx": "1"})
-	assign(t, tree, "springs", "Tip", map[string]string{"kuy": "1e12", "kuz": "1e12", "axis_x": "0.8660254037844386,0,0.5", "axis_y": "0,1,0"})
+	assign(t, tree, "springs", "Tip", map[string]string{"kuy": "1e12", "kuz": "1e12", "axes": "vectors", "axis_x": "0.8660254037844386,0,0.5", "axis_y": "0,1,0"})
 	assign(t, tree, "point_loads", "Tip", map[string]string{"fx": "1e5"})
 	_, rs := solve(t, m, tree)
 	near(t, "spring", rs.Nodes["ux"][1], r.Nodes["ux"][1], 1e-2)
@@ -280,7 +280,7 @@ func TestSelfWeight(t *testing.T) {
 		assign(t, tree, "supports", "Base supports", map[string]string{"fix_rx": "1", "fix_ry": "1", "fix_rz": "1"})
 		return tree
 	}
-	const q = 2.85e-3 * 7850 * 9.81 // of the IPE 200
+	const q = 2.8499e-3 * 7850 * 9.81 // of the IPE 200
 	tree := frame()
 	assign(t, tree, "self_weight", "Beam", nil)
 	model, r := solve(t, m, tree)
@@ -288,12 +288,19 @@ func TestSelfWeight(t *testing.T) {
 		t.Errorf("loads %s", s)
 	}
 	near(t, "the beam", r.Summary.Reactions["fz"], 4*q, 1e-6)
-	assign(t, tree, "self_weight", "Columns", map[string]string{"towards": "0,0,-2"})
+	assign(t, tree, "self_weight", "Columns", nil)
 	_, r = solve(t, m, tree)
 	near(t, "all the bars", r.Summary.Reactions["fz"], 10*q, 1e-6)
 	assign(t, tree, "self_weight", "Beam", nil)
 	if _, _, w, _ := Model(m, tree); len(w) == 0 || !strings.Contains(strings.Join(w, ";"), "twice") {
 		t.Errorf("warnings %v", w)
+	}
+	tree = frame() // the gravity of Problem, with any length of its direction
+	assign(t, tree, "self_weight", "Beam", nil)
+	set(t, tree, "general", map[string]string{"gravity": "2", "gravity_nx": "3", "gravity_nz": "-4"})
+	model, _ = solve(t, m, tree)
+	if s := fmt.Sprint(model["loads"]); s != "[map[elements:elements of Beam gravity:[1.2 0 -1.6]]]" {
+		t.Errorf("loads %s", s)
 	}
 
 	tree = spd(t)

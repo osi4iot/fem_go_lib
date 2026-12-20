@@ -213,7 +213,22 @@ Instead of an object, a material may be a name: `"materials": { "m": "S275" }`. 
 | `Avy`, `Avz` | Shear areas along local y and z | frames: their shear deformation (Timoshenko, §4.1b) |
 | `layers` | `[{"material": "cfrp", "t": 0.25e-3, "angle": 45}, …]`, from the bottom (−z) to the top; `t` is their sum | shells (§4.4b) |
 | `angle` | Degrees from the local x of the element to the direction 1 of an orthotropic material | shells (§4.4b) |
-| `shape` | `{"rect": [b, h]}`, `{"circle": d}`, `{"tube": [d, t]}` | computes A, Iz, Iy, J, hy, hz, P, Zy, Zz when not given (Zz = b·h²/4 of a rectangle, d³/6 of a circle, (d³ − dᵢ³)/6 of a tube), and the shear areas when the shear deformation is taken (5/6·A of a rectangle, 0.9·A of a circle, A/2 of a tube) |
+| `shape` | `{"rect": [b, h]}`, `{"circle": d}`, `{"tube": [d, t]}`, `{"profile": "IPE 200"}` | computes A, Iz, Iy, J, hy, hz, P, Zy, Zz when not given (Zz = b·h²/4 of a rectangle, d³/6 of a circle, (d³ − dᵢ³)/6 of a tube), and the shear areas when the shear deformation is taken (5/6·A of a rectangle, 0.9·A of a circle, A/2 of a tube) |
+
+**Steel profiles.** `{"profile": "IPE 200"}` takes the properties of a row of the catalogue `profiles.csv`; those given beside it win, as with the other shapes. The name is that of the catalogue, in any case and spacing (`ipe200`, `HE 200 B`, `L 100x10`); an unknown one is an error that lists those of its series. `fem.SteelProfiles()` has them all.
+
+| Series | Names |
+|---|---|
+| `IPE`, `IPE A`, `IPE AA`, `IPE O`, `IPE R`, `IPE V`, `IPE 750`, `IPN`, `HEA`, `HEAA`, `HEB`, `HEM` | `IPE 200`, `IPE A 200`, `IPE 750x147`, `HEB 300` |
+| `UPN`, `UPE` | `UPN 200` |
+| `L equal`, `L unequal` | `L 100x100x10`, `L 150x100x10` |
+| `CHS`, `SHS`, `RHS`, `hot` (EN 10210-2) and `cold` (EN 10219-2) | `CHS 168.3x8`, `RHS 200x100x8`; cold formed, `RHS 200x100x8 cold` |
+| `UB`, `UC`, `UBP`, `PFC` | `UB 457x191x67`, `PFC 200x90x30` |
+
+- The local y is the depth: `Iz`, `Zz`, `Avy` are those of the strong axis (the Iy, Wpl,y of EN 1993). **Angles**: the local axes are the principal ones, z that of the larger inertia (at 45° to the legs of an equal one): turn the bar with `orientation`.
+- The properties are calculated from the nominal sizes with their fillets; they agree with the published tables within 1 % (2 % in a few plastic moduli of UPN), but for J of IPN, HEAA and UPN, which the tables give by approximate formulas (up to 9 % apart).
+- `Avy`, `Avz` are for the shear deformation, not the resisting areas of EN 1993-1-1. The bars have no warping, and the shear centre is taken at the centroid: a channel or an angle loaded through its web twists, which the model does not tell.
+- Only the round tubes (CHS) have stresses drawn in their section.
 
 ### 4.4 `SHELL3D`
 

@@ -53,6 +53,8 @@ type builder struct {
 	kind     string // of the analysis
 	large    bool   // geometry nonlinear (static or transient)
 	tensile  bool   // it has cables or membranes
+	plastic  bool   // it has plastic hinges or plasticity, which the static analysis follows by steps
+	moved    bool   // a support has a displacement given
 	// the nodes and the elements of the model, by their numbers in GiD
 	nodeIndex, elemIndex     map[int]int
 	nodeIDs, elemIDs         []int          // the numbers in GiD of the nodes and the elements of the model, in its order
@@ -175,6 +177,17 @@ func (b *builder) groups(condition string) []*Node {
 	var out []*Node
 	for _, g := range c.Children {
 		if g.Tag == "group" && g.Attrs["state"] != "hidden" {
+			out = append(out, g)
+		}
+	}
+	return out
+}
+
+// groupsOn are those given on points, lines or surfaces, of a condition that takes several.
+func (b *builder) groupsOn(condition, entity string) []*Node {
+	var out []*Node
+	for _, g := range b.groups(condition) {
+		if or(g.Attrs["ov"], "point") == entity {
 			out = append(out, g)
 		}
 	}
@@ -381,7 +394,7 @@ func (b *builder) properties(of map[int]assigned) {
 					p["section"] = sec
 					usedSection[sec] = true
 					if t == "FRAME3D" {
-						if o := vector(g, "orientation"); o != nil {
+						if o := direction(g); o != nil {
 							p["orientation"] = o
 						}
 					}
@@ -397,6 +410,7 @@ func (b *builder) properties(of map[int]assigned) {
 							p["releases"] = r
 						}
 					}
+					b.plasticHinges(g, t, p)
 					if only := g.value("only"); strings.HasPrefix(t, "TRUSS") && (only == "tension" || only == "compression") {
 						p["only"] = only
 					}
@@ -411,13 +425,16 @@ func (b *builder) properties(of map[int]assigned) {
 						p["section"] = sec
 					}
 					if kind != "plane" {
-						if o := vector(g, "orientation"); o != nil {
+						if o := direction(g); o != nil {
 							p["orientation"] = o
 						}
 					}
 					if warp, weft := number(g, "prestress_warp", 0), number(g, "prestress_weft", 0); kind == "membranes" && (warp != 0 || weft != 0) {
 						p["prestress"] = []float64{warp, weft}
 					}
+				}
+				if kind != "bars" && kind != "membranes" {
+					b.plasticity(mat, p)
 				}
 				props = append(props, p)
 			}
@@ -457,12 +474,18 @@ func (b *builder) properties(of map[int]assigned) {
 		switch shape := or(s.value("shape"), "none"); shape {
 		case "rect":
 			sec["shape"] = map[string]any{"rect": []float64{positive(s, "b"), positive(s, "h")}}
+		case "profile":
+			profile := s.value("profile")
+			if profile == "" {
+				fail("the section %q has no steel profile: choose it", name)
+			}
+			sec["shape"] = map[string]any{"profile": profile}
 		case "circle":
 			sec["shape"] = map[string]any{"circle": positive(s, "d")}
 		case "tube":
 			sec["shape"] = map[string]any{"tube": []float64{positive(s, "d"), positive(s, "t")}}
 		}
-		for _, k := range []string{"A", "Iz", "Iy", "J"} {
+		for _, k := range []string{"A", "Iz", "Iy", "J", "Zz", "Zy"} {
 			if v := number(s, k, 0); v != 0 {
 				sec[k] = v
 			}
@@ -642,6 +665,7 @@ func (b *builder) supports() {
 		for _, d := range b.dofsOf(dofs) {
 			if flag(g, "fix_"+d) {
 				fixed[d] = number(g, d, 0)
+				b.moved = b.moved || fixed[d] != 0
 			}
 		}
 		if len(fixed) == 0 {
@@ -658,7 +682,7 @@ func (b *builder) supports() {
 		}
 		supports = append(supports, s)
 	}
-	for _, g := range b.groups("springs") {
+	for _, g := range b.groupsOn("springs", "point") {
 		if !mechanics {
 			break
 		}
@@ -673,6 +697,9 @@ func (b *builder) supports() {
 			b.axes(g, s)
 			springs = append(springs, s)
 		}
+	}
+	if mechanics {
+		springs = append(springs, b.foundations()...)
 	}
 	for _, g := range b.groups("temperatures") {
 		if !heat {
@@ -695,21 +722,41 @@ func (b *builder) supports() {
 
 // axes gives a support or a spring its local axes, if the group has them: in 3D two vectors, or the angle about z.
 func (b *builder) axes(g *Node, s map[string]any) bool {
-	if b.dim == 3 {
+	chosen := g.value("axes")
+	if chosen == "global" {
+		return false
+	}
+	if b.dim == 3 && chosen != "angle" {
 		x, y := vector(g, "axis_x"), vector(g, "axis_y")
 		if (x == nil) != (y == nil) {
 			fail("%s has only one of its two local axes: give Local x and Local y", where(g))
+		}
+		if x == nil && chosen == "vectors" {
+			fail("%s has its axes by vectors, which are not given: Local x and Local y", where(g))
 		}
 		if x != nil {
 			s["axes"] = map[string]any{"x": x, "y": y}
 			return true
 		}
 	}
-	if a := number(g, "angle", 0); a != 0 {
+	if a := number(g, "angle", 0); a != 0 && chosen != "vectors" {
 		s["angle"] = a
 		return true
 	}
 	return false
+}
+
+// direction is the orientation given to a bar, a shell or a membrane (nil: the automatic one).
+func direction(g *Node) []float64 {
+	chosen := g.value("axes")
+	if chosen == "automatic" {
+		return nil
+	}
+	o := vector(g, "orientation")
+	if o == nil && chosen == "direction" {
+		fail("%s has its axes by a direction, which is not given: a vector x,y,z", where(g))
+	}
+	return o
 }
 
 // lineHinges are the lines along which the shells turn.
@@ -805,7 +852,7 @@ func (b *builder) caseOf(g *Node, load map[string]any) {
 	if flag(g, "follower") && b.large { // as the tree: only with large displacements
 		load["follower"] = true
 	}
-	if flag(g, "fixed") && (b.kind == "static" && b.large || b.kind == "buckling") { // as the tree
+	if flag(g, "fixed") && (b.kind == "static" && (b.large || b.plastic) || b.kind == "buckling") { // as the tree
 		load["fixed"] = true
 	}
 }
@@ -821,38 +868,54 @@ func components(g *Node, names []string) map[string]any {
 	return out
 }
 
-// selfWeight is the weight of the elements of its groups, downwards unless they say where.
-func (b *builder) selfWeight() {
+// alike names the case, the function and whether it is constant of a load of self weight.
+func alike(load map[string]any) string {
+	return fmt.Sprint(load["case"], "\x00", load["function"], "\x00", load["fixed"])
+}
+
+// selfWeight is the weight of the elements of its groups, with the gravity of Problem; nodal tells that there are masses on
+// nodes, which weigh when it is of all the elements.
+func (b *builder) selfWeight(nodal bool) {
 	if b.problem == "thermal" {
 		return
 	}
+	general := b.tree.find("container", "general")
+	g, to := number(general, "gravity", 9.81), []float64{number(general, "gravity_nx", 0), number(general, "gravity_ny", 0), number(general, "gravity_nz", 0)}
+	if b.dim == 2 {
+		to[2] = 0 // hidden
+	}
+	l := math.Sqrt(to[0]*to[0] + to[1]*to[1] + to[2]*to[2])
+	if l == 0 { // downwards
+		to[b.dim-1], l = -1, 1
+	}
 	weighed, all := map[string]bool{}, false
-	for _, g := range b.groups("self_weight") {
-		a := number(g, "g", 9.81)
-		if a == 0 {
-			continue
+	// the loads of groups that make up the whole model, between them, are one: with the masses of the nodes
+	type part struct {
+		loads []map[string]any
+		n     int
+		twice bool
+	}
+	parts := map[string]*part{}
+	for _, group := range b.groups("self_weight") {
+		if g == 0 {
+			break
 		}
-		to := []float64{0, 0, -1}
-		if b.dim == 2 {
-			to = []float64{0, -1, 0}
-		}
-		if v := vector(g, "towards"); v != nil {
-			to = v
-		}
-		l := math.Sqrt(to[0]*to[0] + to[1]*to[1] + to[2]*to[2])
 		acceleration := make([]float64, b.dim)
 		for i := range acceleration {
 			if to[i] != 0 {
-				acceleration[i] = a * to[i] / l
+				acceleration[i] = g * to[i] / l
 			}
 		}
 		load := map[string]any{"gravity": acceleration}
-		b.caseOf(g, load)
-		name := b.elems(g)
+		b.caseOf(group, load)
+		name := b.elems(group)
 		for _, k := range b.elemSets[name] {
 			key := fmt.Sprintf("%v %d", load["case"], k)
 			if weighed[key] {
-				b.warn("elements of the group %q have their self weight twice: it is added up", g.Attrs["n"])
+				if p := parts[alike(load)]; p != nil {
+					p.twice = true
+				}
+				b.warn("elements of the group %q have their self weight twice: it is added up", group.Attrs["n"])
 				break
 			}
 		}
@@ -862,15 +925,34 @@ func (b *builder) selfWeight() {
 		if len(b.elemSets[name]) == len(b.elemIDs) {
 			all = true // with the masses of the nodes
 		} else {
+			key := alike(load)
+			if parts[key] == nil {
+				parts[key] = &part{}
+			}
+			p := parts[key]
+			p.loads, p.n = append(p.loads, load), p.n+len(b.elemSets[name])
 			load["elements"] = name
 		}
 		b.loads = append(b.loads, load)
 	}
+	for _, p := range parts {
+		if p.n != len(b.elemIDs) || p.twice {
+			continue
+		}
+		all = true
+		delete(p.loads[0], "elements")
+		b.loads = slices.DeleteFunc(b.loads, func(l any) bool {
+			m, ok := l.(map[string]any)
+			return ok && slices.ContainsFunc(p.loads[1:], func(o map[string]any) bool {
+				return m["elements"] == o["elements"] && m["gravity"] != nil && alike(m) == alike(o)
+			})
+		})
+	}
 	if len(weighed) == 0 {
 		return
 	}
-	if b.groups("masses") != nil && !all {
-		b.warn("the weight of Masses is not in the self weight, which is not of all the elements: give it as Point loads")
+	if nodal && !all {
+		b.warn("the weight of Masses (but of those on bars) is not in the self weight, which is not of all the elements: give it to all of them, or give that weight as loads")
 	}
 	if gravity := b.tree.find("container", "gravity"); gravity != nil && flag(gravity, "active") {
 		b.warn("the model has both Self weight and Gravity: the weight is added up")
@@ -902,6 +984,10 @@ func (b *builder) structuralLoads() {
 		}
 	}
 	for _, g := range b.groups("shell_loads") {
+		if g.value("kind") == "hydrostatic" {
+			b.add(map[string]any{"elements": b.elems(g), "hydrostatic": b.hydrostatic(g, true)}, g)
+			continue
+		}
 		if p := number(g, "p", 0); p != 0 {
 			b.add(map[string]any{"elements": b.elems(g), "p": p}, g)
 		}
@@ -911,6 +997,10 @@ func (b *builder) structuralLoads() {
 		}
 	}
 	for _, g := range b.groups("boundary_loads") {
+		if g.value("kind") == "hydrostatic" {
+			b.add(map[string]any{"boundary": b.nodes(g), "hydrostatic": b.hydrostatic(g, false)}, g)
+			continue
+		}
 		if p := number(g, "p", 0); p != 0 {
 			b.add(map[string]any{"boundary": b.nodes(g), "p": p}, g)
 		}
@@ -925,21 +1015,12 @@ func (b *builder) structuralLoads() {
 			b.add(c, g)
 		}
 	}
-	b.selfWeight()
+	b.selfWeight(b.masses())
 	if gravity := b.tree.find("container", "gravity"); gravity != nil && flag(gravity, "active") {
 		g := []float64{number(gravity, "gx", 0), number(gravity, "gy", 0), number(gravity, "gz", 0)}[:b.dim]
 		load := map[string]any{"gravity": g}
 		b.caseOf(gravity, load)
 		b.loads = append(b.loads, load)
-	}
-	var masses []any
-	for _, g := range b.groups("masses") {
-		if m := number(g, "m", 0); m != 0 {
-			masses = append(masses, map[string]any{"nodes": b.nodes(g), "m": m})
-		}
-	}
-	if masses != nil {
-		b.model["masses"] = masses
 	}
 }
 
@@ -1103,7 +1184,7 @@ func (b *builder) analysis() {
 	if s := or(a.value("solver"), "auto"); s != "auto" {
 		out["solver"] = s
 	}
-	if b.large {
+	if b.large || b.plastic {
 		if b.tensile {
 			out["maxIterations"] = 400
 		}
@@ -1116,9 +1197,20 @@ func (b *builder) analysis() {
 	case "static":
 		if structural && a.value("geometry") == "nonlinear" {
 			out["geometry"] = "nonlinear"
+		}
+		if b.large || b.plastic {
 			integer("increments")
-			if a.value("control") == "arcLength" {
+			collapse := b.plastic && flag(a, "collapse")
+			if collapse {
+				out["collapse"] = true
+			}
+			switch control := or(a.value("control"), "auto"); {
+			case control == "arcLength":
 				out["control"] = "arcLength"
+			case control == "load" && collapse:
+				fail("Up to collapse follows the path by arc length: choose Control auto or arcLength in Analysis")
+			case b.plastic && (control == "load" || !collapse && (b.moved || b.model["contacts"] != nil)):
+				out["control"] = "load"
 			}
 		}
 	case "modal", "buckling":

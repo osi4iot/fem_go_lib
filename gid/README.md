@@ -42,7 +42,9 @@ folder `exec`; else with the one in the PATH or in the bin folder of Go.
 2. Make groups of what has the same data, and give them their conditions in the tree:
    - Properties: Bars (lines: frames or trusses, material, section), Shells (surfaces meshed with linear triangles,
      thickness), Membranes (the same, see below), 2D continuum (surfaces of a 2D model), Solids (volumes). The materials and the sections are in the
-     tree: copy one (right button) to make another. A usual material (S275, C25/30, 6061-T6, C24…) takes its values
+     tree: copy one (right button) to make another. A section is a steel profile of the catalogue (Shape: profile, then
+     its Series and Profile: IPE, HE, UPN, angles, hollow sections, UB, UC…), a rectangle, a circle, a tube, or its
+     own properties (none). A usual material (S275, C25/30, 6061-T6, C24…) takes its values
      from femgo.
      The ends of a frame may be hinges (both bendings or one) or semi-rigid: the stiffness of each rotation, empty for
      a rigid one and 0 for a free one (also the twist). Line hinges of shells: lines along which the shells turn.
@@ -52,9 +54,20 @@ folder `exec`; else with the one in the PATH or in the bin folder of Go.
      the result is its equilibrium with the loads, so the tension at the end is not the one given. Bar loads on cables and trusses go to their
      nodes: mesh a cable with several elements, so that it takes its shape.
    - Constraints: Fix constraints, the displacements and rotations held (at 0 or at a value); Elastic constraints, springs; temperatures. An inclined support or
-     spring gives its angle about Z or, in 3D, its local x and y as vectors; an inclined support holds only at 0.
-   - Loads: on points, along bars, on shells, on the faces of solids and the edges of the 2D continuum, the self weight of the groups given (downwards),
-     temperature changes, masses, and the thermal ones. Each may name a load case and a time function.
+     spring
+     chooses its Axes: turned about Z by an angle or, in 3D, its local x and y as vectors; an inclined support holds only
+     at 0. Elastic constraints (the buttons points, lines and surfaces change the units): springs on
+     points (N/m), along lines (per metre: N/m²) and on surfaces (per m²: the modulus of the ground, N/m³), whatever the
+     mesh. Under frames they are continuous in linear analyses.
+   - Loads: on points, along bars, on shells, on the faces of solids and the edges of the 2D continuum, the self weight of the groups given (with the g and the direction of Problem),
+     temperature changes, and the thermal ones. Each may name a load case and a time function.
+     Shell loads and Pressures on solids are uniform or hydrostatic: the level of the liquid, its density and a point in
+     it (the shells need it: they are pushed away from it).
+   - Plasticity (static analysis): of the shells, the 2D continuum and the solids, in their material (fy, hardening); of
+     the frames, Plastic hinges in Bars (Mp, or fy·Z). Analysis - Up to collapse goes on past the loads to the factor by
+     which the structure collapses, which is in the Summary.
+   - Masses, Added masses: on points (kg), along lines (kg/m: of the bars, or of the nodes of the sides of surfaces) and on surfaces
+     (kg/m²), besides those of the materials. They weigh in Self weight when it is of all the elements.
    - Contact: Contact surfaces (lines of the 2D continuum, faces of solids, shells) with their pair and role (slave,
      master, or self), and in Pairs the method (auto, penalty, dual), friction, search distance, penalty, wear and,
      for the heat, conductance. Two bodies at the same place with their own nodes: give each surface its body (the
@@ -83,13 +96,15 @@ folder `exec`; else with the one in the PATH or in the bin folder of Go.
    The panel **femgo results** opens on the left of the drawing with a tree of what the calculation gave, by kind of
    element, and each item is drawn the way it is usually seen with one click: the reactions as vectors (Fx, Fy, Fz as
    arrows along their axes); the axial and shear forces, torsion and bending moments as
-   diagrams along the bars (the bending moments on the side of the fibre in tension), coloured by their value (GiD's own style of diagrams comes back when the panel closes); the forces, moments and stresses of the shells and the stresses and strains of the continuum as contours,
-   with their principal directions as vectors. Components that are only noise beside the others of their kind (uz of
-   a plane model, My of bars that bend only about z) are left out. Above, the analysis and the step (with the
+   diagrams along the bars (the bending moments on the side of the fibre in tension), coloured by their value (GiD's own style of diagrams comes back when the panel closes); the forces, moments and stresses of the shells (averaged at each node with those of the elements round it in the same plane, of the same thickness and material) and the stresses and strains of the continuum as contours,
+   with their principal directions as vectors; and the local axes of the bars, the shells and the membranes (x' red,
+   y' green, z' blue), in which their forces are given. Components that are only noise beside the others of their kind (uz of
+   a plane model, My' of bars that bend only about z') are left out. Above, the analysis and the step (with the
    frequency of a mode, the factor of a buckling shape, the load factor of a load step or the time of a transient), and
-   Deformed shape, which draws the item on the deformed geometry (off when the postprocess opens), with its Scale: a
-   slider from none to three times the scale of GiD (a tenth of the diagonal of the model for the largest
-   displacement), or the factor typed (1: the true size); below the tree, the slider of the animation (the step, or
+   Deformed shape, which draws the item on the deformed geometry (off when the postprocess opens), with its Scale,
+   the true one (1) to begin with (that of GiD for a mode or a buckling shape): the factor typed, the slider, from none
+   to three times the scale of GiD (the largest displacement drawn as a tenth of the diagonal of the model), or Auto,
+   that scale; below the tree, the slider of the animation (the step, or
    where the swing of a shape is: moving it stops the animation there) and Loop (off: the animation runs once); below, Animate (a mode or buckling
    shape swings; a transient or a path goes through its steps, at the scale of the last), Graph (the evolution in time
    of the item at the nodes that are picked, in the graphs of GiD) and Summary (that of the calculation).

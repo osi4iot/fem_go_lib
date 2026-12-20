@@ -54,6 +54,22 @@ func report(w io.Writer, r *fem.Result, num numbers) {
 	for _, c := range r.Critical {
 		line("Critical point (%s) at load %.4g, value %.4g", c.Kind, c.Load, c.Value)
 	}
+	if p := r.Plastic; p != nil {
+		if p.Mechanism {
+			line("Plastic collapse (or a limit load) at %.4g times the loads", p.Peak)
+		} else {
+			line("No collapse up to %.4g times the loads", p.Peak)
+		}
+		if p.Hinges > 0 {
+			line("Plastic hinges: %d of %d yielded", p.Yielded, p.Hinges)
+			for _, h := range p.Sequence[:min(len(p.Sequence), 50)] {
+				line("  %d. at load %.4g, in element %d, node %d", h.Order, h.Load, num.element(h.Element), num.node(h.Node))
+			}
+		}
+		if p.Points > 0 {
+			line("Points of integration that yielded: %d of %d (%d yielding at the end); largest plastic strain %.3g", p.YieldedPoints, p.Points, p.YieldingPoints, p.MaxPlasticStrain)
+		}
+	}
 	if n := len(r.Time); n > 0 {
 		line("Time: %d instants kept, from %.4g to %.4g s", n, r.Time[0], r.Time[n-1])
 	}
@@ -120,7 +136,7 @@ func report(w io.Writer, r *fem.Result, num numbers) {
 			line("Largest values:")
 			for _, k := range sortedFields(s.Max) {
 				p := s.Max[k]
-				line("  %-14s %12.5g%s", k, p.Value, where(p, num))
+				line("  %-14s %12.5g%s", num.field(k), p.Value, where(p, num))
 			}
 		}
 		for _, p := range s.Peaks {
@@ -133,7 +149,7 @@ func report(w io.Writer, r *fem.Result, num numbers) {
 			if p.Time != nil {
 				at += fmt.Sprintf(", t = %.4g s", *p.Time)
 			}
-			line("Peak of %s: %.5g%s", p.Field, p.Value, at)
+			line("Peak of %s: %.5g%s", num.field(p.Field), p.Value, at)
 		}
 	}
 	for _, w := range r.Warnings {
@@ -191,6 +207,24 @@ func where(p fem.Peak, num numbers) string {
 type numbers struct {
 	first           int
 	nodes, elements []int
+	gid             bool // the forces with their names in the postprocess of GiD
+}
+
+// field is the name of a largest value. In GiD those of the bars and the shells in their local axes end in ', and the
+// shears are Q (the Vy of the results of fem is Qy').
+func (n numbers) field(k string) string {
+	if !n.gid {
+		return k
+	}
+	switch k {
+	case "Vy", "Vz":
+		return "Q" + k[1:] + "'"
+	case "My", "Mz":
+		return k + "'"
+	case "shell Nx", "shell Ny", "shell Nxy", "shell Mx", "shell My", "shell Mxy":
+		return k + "'"
+	}
+	return k
 }
 
 func (n numbers) node(i int) int {

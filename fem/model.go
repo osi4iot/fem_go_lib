@@ -952,8 +952,20 @@ func readSection(c *object) *Section {
 		f = Section{A: math.Pi * (d*d - in*in) / 4, Iz: i, Iy: i, J: 2 * i, Hy: d, Hz: d, P: math.Pi * d, Zy: z, Zz: z}
 		s.shape, s.dims = "tube", []float64{d, v[1]}
 		s.shapeAvy, s.shapeAvz = 0.5*f.A, 0.5*f.A
+	case sh.has("profile"):
+		name := sh.str("profile")
+		p := FindSteelProfile(name)
+		if p == nil {
+			sh.fail("profile", "%s", unknownProfile(name))
+			break
+		}
+		f = p.section()
+		s.shapeAvy, s.shapeAvz = p.Avy, p.Avz
+		if p.round() {
+			s.round, s.shape, s.dims = true, "tube", []float64{p.H, p.Tw}
+		}
 	default:
-		sh.e.add(sh.path, "must be {rect: [b, h]}, {circle: d} or {tube: [d, t]}")
+		sh.e.add(sh.path, "must be {rect: [b, h]}, {circle: d}, {tube: [d, t]} or {profile: \"IPE 200\"}")
 	}
 	sh.done()
 	for _, x := range []struct{ to, from *float64 }{{&s.A, &f.A}, {&s.Iz, &f.Iz}, {&s.Iy, &f.Iy}, {&s.J, &f.J},

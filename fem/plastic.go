@@ -777,8 +777,11 @@ func (s *system) plasticStatic(ctx context.Context, opt Options) (*Result, error
 			settle(lambda)
 		})
 	}
+	before := conv.Iterations // those of the fixed loads are not of the first step
 	onStep := func(lambda float64) {
-		path = append(path, PathPoint{Load: lambda, Value: m.monitoredOf(p.u), Contact: s.pairForces()})
+		path = append(path, PathPoint{Load: lambda, Value: m.monitoredOf(p.u), Contact: s.pairForces(),
+			Iterations: conv.Iterations - before, Residual: conv.Residual})
+		before = conv.Iterations
 		keep(lambda)
 	}
 	if fixedReached < 1 {
@@ -828,6 +831,12 @@ func (s *system) plasticStatic(ctx context.Context, opt Options) (*Result, error
 	}
 	r := s.result()
 	r.Solver, r.Convergence, r.Path = "arc-length", conv, path
+	if m.plastic && !m.geo.arc {
+		r.Solver = "Newton-Raphson"
+	}
+	if opt.LoadSteps {
+		r.LoadSteps = s.loadSteps()
+	}
 	if !m.plastic {
 		r.Solver = "Newton-Raphson"
 		return r, nil

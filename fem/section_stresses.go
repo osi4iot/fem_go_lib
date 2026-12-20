@@ -449,7 +449,7 @@ func ExportSectionStresses(ctx context.Context, m *Model, opt Options, sections,
 		}
 		sh, ok := newSectionShape(el.sec)
 		if !ok {
-			e.add(path, "its section (%q) has no shape: give it shape: {rect: [b, h]}, {circle: d} or {tube: [d, t]}", el.secName)
+			e.add(path, "its section (%q) has no shape that can be drawn: give it shape: {rect: [b, h]}, {circle: d} or {tube: [d, t]}; of the steel profiles, only the round tubes (CHS) have them", el.secName)
 			continue
 		}
 		shapes[i] = sh
