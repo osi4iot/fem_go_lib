@@ -19,6 +19,8 @@ type nodeSpring struct {
 	axes      *mat3   // the local axes of dof, or nil: global
 	sign      float64 // one way (unilateral.go): it only pushes along sign; 0 both ways
 	off       bool    // a one-way spring that does not push now
+	// the length or the area of the ground that the node holds, for a spring that is its share of one (0: at a point)
+	length, area float64
 }
 
 // foundation is the stiffness of the ground under an element, per unit length
@@ -79,6 +81,10 @@ func (m *Model) readSprings(o *object, s *selector) {
 		}
 		r, turned := m.readAxes(c)
 		sign := readOneWay(c)
+		length, area := readShare(c, "length"), readShare(c, "area")
+		if byElems && (length > 0 || area > 0) || length > 0 && area > 0 {
+			c.fail("area", "area and length are what a spring of nodes is the share of, one or the other")
+		}
 		if sign != 0 && (turned || byElems) {
 			c.fail("unilateral", "one-way springs are those of the nodes, in global axes (a foundation works both ways)")
 		}
@@ -101,7 +107,7 @@ func (m *Model) readSprings(o *object, s *selector) {
 						continue
 					}
 					if v > 0 {
-						m.springs = append(m.springs, nodeSpring{node: n, dof: d, k: v, axes: ax, sign: sign})
+						m.springs = append(m.springs, nodeSpring{node: n, dof: d, k: v, axes: ax, sign: sign, length: length, area: area})
 					}
 				}
 			}
@@ -150,6 +156,15 @@ func (m *Model) readSprings(o *object, s *selector) {
 			}
 		}
 	})
+}
+
+// readShare reads the length or the area of the ground that each node of a spring holds; 0: not given.
+func readShare(c *object, key string) float64 {
+	v, given := c.num(key)
+	if given && v <= 0 {
+		c.fail(key, "must be positive: that of the ground that each node holds")
+	}
+	return v
 }
 
 // turned takes a matrix from the global axes to local ones (toLocal) or back.
@@ -284,6 +299,9 @@ func (s *system) springPieces() []*piece {
 		if sp.axes == nil || sp.axes[sp.dof%3][sp.dof%3] == 1 {
 			p := newPiece(1)
 			p.dofs[0], p.k[0] = 6*sp.node+sp.dof, sp.k
+			if m.uni != nil && m.geo.on {
+				p.sign, p.full = sp.sign, sp.k
+			}
 			out = append(out, p)
 			continue
 		}
@@ -377,6 +395,19 @@ func (s *system) stiffness() []*piece {
 		s.tied = append(s.tied, s.tie.loads(s.nodal)...)
 	}
 	return s.tied
+}
+
+// settleOneWay gives the one-way springs of an analysis with geometry nonlinear their stiffness with the displacements
+// u: none where they would pull. Newton finds so at each load step which push, along with the rest.
+func (s *system) settleOneWay(u []float64) {
+	for _, p := range s.springs {
+		if p.sign == 0 {
+			continue
+		}
+		if p.k[0] = p.full; p.sign*u[p.dofs[0]] > 0 {
+			p.k[0] = 0
+		}
+	}
 }
 
 // springForces are the forces the springs and foundations make on the

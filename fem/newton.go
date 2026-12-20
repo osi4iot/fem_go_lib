@@ -54,6 +54,12 @@ type nlProblem interface {
 	stepLength(du []float64) float64
 }
 
+// nlMeasured is a problem that gives, of the last evaluation, the largest force out of balance, the largest load and the
+// largest internal force, for the progress (measureOf).
+type nlMeasured interface {
+	imbalance() (out, loads, forces float64)
+}
+
 // nlSkewed is a problem whose tangent has a part that is not symmetric (the stiffness of follower loads): skewed tells
 // whether it has one now, and skew adds it (on both sides of the diagonal) to the symmetric part tangent gave.
 type nlSkewed interface {
@@ -134,6 +140,8 @@ type nlSolver struct {
 	// verbose: the progress has every load step and the residual of each iteration (the load steps of a static
 	// analysis, few), not a line a second
 	verbose bool
+	// balanced is the largest internal force at the last equilibrium reached, for the progress (measureOf)
+	balanced float64
 	// stepInfo, if not nil, adds to the line of the progress of a load step what the analysis watches (", u = …")
 	stepInfo func() string
 	// after, if not nil, is told of each step reached, the problem in equilibrium at lambda, before onStep; it may
@@ -230,7 +238,7 @@ func (ns *nlSolver) ramp(ctx context.Context, p nlProblem, conv *Convergence) er
 		}
 		if sp, ok := p.(nlHanging); ok && err == errNoConvergence && !conv.TimedOut && lambda == 0 {
 			if f := sp.slender(try); f > 0 {
-				pr.logf("load %.4g: Newton does not converge; the cables look for their shape as if they were more elastic", try)
+				pr.logf("Load %.4g: Newton does not converge; the cables look for their shape as if they were more elastic", try)
 				err = ns.hang(ctx, p, sp, f, try, conv)
 			}
 		}
@@ -242,7 +250,7 @@ func (ns *nlSolver) ramp(ctx context.Context, p nlProblem, conv *Convergence) er
 			if ns.onStep != nil {
 				ns.onStep(lambda)
 			}
-			ns.logStep(pr, lambda, conv.Iterations-itStep, conv)
+			ns.logStep(pr, lambda, conv.Iterations-itStep, conv, ns.verbose)
 			if step *= 2; ns.maxLoad > 0 {
 				step = math.Min(step, ns.maxLoad)
 			}
@@ -264,7 +272,7 @@ func (ns *nlSolver) ramp(ctx context.Context, p nlProblem, conv *Convergence) er
 			pr.logf("no equilibrium past load %.4g: Newton does not converge with the least step", lambda)
 			return errNoConvergence
 		}
-		pr.logf("load %.4g: Newton does not converge (residual %.2e); the step is cut to %.3g", try, conv.Residual, step)
+		pr.logf("Load %.4g: Newton does not converge (residual %.2e); the step is cut to %.3g", try, conv.Residual, step)
 	}
 	conv.Load = 1
 	return nil
@@ -447,8 +455,10 @@ func (ns *nlSolver) newton(ctx context.Context, p nlProblem, lambda float64, con
 	wrong := 0               // the iterations since an element turned inside out, with cases
 	reach := ns.maxStep      // the cap on the step, which grows while the steps go downhill (downhill)
 	var pr *progress
+	shown, of := p.residual, "the largest force"
 	if ns.verbose {
 		pr = progressOf(ctx)
+		shown, of = ns.measureOf(p)
 	}
 	for it := 0; it < ns.maxIter; it++ {
 		if err := ns.interrupted(ctx, conv); err != nil {
@@ -459,9 +469,12 @@ func (ns *nlSolver) newton(ctx context.Context, p nlProblem, lambda float64, con
 		}
 		if pr != nil {
 			if it == 0 {
-				pr.logf("    load %.4g, start: residual %.2e", lambda, res)
+				pr.blank()
+				pr.logf("Load %.4g, start: out of balance %.2e of %s", lambda, shown(), of)
+			} else if now := shown(); res <= ns.tol && now > ns.tol {
+				pr.logf("    iteration %d: %.2e (%.2e of the largest force now: converged)", it, now, res)
 			} else {
-				pr.logf("    iteration %d: residual %.2e (%.3g of the one before)", it, res, res/conv.Residual)
+				pr.logf("    iteration %d: %.2e", it, now)
 			}
 		}
 		conv.Residual = res
@@ -469,6 +482,7 @@ func (ns *nlSolver) newton(ctx context.Context, p nlProblem, lambda float64, con
 			if !possible(p) {
 				return fail()
 			}
+			ns.keepBalanced(p)
 			return nil
 		}
 		if c, ok := p.(nlCases); ok && c.states() != nil { // it seldom comes back from there: a smaller load step is cheaper
@@ -574,7 +588,15 @@ func (ns *nlSolver) newton(ctx context.Context, p nlProblem, lambda float64, con
 				}
 			}
 			if !accepted && tries == 0 && ns.watchdog {
+				done := conv.Iterations
 				accepted = ns.watch(ctx, p, lambda, before, du, full, norm0, conv)
+				if done = conv.Iterations - done; pr != nil && done > 0 {
+					fate := "discarded"
+					if accepted {
+						fate = "kept"
+					}
+					pr.logf("    %d trial steps, %s", done, fate)
+				}
 			}
 			if accepted {
 				mu = math.Max(mu/4, 1e-12)
@@ -600,9 +622,44 @@ func (ns *nlSolver) newton(ctx context.Context, p nlProblem, lambda float64, con
 	}
 	conv.Residual = res
 	if res <= ns.tol && possible(p) {
+		ns.keepBalanced(p)
 		return nil
 	}
 	return fail()
+}
+
+// measureOf gives what the progress shows of each iteration of a load step: the largest force out of balance over a force
+// that does not change during the step, the largest load of the step or the largest force at the last equilibrium if it is
+// larger (without either, the largest one at the start), and its name. The residual, which the tolerance is compared with,
+// is over the largest force at each iteration, the internal ones too: those of a bad iterate are mostly out of balance, and
+// it stays at 1 while they fall.
+func (ns *nlSolver) measureOf(p nlProblem) (func() float64, string) {
+	m, ok := p.(nlMeasured)
+	if !ok {
+		return p.residual, "the largest force"
+	}
+	_, loads, forces := m.imbalance()
+	ref, of := loads, "the largest load"
+	if ns.balanced > loads {
+		ref, of = ns.balanced, "the largest force"
+	}
+	if ref == 0 {
+		ref, of = forces, "the largest force"
+	}
+	if ref == 0 {
+		return p.residual, of
+	}
+	return func() float64 {
+		out, _, _ := m.imbalance()
+		return out / ref
+	}, of
+}
+
+// keepBalanced keeps the largest internal force of an equilibrium reached.
+func (ns *nlSolver) keepBalanced(p nlProblem) {
+	if m, ok := p.(nlMeasured); ok && ns.verbose {
+		_, _, ns.balanced = m.imbalance()
+	}
 }
 
 // nlOrdered is a problem (not symmetric) whose equations are factorised in another order: the place of each one (nil: as
@@ -810,9 +867,9 @@ func solveSmall(a [][]float64, b []float64) []float64 {
 	return x
 }
 
-// logStep writes a load step reached: the load factor, the iterations of Newton it took and the residual, and what
-// the analysis adds (stepInfo).
-func (ns *nlSolver) logStep(pr *progress, lambda float64, iterations int, conv *Convergence) {
+// logStep writes a load step reached: the load factor, the iterations of Newton it took (the trial ones too) and what the
+// analysis adds (stepInfo); the residual where the iterations are not listed.
+func (ns *nlSolver) logStep(pr *progress, lambda float64, iterations int, conv *Convergence, listed bool) {
 	if pr == nil {
 		return
 	}
@@ -820,9 +877,13 @@ func (ns *nlSolver) logStep(pr *progress, lambda float64, iterations int, conv *
 	if ns.stepInfo != nil {
 		more = ns.stepInfo()
 	}
-	if ns.verbose {
-		pr.logf("load %.4g: %d iterations, residual %.2e%s", lambda, iterations, conv.Residual, more)
+	if listed {
+		pr.logf("Load %.4g: converged in %d iterations%s", lambda, iterations, more)
 		return
 	}
-	pr.stepf("load %.4g: %d iterations, residual %.2e%s", lambda, iterations, conv.Residual, more)
+	if ns.verbose {
+		pr.logf("Load %.4g: %d iterations, residual %.2e%s", lambda, iterations, conv.Residual, more)
+		return
+	}
+	pr.stepf("Load %.4g: %d iterations, residual %.2e%s", lambda, iterations, conv.Residual, more)
 }

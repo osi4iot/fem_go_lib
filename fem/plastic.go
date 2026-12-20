@@ -527,6 +527,7 @@ type plasticProblem struct {
 	lam    float64
 	mu     float64
 	scale  float64
+	loads  float64 // the largest load
 }
 
 func (p *plasticProblem) evaluate(lambda float64) {
@@ -562,7 +563,7 @@ func (p *plasticProblem) evaluate(lambda float64) {
 	}
 	localVector(s.skew, fe)
 	kx := p.local.mul(p.x)
-	p.scale = 0
+	p.scale, p.loads = 0, 0
 	for e := range p.r {
 		ext := lambda * p.rhs[e]
 		if p.fixed != nil {
@@ -570,6 +571,7 @@ func (p *plasticProblem) evaluate(lambda float64) {
 		}
 		p.r[e] = ext - kx[e] - fe[e]
 		p.scale = math.Max(p.scale, math.Max(math.Abs(ext), math.Abs(kx[e])))
+		p.loads = math.Max(p.loads, math.Abs(ext))
 	}
 	// and the forces of the law, also on the supports: a body all of it elastoplastic, stretched by them, has no others
 	for d, e := range s.eq {
@@ -588,6 +590,13 @@ func (p *plasticProblem) residual() float64 {
 		return out
 	}
 	return out / p.scale
+}
+
+func (p *plasticProblem) imbalance() (out, loads, forces float64) {
+	for _, v := range p.r {
+		out = math.Max(out, math.Abs(v))
+	}
+	return out, p.loads, p.scale
 }
 
 func (p *plasticProblem) outOfBalance() float64      { return math.Sqrt(dotf(p.r, p.r)) }

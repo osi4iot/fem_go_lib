@@ -46,11 +46,31 @@ proc femgo::post::Catalog { } {
         [list Rotations rx Rotations X-Rotation contour] \
         [list Rotations ry Rotations Y-Rotation contour] \
         [list Rotations rz Rotations Z-Rotation contour] \
-        [list Reactions Forces Reactions |Reactions| vectors] \
-        [list Reactions Moments M_Reactions |M_Reactions| vectors] \
-        [list Reactions "Fx" Reactions_by_axis//Fx |Fx| vectors] \
-        [list Reactions "Fy" Reactions_by_axis//Fy |Fy| vectors] \
-        [list Reactions "Fz" Reactions_by_axis//Fz |Fz| vectors] \
+        [list "Reactions//Force reactions" Fx Reactions_by_axis//Fx |Fx| vectors] \
+        [list "Reactions//Force reactions" Fy Reactions_by_axis//Fy |Fy| vectors] \
+        [list "Reactions//Force reactions" Fz Reactions_by_axis//Fz |Fz| vectors] \
+        [list "Reactions//Force reactions" All Reactions |Reactions| vectors] \
+        [list "Reactions//Moment reactions" Mrx M_Reactions_by_axis//Mrx |Mrx| vectors] \
+        [list "Reactions//Moment reactions" Mry M_Reactions_by_axis//Mry |Mry| vectors] \
+        [list "Reactions//Moment reactions" Mrz M_Reactions_by_axis//Mrz |Mrz| vectors] \
+        [list "Reactions//Moment reactions" All M_Reactions |M_Reactions| vectors] \
+        [list "Reactions//Elastic surfaces" px Elastic_surfaces//px "" contour] \
+        [list "Reactions//Elastic surfaces" py Elastic_surfaces//py "" contour] \
+        [list "Reactions//Elastic surfaces" pz Elastic_surfaces//pz "" contour] \
+        [list "Reactions//Elastic surfaces" mx Elastic_surfaces//mx "" contour] \
+        [list "Reactions//Elastic surfaces" my Elastic_surfaces//my "" contour] \
+        [list "Reactions//Elastic surfaces" mz Elastic_surfaces//mz "" contour] \
+        [list "Reactions//Elastic lines" "qx along bars" Beams//Ground_qx "" diagram] \
+        [list "Reactions//Elastic lines" "qy along bars" Beams//Ground_qy "" diagram] \
+        [list "Reactions//Elastic lines" "qz along bars" Beams//Ground_qz "" diagram] \
+        [list "Reactions//Elastic lines" qx Elastic_lines//qx |qx| vectors] \
+        [list "Reactions//Elastic lines" qy Elastic_lines//qy |qy| vectors] \
+        [list "Reactions//Elastic lines" qz Elastic_lines//qz |qz| vectors] \
+        [list "Reactions//Elastic lines" All Elastic_lines//All |All| vectors] \
+        [list "Reactions//Elastic lines" mx Elastic_lines//mx |mx| vectors] \
+        [list "Reactions//Elastic lines" my Elastic_lines//my |my| vectors] \
+        [list "Reactions//Elastic lines" mz Elastic_lines//mz |mz| vectors] \
+        [list "Reactions//Elastic lines" "All moments" Elastic_lines//All_moments |All_moments| vectors] \
         [list Velocities vx Vx "" contour] \
         [list Velocities vy Vy "" contour] \
         [list Velocities vz Vz "" contour] \
@@ -204,9 +224,10 @@ proc femgo::post::Components { result } {
 
 # Items are the entries of the tree for the analysis chosen: {group label result component view}, those of the catalog
 # whose result and component are there, then the other results of the calculation (a plastic strain...) as contours in
-# the group Other. A component that is only noise beside the others of its kind (uz of a plane model, My of bars that
-# bend only about z) is left out. They are the same for all the steps of an analysis, looked at in its last one (that of
-# a transient or a path, where the first may be all zeros), and kept until other results are read.
+# the group Other. A component that is only noise beside the others of its kind (uz of a plane model) is left out, but
+# for the forces of the bars and the rotations, which are all shown: a torsion of 0 is a result too. They are the same for all the steps of
+# an analysis, looked at in its last one (that of a transient or a path, where the first may be all zeros), and kept until
+# other results are read.
 proc femgo::post::Items { } {
     variable analysis
     variable items
@@ -284,9 +305,12 @@ proc femgo::post::Find { analysis step } {
         lappend peaks $peak
     }
     set kept [list]
+    # the three rotations of a 3D model, though they are 0 (a plane frame has no torsion, and only rz)
+    set space [expr { [dict exists $have Beams//Torsion] || [dict exists $have Shells//Axial_Force] }]
     foreach item $items peak $peaks {
-        set most [dict get $largest [Kin [lindex $item 2]]]
-        if { $most == 0 || $peak > 1e-8 * $most } {
+        set result [lindex $item 2]
+        set most [dict get $largest [Kin $result]]
+        if { $most == 0 || $peak > 1e-8 * $most || [string match bar-* [Kin $result]] || ($space && $result eq "Rotations") } {
             lappend kept $item
         }
     }
@@ -368,15 +392,15 @@ proc femgo::post::Show { result component view } {
             }
         }
         vectors {
-            if { [string match Reactions_by_axis//* $result] } {
-                # GiD gives these 1e-20: the scale of the whole reactions, so that the longest arrow of the component is
-                # as long as the longest of them (the bending of a cantilever has its x far larger than its y)
-                set factor [GiD_Info postprocess get cur_vector_factor Display_Vectors Reactions $analysis $last]
-                set mine [Peak $result $component $analysis $last]
-                if { $mine > 0 } {
-                    set factor [expr { $factor * [Peak Reactions |Reactions| $analysis $last] / $mine }]
+            set factor ""
+            if { [string match *Reactions* $result] || [string match Elastic_lines//* $result] } {
+                # the longest arrow, a twelfth of the diagonal of the model (GiD draws those of one component far longer)
+                set largest [Largest $result $analysis $last]
+                if { $largest > 0 && [Diagonal] > 0 } {
+                    set factor [expr { [Diagonal] / 12.0 / $largest }]
                 }
-            } else {
+            }
+            if { $factor eq "" } {
                 set factor [GiD_Info postprocess get cur_vector_factor Display_Vectors $result $analysis $last]
             }
             GiD_Process {*}$select DisplayVectors $result $component $factor
@@ -394,6 +418,11 @@ proc femgo::post::Show { result component view } {
 # those of the calculations before 0.21.
 proc femgo::post::Diagram { result } {
     switch -- $result {
+        Beams//Axial_Force { return {Diagrams//N N} }
+        Beams//Torsion { return {Diagrams//T T} }
+        Beams//Ground_qx { return {Diagrams//Ground_qx qx} }
+        Beams//Ground_qy { return {Diagrams//Ground_qy qy} }
+        Beams//Ground_qz { return {Diagrams//Ground_qz qz} }
         Beams//Y'_Shear { return {Diagrams//Qy' Qy' Diagrams//Vy |Vy|} }
         Beams//Z'_Shear { return {Diagrams//Qz' Qz' Diagrams//Vz |Vz|} }
         Beams//Y'_Moments { return {Diagrams//My' My' Diagrams//My |My|} }
@@ -417,12 +446,26 @@ proc femgo::post::Auto { } {
         return [dict get $autos $analysis]
     }
     set auto 1.0
+    set diagonal [Diagonal]
+    set largest [Largest [Shape] $analysis [lindex [Steps $analysis] end]]
+    if { $largest > 0 && $diagonal > 0 } {
+        set auto [expr { 0.1 * $diagonal / $largest }]
+    }
+    dict set autos $analysis $auto
+    return $auto
+}
+
+# Diagonal is the diagonal of the model.
+proc femgo::post::Diagonal { } {
     lassign [GiD_Info bounding_box] x1 y1 z1 x0 y0 z0
-    set diagonal [expr { sqrt(($x1 - $x0) ** 2 + ($y1 - $y0) ** 2 + ($z1 - $z0) ** 2) }]
-    set last [lindex [Steps $analysis] end]
-    if { ![catch { GiD_Result get -array [list [Shape] $analysis $last] } got] } {
+    return [expr { sqrt(($x1 - $x0) ** 2 + ($y1 - $y0) ** 2 + ($z1 - $z0) ** 2) }]
+}
+
+# Largest is the largest modulus of a vector of the nodes.
+proc femgo::post::Largest { result analysis step } {
+    set largest 0.0
+    if { ![catch { GiD_Result get -array [list $result $analysis $step] } got] } {
         set columns [lindex [lindex $got 3] 1]
-        set largest 0.0
         foreach x [lindex $columns 0] y [lindex $columns 1] z [lindex $columns 2] {
             set sum 0.0
             foreach v [list $x $y $z] {
@@ -432,12 +475,8 @@ proc femgo::post::Auto { } {
             }
             set largest [expr { max($largest, sqrt($sum)) }]
         }
-        if { $largest > 0 && $diagonal > 0 } {
-            set auto [expr { 0.1 * $diagonal / $largest }]
-        }
     }
-    dict set autos $analysis $auto
-    return $auto
+    return $largest
 }
 
 # Start is the scale that the deformation begins with: the true size of the displacements, but GiD's for a mode or a

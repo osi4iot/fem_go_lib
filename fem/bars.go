@@ -12,6 +12,8 @@ type piece struct {
 	dofs []int
 	k    []float64 // n×n by rows
 	f    []float64
+	// a one-way spring with geometry nonlinear (settleOneWay): the way it pushes, 0 for the others, and its stiffness
+	sign, full float64
 }
 
 func newPiece(n int) *piece {

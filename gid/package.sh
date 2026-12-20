@@ -6,7 +6,8 @@
 #   femgo.gid-<version>-linux-arm64.zip   femgo-linux-arm64
 #   femgo.gid-<version>-macos.zip         femgo-darwin-amd64 (Intel) and femgo-darwin-arm64 (Apple silicon)
 # Usage: package.sh [version] [folder]. The version (v0.7.1) goes into femgo version and femgo.xml; by default it is
-# that of git describe. The zips are left in the folder, by default gid/dist.
+# that of git describe. The zips are left in the folder, by default gid/dist,
+# which keeps only the last ones.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/.." && pwd)
@@ -45,3 +46,6 @@ for system in windows-x64 linux-x64 linux-arm64 macos; do
 	(cd "$folder" && zip -qrX "$zip" femgo.gid)
 	echo "$zip"
 done
+if [ -z "$2" ]; then # those of other versions
+	find "$dist" -maxdepth 1 -name 'femgo.gid-*.zip' ! -name "femgo.gid-$version-*.zip" -delete
+fi

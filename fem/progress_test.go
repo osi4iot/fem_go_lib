@@ -25,7 +25,7 @@ func TestProgress(t *testing.T) {
 		"load steps": {`{"problem":"structural","elemType":"FRAME2D","nodes":[[0,0],[0,1]],"elements":[[0,1]],
 			"materials":{"m":{"E":1e4}},"sections":{"s":{"A":100,"Iz":1e-4}},"supports":[{"nodes":0,"fix":"fixed"}],
 			"loads":[{"nodes":1,"fx":0.5}],"analysis":{"type":"static","geometry":"nonlinear","increments":4}}`,
-			[]string{"load 0.25: ", "load 1: ", "largest displacement", "solved in"}},
+			[]string{"Load 0.25: ", "Load 1: ", "largest displacement", "solved in"}},
 		"nonlinear transient": {`{"problem":"structural","elemType":"FRAME2D","nodes":[[0,0],[0,1]],"elements":[[0,1]],
 			"materials":{"m":{"E":1e4,"rho":0.01}},"sections":{"s":{"A":100,"Iz":1e-4}},"supports":[{"nodes":0,"fix":"fixed"}],
 			"loads":[{"nodes":1,"fx":0.002}],"analysis":{"type":"transient","geometry":"nonlinear","dt":0.01,"steps":5}}`,

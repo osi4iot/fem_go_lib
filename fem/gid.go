@@ -314,6 +314,9 @@ func (g *gidWriter) state(w *bufio.Writer, s gidState) {
 			}
 			w.WriteString("ComponentNames " + strings.Join(quoted, ", ") + "\n")
 		}
+		if unit := gidUnit(name); unit != "" { // GiD shows it in the legend
+			fmt.Fprintf(w, "Unit %q\n", unit)
+		}
 		w.WriteString("Values\n")
 	}
 	end := func() { w.WriteString("End Values\n") }
@@ -329,6 +332,16 @@ func (g *gidWriter) state(w *bufio.Writer, s gidState) {
 		if !some {
 			return false
 		}
+		noise := 0.0 // a rotation that is only the rounding of the solution is written as 0, as the forces of the bars
+		if name == "Rotations" {
+			for _, col := range cols {
+				for _, v := range col {
+					if !math.IsNaN(v) && !math.IsInf(v, 0) {
+						noise = max(noise, 1e-8*math.Abs(v))
+					}
+				}
+			}
+		}
 		header(name, "Vector", "OnNodes", components...)
 		for i := range n {
 			w.WriteString(strconv.Itoa(g.node(i)))
@@ -336,6 +349,9 @@ func (g *gidWriter) state(w *bufio.Writer, s gidState) {
 				v := 0.0
 				if cols[c] != nil {
 					v = cols[c][i]
+				}
+				if math.Abs(v) < noise {
+					v = 0
 				}
 				w.WriteString(" " + gidNumber(v))
 			}
@@ -424,6 +440,7 @@ func (g *gidWriter) state(w *bufio.Writer, s gidState) {
 	for _, k := range rest {
 		g.scalar(w, header, end, gidName(k), s.nodes[k])
 	}
+	g.ground(w, s, header, end)
 	g.barForces(w, s, header, end)
 	g.shellForces(w, s, header, end)
 	g.membraneForces(w, s, header, end)
@@ -442,6 +459,67 @@ func mark(used map[string]bool, keys []string) {
 	for _, k := range keys {
 		used[k] = true
 	}
+}
+
+// gidUnit is the unit of a result by its name, in the units of the models (SI); "" for those without one.
+func gidUnit(name string) string {
+	kind, rest, inside := strings.Cut(name, "//")
+	if !inside {
+		rest = ""
+	}
+	switch kind {
+	case "Displacements", "Wear":
+		return "m"
+	case "Rotations":
+		return "rad"
+	case "Reactions", "Reactions_by_axis":
+		return "N"
+	case "M_Reactions", "M_Reactions_by_axis":
+		return "N·m"
+	case "Temperature":
+		return "°C"
+	case "Potential":
+		return "V"
+	case "Stresses", "Stress_1", "Stress_2", "Von_Mises", "Contact_Pressure":
+		return "Pa"
+	case "Vx", "Vy", "Vz":
+		return "m/s"
+	case "Ax", "Ay", "Az":
+		return "m/s²"
+	case "Solids":
+		if rest == "Stresses" || rest == "Von_Mises" {
+			return "Pa"
+		}
+	case "Elastic_surfaces":
+		if strings.HasPrefix(rest, "m") {
+			return "N·m/m²"
+		}
+		return "Pa"
+	case "Elastic_lines":
+		if strings.HasPrefix(rest, "m") || rest == "All_moments" {
+			return "N·m/m"
+		}
+		return "N/m"
+	case "Beams", "Diagrams":
+		switch rest {
+		case "Ground_qx", "Ground_qy", "Ground_qz":
+			return "N/m"
+		case "Axial_Force", "Y'_Shear", "Z'_Shear", "N", "Qy'", "Qz'":
+			return "N"
+		case "Torsion", "Y'_Moments", "Z'_Moments", "T", "My'", "Mz'":
+			return "N·m"
+		}
+	case "Shells", "Membranes":
+		switch rest {
+		case "Axial_Force", "Shear", "N1", "N2":
+			return "N/m"
+		case "Moments", "M1", "M2":
+			return "N·m/m"
+		case "Stresses_Top", "Stresses_Bottom", "S1_Top", "S2_Top", "S1_Bottom", "S2_Bottom":
+			return "Pa"
+		}
+	}
+	return ""
 }
 
 type gidHeader func(name, kind, location string, components ...string)
@@ -471,11 +549,21 @@ func (g *gidWriter) tensor(w *bufio.Writer, header gidHeader, end func(), name, 
 	end()
 }
 
-// reactions are written at the nodes that have them.
+// reactions writes the forces and the moments of the supports and of the springs at points on the nodes that have them:
+// the whole vectors, and each component as arrows along its axis.
 func (g *gidWriter) reactions(w *bufio.Writer, s gidState, header gidHeader, end func()) {
-	for _, set := range [][3]string{{"fx", "fy", "fz"}, {"mx", "my", "mz"}} {
-		at := map[int][3]float64{}
-		for c, key := range set {
+	for _, set := range []struct {
+		keys, names  [3]string
+		name, prefix string
+		moments      bool
+	}{{[3]string{"fx", "fy", "fz"}, [3]string{"Fx", "Fy", "Fz"}, "Reactions", "R", false},
+		{[3]string{"mx", "my", "mz"}, [3]string{"Mrx", "Mry", "Mrz"}, "M_Reactions", "M", true}} {
+		// a component held by a support has in its reaction the force of its springs
+		at := g.pointSprings(s.nodes, set.moments)
+		sprung := len(at) > 0
+		var held [3]bool
+		for c, key := range set.keys {
+			held[c] = s.reactions[key] != nil
 			for node, v := range s.reactions[key] {
 				i, err := strconv.Atoi(node)
 				if err != nil {
@@ -489,37 +577,18 @@ func (g *gidWriter) reactions(w *bufio.Writer, s gidState, header gidHeader, end
 		if len(at) == 0 {
 			continue
 		}
-		name, prefix := "Reactions", "R"
-		if set[0] == "mx" {
-			name, prefix = "M_Reactions", "M"
-		}
-		header(name, "Vector", "OnNodes", "X-"+prefix, "Y-"+prefix, "Z-"+prefix)
-		nodes := make([]int, 0, len(at))
-		for i := range at {
-			nodes = append(nodes, i)
-		}
-		sort.Ints(nodes)
-		for _, i := range nodes {
-			v := at[i]
-			fmt.Fprintf(w, "%d %s %s %s\n", g.node(i), gidNumber(v[0]), gidNumber(v[1]), gidNumber(v[2]))
-		}
-		end()
-		if set[0] != "fx" {
-			continue
-		}
-		// each component of the forces as arrows along its axis (GiD draws as vectors only the whole of a vector)
-		for c, key := range set {
-			if s.reactions[key] == nil {
-				continue
+		for _, row := range at {
+			for c := range 3 {
+				held[c] = held[c] || sprung && row[c] != 0
 			}
-			names := []string{"Fx", "Fy", "Fz"}
-			header("Reactions_by_axis//"+names[c], "Vector", "OnNodes", "X-"+names[c], "Y-"+names[c], "Z-"+names[c])
-			for _, i := range nodes {
-				var v [3]float64
-				v[c] = at[i][c]
-				fmt.Fprintf(w, "%d %s %s %s\n", g.node(i), gidNumber(v[0]), gidNumber(v[1]), gidNumber(v[2]))
+		}
+		clean(at)
+		nodes := nodesIn(at)
+		g.arrows(w, header, end, set.name, set.prefix, at, nodes, -1)
+		for c := range 3 {
+			if held[c] {
+				g.arrows(w, header, end, set.name+"_by_axis//"+set.names[c], set.names[c], at, nodes, c)
 			}
-			end()
 		}
 	}
 }
@@ -529,6 +598,26 @@ func (g *gidWriter) barForces(w *bufio.Writer, s gidState, header gidHeader, end
 	e := s.elements
 	if e == nil || e.X == nil {
 		return
+	}
+	// what is only the rounding of the solution (the torsion of a frame loaded symmetrically) is written as 0, so that it
+	// is not drawn as if it were a force
+	var noise [2]float64 // of the forces and of the moments
+	for kind, lists := range [2][3][][]float64{{e.N, e.Vy, e.Vz}, {e.T, e.My, e.Mz}} {
+		for _, list := range lists {
+			for _, values := range list {
+				for _, v := range values {
+					if !math.IsNaN(v) && !math.IsInf(v, 0) {
+						noise[kind] = max(noise[kind], 1e-8*math.Abs(v))
+					}
+				}
+			}
+		}
+	}
+	denoise := func(unit string, v float64) float64 {
+		if unit == "N" && math.Abs(v) < noise[0] || unit != "N" && math.Abs(v) < noise[1] {
+			return 0
+		}
+		return v
 	}
 	for _, f := range []struct {
 		name, symbol string
@@ -547,20 +636,20 @@ func (g *gidWriter) barForces(w *bufio.Writer, s gidState, header gidHeader, end
 				if i == 0 {
 					w.WriteString(strconv.Itoa(g.element(k)))
 				}
-				w.WriteString(" " + gidNumber(v) + "\n")
+				w.WriteString(" " + gidNumber(denoise(gidUnit(f.name), v)) + "\n")
 			}
 		}
 		end()
 	}
 	// The same as vectors across the bar, for the diagrams of GiD: a scalar one is drawn in the plane of the screen, to a
 	// side that depends on the view. The moments go towards the fibre in tension (Mz > 0: −y; My > 0: +z), the shears
-	// towards their axis. The fourth component is the force with its sign.
+	// towards their axis, the axial force and the torsion towards y (in the local plane xy). The fourth component is the force with its sign.
 	for _, f := range []struct {
 		name   string
 		values [][]float64
 		axis   int
 		sign   float64
-	}{{"Qy'", e.Vy, 1, 1}, {"Qz'", e.Vz, 2, 1}, {"My'", e.My, 2, 1}, {"Mz'", e.Mz, 1, -1}} {
+	}{{"N", e.N, 1, 1}, {"T", e.T, 1, 1}, {"Qy'", e.Vy, 1, 1}, {"Qz'", e.Vz, 2, 1}, {"My'", e.My, 2, 1}, {"Mz'", e.Mz, 1, -1}} {
 		if f.values == nil {
 			continue
 		}
@@ -571,6 +660,7 @@ func (g *gidWriter) barForces(w *bufio.Writer, s gidState, header gidHeader, end
 			}
 			side := g.m.elems[k].bar.axes[f.axis].scale(f.sign)
 			for i, v := range gidResample(e.X[k], values, g.stations) {
+				v = denoise(gidUnit(gidDiagrams+f.name), v)
 				if i == 0 {
 					w.WriteString(strconv.Itoa(g.element(k)))
 				}

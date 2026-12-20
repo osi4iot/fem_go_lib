@@ -256,6 +256,10 @@ func (u *unilateral) update(m *Model, r *Result, single bool) int {
 			continue
 		}
 		v := sp.sign * disp(sp.node, sp.dof) // it pushes when it is pressed: v < 0
+		if m.geo.on {                        // found by Newton (settleOneWay), none to change
+			sp.off = v > 0
+			continue
+		}
 		switch {
 		case sp.off && v < -tiny*uMax-1e-300:
 			changes = append(changes, uniChange{-v / uMax, func() { sp.off = false }})

@@ -519,6 +519,7 @@ func (p *geoProblem) evaluate(lambda float64) {
 			p.fint[d] += f[i]
 		}
 	}
+	s.settleOneWay(p.u)
 	for _, sp := range s.linearSprings() {
 		for i, di := range sp.dofs {
 			for j, dj := range sp.dofs {
@@ -689,6 +690,18 @@ func (p *geoProblem) residual() float64 {
 		return out
 	}
 	return out / p.scale
+}
+
+func (p *geoProblem) imbalance() (out, loads, forces float64) {
+	for _, v := range p.r {
+		out = math.Max(out, math.Abs(v))
+	}
+	for d, e := range p.s.eq {
+		if e != -2 {
+			loads, forces = math.Max(loads, math.Abs(p.external(d))), math.Max(forces, math.Abs(p.fint[d]))
+		}
+	}
+	return out, loads, forces
 }
 
 func (p *geoProblem) outOfBalance() float64      { return math.Sqrt(dotf(p.r, p.r)) }
@@ -1120,6 +1133,7 @@ func (s *system) geometric(ctx context.Context, opt Options) (*Result, error) {
 			dc.report()
 		}
 		s.extra = append([]float64(nil), p.fint...)
+		s.settleOneWay(p.u)
 		for _, sp := range s.linearSprings() { // the springs take their part through their pieces
 			for i, di := range sp.dofs {
 				for j, dj := range sp.dofs {

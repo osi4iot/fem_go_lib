@@ -171,6 +171,11 @@ proc femgo::AxesOf { } {
     return [expr { [femgo::Value general dimension] eq "2D" ? "global,angle" : "global,angle,vectors" }]
 }
 
+# PushesOf are the ways an elastic constraint may push alone.
+proc femgo::PushesOf { } {
+    return [expr { [femgo::Value general dimension] eq "2D" ? "no,+X,-X,+Y,-Y" : "no,+X,-X,+Y,-Y,+Z,-Z" }]
+}
+
 # Downwards gives the gravity its direction in a 2D project made before it was in Problem (the tree has that of 3D).
 proc femgo::Downwards { } {
     if { [femgo::Value general dimension] ne "2D" || [femgo::Value general gravity_nx] != 0 || [femgo::Value general gravity_ny] != 0 } {

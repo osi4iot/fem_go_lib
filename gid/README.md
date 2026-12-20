@@ -56,7 +56,8 @@ folder `exec`; else with the one in the PATH or in the bin folder of Go.
    - Constraints: Fix constraints, the displacements and rotations held (at 0 or at a value); Elastic constraints, springs; temperatures. An inclined support or
      spring
      chooses its Axes: turned about Z by an angle or, in 3D, its local x and y as vectors; an inclined support holds only
-     at 0. Elastic constraints (the buttons points, lines and surfaces change the units): springs on
+     at 0. Elastic constraints (the buttons points, lines and surfaces change the units; Only pushes: the ground pushes
+     towards an axis, +Z under a slab, and the structure comes off where it would be pulled): springs on
      points (N/m), along lines (per metre: N/m²) and on surfaces (per m²: the modulus of the ground, N/m³), whatever the
      mesh. Under frames they are continuous in linear analyses.
    - Loads: on points, along bars, on shells, on the faces of solids and the edges of the 2D continuum, the self weight of the groups given (with the g and the direction of Problem),
@@ -80,7 +81,9 @@ folder `exec`; else with the one in the PATH or in the bin folder of Go.
 4. Calculate. GiD writes `<project>.dat` (the mesh and the groups), `<project>-tree.xml` (the tree) and
    `<project>.femgo-path` (the program), and runs `femgo gid <folder>/<project>`, which writes `<project>.json` (the
    model of fem, which `femgo run` also takes), `<project>.post.msh` and `<project>.post.res`. How the calculation goes
-   (the time steps; each load step of a nonlinear static analysis with the residual of each iteration of Newton; on the
+   (the time steps; each load step of a nonlinear static analysis with the largest force out of balance at each iteration of Newton, over the largest
+   load: far more than 1 in the first ones of a slender structure, down to the tolerance; the trial steps, several more
+   iterations without damping after one that makes it grow, are kept only if they end up nearer the equilibrium, else discarded; on the
    left of each line, the time since the calculation started) is written to `<project>.log` while it runs; its summary
    (convergence, load steps, loads and reactions, largest values, modes) to `<project>.summary`, and its errors to
    `<project>.err`
@@ -94,9 +97,12 @@ folder `exec`; else with the one in the PATH or in the bin folder of Go.
    strains in the plane (Stress_1, Stress_2, Eps_1, Eps_2) are written apart, since those of GiD sort σzz or εzz among
    them.
    The panel **femgo results** opens on the left of the drawing with a tree of what the calculation gave, by kind of
-   element, and each item is drawn the way it is usually seen with one click: the reactions as vectors (Fx, Fy, Fz as
-   arrows along their axes); the axial and shear forces, torsion and bending moments as
-   diagrams along the bars (the bending moments on the side of the fibre in tension), coloured by their value (GiD's own style of diagrams comes back when the panel closes); the forces, moments and stresses of the shells (averaged at each node with those of the elements round it in the same plane, of the same thickness and material) and the stresses and strains of the continuum as contours,
+   element, and each item is drawn the way it is usually seen with one click: the reactions, forces and
+   moments, as vectors (whole or a component; the longest, a twelfth of the diagonal of the model), with those of the
+   elastic constraints on points; those of the elastic constraints on surfaces as a contour of the pressure of the ground
+   on the structure (px, py, pz in Pa, global axes, on the surface held alone), and on lines per unit length, as diagrams
+   along the bars or as arrows at the nodes of other lines; the axial and shear forces, torsion and bending moments as
+   diagrams along the bars (the axial force and the torsion in the local plane x'-y', the bending moments on the side of the fibre in tension; the torsion is there although it is 0, as the three rotations of a 3D model), coloured by their value, with the units in the legend (GiD's own style of diagrams comes back when the panel closes); the forces, moments and stresses of the shells (averaged at each node with those of the elements round it in the same plane, of the same thickness and material) and the stresses and strains of the continuum as contours,
    with their principal directions as vectors; and the local axes of the bars, the shells and the membranes (x' red,
    y' green, z' blue), in which their forces are given. Components that are only noise beside the others of their kind (uz of
    a plane model, My' of bars that bend only about z') are left out. Above, the analysis and the step (with the

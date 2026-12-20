@@ -61,6 +61,20 @@ func (p *progress) logf(format string, args ...any) {
 	p.write(fmt.Sprintf(format, args...))
 }
 
+// blank writes an empty line, which separates the load steps.
+func (p *progress) blank() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.pending != "" {
+		p.write(p.pending)
+		p.pending = ""
+	}
+	fmt.Fprintln(p.w)
+}
+
 // stepf writes the line of a step if the last line is older than progressEvery; else it keeps it, to be written before
 // the next line or at the end (flush).
 func (p *progress) stepf(format string, args ...any) {

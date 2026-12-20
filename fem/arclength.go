@@ -30,7 +30,7 @@ func (ns *nlSolver) arcLength(ctx context.Context, p nlProblem, conv *Convergenc
 			if told != nil {
 				told(lambda)
 			}
-			ns.logStep(pr, lambda, conv.Iterations-itLast, conv)
+			ns.logStep(pr, lambda, conv.Iterations-itLast, conv, false)
 			itLast = conv.Iterations
 		}
 	}
@@ -165,7 +165,7 @@ func (ns *nlSolver) arcLength(ctx context.Context, p nlProblem, conv *Convergenc
 				pr.logf("no equilibrium past load %.4g: the arc length does not converge with the least step", lam)
 				return peak, errNoConvergence
 			}
-			pr.logf("load %.4g: the arc length does not converge (residual %.2e); the step is halved", lam, conv.Residual)
+			pr.logf("Load %.4g: the arc length does not converge (residual %.2e); the step is halved", lam, conv.Residual)
 			step--
 			continue
 		}

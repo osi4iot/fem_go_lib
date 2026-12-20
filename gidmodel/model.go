@@ -695,7 +695,7 @@ func (b *builder) supports() {
 		if len(k) > 0 {
 			s := map[string]any{"nodes": b.nodes(g), "k": k}
 			b.axes(g, s)
-			springs = append(springs, s)
+			springs = append(springs, b.oneWay(g, s)...)
 		}
 	}
 	if mechanics {

@@ -251,7 +251,7 @@
       <value n="axis_x" state="[femgo::Show %W {dimension=3D .axes=vectors}]" pn="Local x (x,y,z)" v="1,0,0" help="A vector in global axes: ux is the displacement along it, and rx the rotation about it."/>
       <value n="axis_y" state="[femgo::Show %W {dimension=3D .axes=vectors}]" pn="Local y (x,y,z)" v="0,1,0" help="A vector in global axes (its part perpendicular to the local x counts); the local z is x × y."/>
     </condition>
-    <condition n="springs" state="[femgo::Show %W {mechanics}]" pn="Elastic constraints" ov="point,line,surface" ovm="node,element,element" help="Elastic supports: springs at points (N/m); a wall or a beam on the ground, per metre of line (N/m²: the modulus of the ground times the width); a slab on the ground, per m² of surface (N/m³: its modulus of subgrade reaction, 50e6 = 50 MN/m³). Along lines and surfaces they do not depend on the mesh; mesh again after giving them. They work both ways.">
+    <condition n="springs" state="[femgo::Show %W {mechanics}]" pn="Elastic constraints" ov="point,line,surface" ovm="node,element,element" help="Elastic supports: springs at points (N/m); a wall or a beam on the ground, per metre of line (N/m²: the modulus of the ground times the width); a slab on the ground, per m² of surface (N/m³: its modulus of subgrade reaction, 50e6 = 50 MN/m³). Along lines and surfaces they do not depend on the mesh; mesh again after giving them. They work both ways, unless they only push.">
       <dependencies node="value[@n='kux' or @n='kuy' or @n='krz']" att1="state" v1="[femgo::Show %W {ov=point}]"/>
       <dependencies node="value[@n='kuz' or @n='krx' or @n='kry']" att1="state" v1="[femgo::Show %W {ov=point dimension=3D}]"/>
       <dependencies node="value[@n='line_kux' or @n='line_kuy' or @n='line_krz']" att1="state" v1="[femgo::Show %W {ov=line}]"/>
@@ -276,8 +276,9 @@
       <value n="surface_krx" state="[femgo::Show %W {ov=surface dimension=3D}]" pn="k rx (N·m/rad per m²)" v="0"/>
       <value n="surface_kry" state="[femgo::Show %W {ov=surface dimension=3D}]" pn="k ry (N·m/rad per m²)" v="0"/>
       <value n="surface_krz" state="[femgo::Show %W {ov=surface}]" pn="k rz (N·m/rad per m²)" v="0"/>
+      <value n="pushes" state="[femgo::Show %W {.axes=global}]" pn="Only pushes" v="no" values="[femgo::PushesOf]" help="no: it works both ways, it also pulls. Else the ground only pushes the structure, towards this axis, and the structure comes off where it would be pulled: +Z for a slab on the ground. The stiffnesses along the other axes work both ways. In static and buckling analyses (the others take it both ways), not with plasticity; it takes several solutions, one after another, until it is known where it pushes."/>
       <value n="axes" actualize_tree="1" pn="Axes" v="global" values="[femgo::AxesOf]" help="Those of the springs. global: X, Y, Z. angle: turned about Z by an angle. vectors (3D): any, by their x and y. For a support on a slope, say: it slides along it and is held across it.">
-        <dependencies node="../value[@n='angle' or @n='axis_x' or @n='axis_y']"/>
+        <dependencies node="../value[@n='pushes' or @n='angle' or @n='axis_x' or @n='axis_y']"/>
       </value>
       <value n="angle" state="[femgo::Show %W {.axes=angle}]" pn="Angle about Z (°)" v="0"/>
       <value n="axis_x" state="[femgo::Show %W {dimension=3D .axes=vectors}]" pn="Local x (x,y,z)" v="1,0,0" help="A vector in global axes: ux is the displacement along it, and rx the rotation about it."/>
