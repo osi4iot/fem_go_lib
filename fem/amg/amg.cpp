@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <memory>
@@ -30,6 +31,20 @@
 #include "amg.h"
 
 namespace {
+
+// The threads of OpenMP sleep as soon as a loop ends, unless the environment says otherwise. By default libgomp makes
+// them spin some 3 ms first: on a processor with hyper-threading and cores of two kinds (Intel since the 12th
+// generation) the iterations then took three times longer (8 s against 2.8 for 900 k equations), with libgomp linked
+// statically, as in the zips of the problemtype. It is set before libgomp reads it (a constructor of higher priority,
+// where it is linked in the program; libomp of macOS reads it at its first loop); a libgomp shared reads it before.
+__attribute__((constructor(101))) void sleepingThreads() {
+    if (std::getenv("OMP_WAIT_POLICY") || std::getenv("GOMP_SPINCOUNT")) return;
+#if defined(_WIN32)
+    _putenv_s("OMP_WAIT_POLICY", "PASSIVE");
+#else
+    setenv("OMP_WAIT_POLICY", "PASSIVE", 0);
+#endif
+}
 
 typedef amgcl::static_matrix<double, 3, 3> Block;
 typedef amgcl::static_matrix<float, 3, 3> BlockF;

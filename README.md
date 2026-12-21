@@ -190,6 +190,12 @@ peak of the whole process, the model and the results too):
 - `femgo` collects the garbage of Go when the heap grows by a half (`GOGC=50`, unless the variable is set): the peaks are
   lower in the same time.
 - It uses `GOMAXPROCS` threads.
+- Its threads (OpenMP) sleep as soon as a loop ends (`OMP_WAIT_POLICY=PASSIVE`, unless `OMP_WAIT_POLICY` or
+  `GOMP_SPINCOUNT` is set): libgomp up to GCC 13 makes them spin some 3 ms first, and on a processor with hyper-threading
+  and cores of two kinds (Intel since the 12th generation) the iterations took three times longer (8 to 10 s against 2.8
+  for 900 k equations). The library sets it before libgomp starts where libgomp is linked in the program (the femgo of
+  the zips, Linux and Windows); a libgomp shared starts before, and then it has to be set in the environment, as the
+  image of fem_runner does.
 
 ## Use
 
