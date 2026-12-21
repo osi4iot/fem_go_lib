@@ -34,8 +34,13 @@ solvers() { # Dockerfile arch folder
 	cache=
 	[ -n "$CACHE" ] && cache="--cache-from type=registry,ref=$CACHE:$1-$2 \
 		--cache-to type=registry,ref=$CACHE:$1-$2,mode=max,ignore-error=true"
-	docker buildx build --quiet $cache -f "$here/solvers/$1" --build-arg ARCH=$2 --build-arg "VERSION=$version" \
-		-o "type=local,dest=$work/$1-$2" "$root" >/dev/null
+	# its output only when it fails: the last lines, where the error is
+	if ! docker buildx build --progress=plain $cache -f "$here/solvers/$1" --build-arg ARCH=$2 --build-arg "VERSION=$version" \
+		-o "type=local,dest=$work/$1-$2" "$root" >"$work/$1-$2.log" 2>&1; then
+		tail -n 120 "$work/$1-$2.log" >&2
+		echo "the build of $1 for $2 failed" >&2
+		exit 1
+	fi
 	cp "$work/$1-$2"/femgo-*-solvers* "$3/femgo.gid/exec/"
 	cp -R "$work/$1-$2/licenses" "$3/femgo.gid/exec/"
 }
