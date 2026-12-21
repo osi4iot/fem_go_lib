@@ -14,15 +14,28 @@ RUN set -e; if [ "$ARCH" = arm64 ]; then dpkg --add-architecture arm64; sed -i '
             echo "deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports $p main universe" >>/etc/apt/sources.list; done; \
         cross="gcc-aarch64-linux-gnu g++-aarch64-linux-gnu gfortran-aarch64-linux-gnu"; fi; \
     apt-get update -q; \
-    apt-get install -y -q --no-install-recommends ca-certificates curl make gcc g++ gfortran $cross \
-        libc6-dev:$ARCH libopenblas-pthread-dev:$ARCH
+    apt-get install -y -q --no-install-recommends ca-certificates curl make perl gcc g++ gfortran $cross libc6-dev:$ARCH
+# OpenBLAS from its source, as in Dockerfile.windows: that of Ubuntu 22.04 (0.3.20) chooses its AVX-512 kernels where the
+# processor has them, and with them MUMPS found singular a model that it solves elsewhere (on the machines of GitHub); x64
+# takes those up to Haswell and Zen, arm64 the ARMv8 ones
+ARG OPENBLAS=0.3.28
+ARG OPENBLAS_SHA256=f1003466ad074e9b0c8d421a204121100b0751c96fc6fcf3d1456bd12f8a00a1
+RUN set -e; mkdir /openblas; cd /openblas; \
+    curl -fsSL --retry 3 -o o.tar.gz https://github.com/OpenMathLib/OpenBLAS/releases/download/v$OPENBLAS/OpenBLAS-$OPENBLAS.tar.gz; \
+    echo "$OPENBLAS_SHA256  o.tar.gz" | sha256sum -c; tar xzf o.tar.gz --strip-components 1; \
+    if [ "$ARCH" = arm64 ]; then t=aarch64-linux-gnu; \
+        set -- TARGET=ARMV8 DYNAMIC_ARCH=1; \
+    else t=x86_64-linux-gnu; \
+        set -- TARGET=CORE2 DYNAMIC_ARCH=1 "DYNAMIC_LIST=CORE2 NEHALEM SANDYBRIDGE HASWELL ZEN"; fi; \
+    make -j$(nproc) libs netlib HOSTCC=gcc CC=$t-gcc FC=$t-gfortran AR=$t-ar RANLIB=$t-ranlib BINARY=64 "$@" \
+        USE_THREAD=1 USE_OPENMP=0 NUM_THREADS=64 NO_SHARED=1 NO_LAPACKE=1 NO_CBLAS=1 >log 2>&1 || { tail -n 40 log; exit 1; }; \
+    mkdir -p /static/lib /static/licenses; cp -L libopenblas.a /static/lib/; cp LICENSE /static/licenses/OpenBLAS.txt; \
+    cd /; rm -rf /openblas
 COPY gid/solvers/mumps.sh /mumps.sh
 # the static libraries alone in /static/lib: the linker finds no others of those names before
 RUN set -e; t=x86_64-linux-gnu; [ "$ARCH" = arm64 ] && t=aarch64-linux-gnu; echo $t >/target; \
     CC=$t-gcc FC=$t-gfortran AR=$t-ar RANLIB=$t-ranlib sh /mumps.sh /static; \
-    cp /usr/lib/$t/openblas-pthread/libopenblas.a /static/lib/; \
     for l in gfortran gomp quadmath; do f=$($t-gcc -print-file-name=lib$l.a); [ -f "$f" ] && cp "$f" /static/lib/; done; \
-    cp /usr/share/doc/libopenblas-pthread-dev/copyright /static/licenses/OpenBLAS.txt; \
     cp /usr/share/doc/gcc-11-base/copyright /static/licenses/GCC-runtime.txt; ls /static/lib
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -46,6 +59,7 @@ RUN if [ "$ARCH" = arm64 ]; then apt-get update -q && apt-get install -y -q --no
 COPY --from=build /out/ /out/
 COPY gid/solvers/check_*.json /
 RUN set -e; run=; [ "$ARCH" = arm64 ] && run="qemu-aarch64 -L /usr/aarch64-linux-gnu"; \
+    export OPENBLAS_VERBOSE=2; \
     $run /out/femgo-linux-$ARCH-solvers version | tee /tmp/v; grep -q MUMPS /tmp/v; grep -q AMGCL /tmp/v; \
     for s in mumps iterative; do $run /out/femgo-linux-$ARCH-solvers run -force -o /tmp/$s /check_$s.json; done
 
