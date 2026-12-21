@@ -144,7 +144,8 @@ func TestMumpsEstimateFollowers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if e.Solver != "skyline" || e.Entries != e.Profile || math.Abs(e.MemoryMB-float64(3*e.Profile)*8/(1<<20)) > 1e-9 {
+	if e.Solver != "skyline" || e.Entries != e.Profile || e.ElementsMB <= 0 ||
+		math.Abs(e.MemoryMB-e.ElementsMB-float64(3*e.Profile)*8/(1<<20)) > 1e-9 {
 		t.Errorf("%+v", e)
 	}
 	solve(t, model)

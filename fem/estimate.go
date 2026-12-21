@@ -15,11 +15,15 @@ type Estimate struct {
 	Entries int `json:"entries"`
 	// Solver is the one that factorises it: skyline or MUMPS (with -tags mumps)
 	Solver string `json:"solver"`
-	// MemoryMB is the memory of the matrices kept at once (and of the modes of a dynamic analysis)
+	// MemoryMB is the memory of the matrices kept at once (and of the modes of a dynamic analysis), with the pieces of
+	// the elements beside them
 	MemoryMB float64 `json:"memoryMB"`
 	// MatricesMB is the part of MemoryMB that is certain before factorising: all of it, but by MUMPS, whose factors are
 	// only guessed until it has ordered the matrix (in a shell they take far less)
 	MatricesMB float64 `json:"matricesMB"`
+	// ElementsMB is the part of MemoryMB of the pieces of the elements: the stiffness, loads and degrees of freedom of
+	// each one, which the results read after the solution
+	ElementsMB float64 `json:"elementsMB"`
 	// LimitMB is the limit it is compared with (Options.MaxMemoryMB, 512 by default)
 	LimitMB int `json:"limitMB"`
 	// Operations is the number of multiplications of one factorisation by the skyline (MUMPS makes far fewer): a

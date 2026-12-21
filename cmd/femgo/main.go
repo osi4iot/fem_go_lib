@@ -133,7 +133,7 @@ type common struct {
 }
 
 func (c *common) flags(f *flag.FlagSet) {
-	f.IntVar(&c.maxMemoryMB, "max-memory", 0, "the most memory, in MB, that the matrices of the model may take (0: 80 % of the memory available)")
+	f.IntVar(&c.maxMemoryMB, "max-memory", 0, "the most memory, in MB, that the matrices and the elements of the model may take (0: 80 % of the memory available)")
 	f.IntVar(&c.maxValues, "max-values", 50_000_000, "the most numbers that the result may have")
 	f.BoolVar(&c.quiet, "quiet", false, "do not write the progress of the calculation nor its summary")
 }
@@ -228,10 +228,10 @@ func checkCommand(args []string, stdout, stderr io.Writer) error {
 			fmt.Fprintln(stdout, "The model is valid.")
 		}
 		if e := answer.Estimate; e != nil {
-			fmt.Fprintf(stdout, "%d equations, profile %d: about %.3g MB (the limit is %d MB), %.3g operations a factorisation by the skyline.\n",
-				e.Equations, e.Profile, e.MemoryMB, e.LimitMB, e.Operations)
+			fmt.Fprintf(stdout, "%d equations, profile %d: about %.3g MB, %.3g MB of them of the elements (the limit is %d MB), %.3g operations a factorisation by the skyline.\n",
+				e.Equations, e.Profile, e.MemoryMB, e.ElementsMB, e.LimitMB, e.Operations)
 			if e.Solver == "MUMPS" {
-				fmt.Fprintf(stdout, "Factorised by MUMPS, with %d values kept of each matrix: %.3g MB of matrices, and the rest a guess of the factors (run tells what they need, and refuses them if they do not fit).\n", e.Entries, e.MatricesMB)
+				fmt.Fprintf(stdout, "Factorised by MUMPS, with %d values kept of each matrix: %.3g MB of matrices and elements, and the rest a guess of the factors (run tells what they need, and refuses them if they do not fit).\n", e.Entries, e.MatricesMB)
 			}
 		}
 		if answer.Note != "" {
@@ -302,7 +302,7 @@ func runCommand(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "Solved in %s. Results in %s: %s, %s/, %s, %s and %s.\n", fem.Seconds(time.Since(begin).Seconds()), out,
+	fmt.Fprintf(stdout, "Solved in %s%s. Results in %s: %s, %s/, %s, %s and %s.\n", fem.Seconds(time.Since(begin).Seconds()), peakText(), out,
 		results.FemManifest, set, modelFile, zipFile, resultFile)
 	if gid {
 		names, err := writeGiD(out, strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)), m, export.Result, numbers{})

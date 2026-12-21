@@ -15,6 +15,9 @@
 #include <vector>
 
 #include <omp.h>
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 
 #include <amgcl/amg.hpp>
 #include <amgcl/backend/builtin.hpp>
@@ -256,4 +259,11 @@ extern "C" int amg_solve(void *handle, double *b, double tol, int maxiter, const
     return AMG_FAILED;
 }
 
-extern "C" void amg_free(void *handle) { delete static_cast<System *>(handle); }
+// What the multigrid took goes back to the system: glibc keeps the memory freed in the arenas of the threads of OpenMP,
+// and the results that follow would take more of it.
+extern "C" void amg_free(void *handle) {
+    delete static_cast<System *>(handle);
+#if defined(__GLIBC__)
+    malloc_trim(0);
+#endif
+}

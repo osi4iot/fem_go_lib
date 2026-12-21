@@ -128,7 +128,7 @@ func jobCommand(args []string, stdout, stderr io.Writer) error {
 	var maxMemoryMB int
 	var timeout, partialEvery time.Duration
 	f := newFlags("job", "folder", stderr)
-	f.IntVar(&maxMemoryMB, "max-memory", 4096, "the most memory, in MB, that the matrices of the model may take (the input may ask for less)")
+	f.IntVar(&maxMemoryMB, "max-memory", 4096, "the most memory, in MB, that the matrices and the elements of the model may take (the input may ask for less)")
 	f.DurationVar(&timeout, "timeout", 0, "stop the calculation after this time (as 30m or 2h; 0: no limit)")
 	f.DurationVar(&partialEvery, "partial-every", time.Minute, "a partial set of a parametric model, at most this often")
 	if err := f.Parse(args); err != nil {

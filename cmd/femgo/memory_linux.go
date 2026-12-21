@@ -6,6 +6,21 @@ import (
 	"strings"
 )
 
+// peakMemory is the most physical memory, in bytes, that the process has taken (VmHWM); 0 if it is not known.
+func peakMemory() int64 {
+	data, err := os.ReadFile("/proc/self/status")
+	if err != nil {
+		return 0
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if f := strings.Fields(line); len(f) >= 2 && f[0] == "VmHWM:" {
+			kb, _ := strconv.ParseInt(f[1], 10, 64)
+			return kb << 10
+		}
+	}
+	return 0
+}
+
 // availableMemory is the memory, in bytes, that programs may still take without swapping; 0 if it is not known. In a
 // container, no more than what its limit leaves.
 func availableMemory() int64 {

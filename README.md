@@ -135,11 +135,12 @@ femgo version                                          # solvers: skyline, MUMPS
   them, also in the tangent that is not symmetric (friction); the dynamics with contact keeps the profile. What needs the profile (a
   mechanism diagnosed by the skyline, an entry outside those) turns the matrix into one, as it was before.
 - `femgo check` estimates the memory with the sparse matrices and the factors (some 0.6 of the profile, less in a thin
-  mesh); the operations it gives are those of the skyline.
+  mesh), and the pieces of the elements (the stiffness of each one, 30×30 values in a TETRA10, which the reactions and
+  the results read after the solution); the operations it gives are those of the skyline.
 - That memory of the factors is a guess: it leaves out the fronts and the stack of MUMPS, some 30-70 % more in a mesh of
-  solids, and in a shell it is several times too large. So it refuses nothing: at first only the matrices are compared
-  with the limit (`-max-memory`), and when MUMPS has ordered the matrix, before the factors are made, what it asks for and
-  the matrices. A model that does not fit is refused then, with that figure. The log tells it.
+  solids, and in a shell it is several times too large. So it refuses nothing: at first only the matrices and the elements are
+  compared with the limit (`-max-memory`), and when MUMPS has ordered the matrix, before the factors are made, what it
+  asks for and the rest. A model that does not fit is refused then, with that figure. The log tells it.
 - The factors live in memory of C that the collector of Go does not see: they are freed when the matrix is factorised
   again or collected, and the oldest when all of them would take more than half the memory of the machine.
 - MUMPS is called by one goroutine at a time.
@@ -179,6 +180,13 @@ peak of the whole process, the model and the results too):
 - The estimate counts some 65 bytes for each entry kept of the matrix, for the multigrid and its preparation. The log tells
   what the multigrid keeps, some 35 (1.1 GB with 807 k equations): the rest of the process is the model, its matrices and
   its results.
+- In a linear static analysis of a large mesh (from 128 MB of stiffness of its solid elements) the stiffness of each
+  element is set aside once it is in the matrix, and made again when the multigrid has been given back: they do not take
+  memory at the same time. With 900 k equations of TETRA10 the peak goes from 6.0 to 4.9 GB, and while it iterates from
+  4.8 to 3.2 GB; making them again takes about a second. The combinations, the contact and the nonlinear analyses keep
+  them.
+- `femgo` ends telling the most memory that the process took (`Solved in 19 s, with at most 4883 MB of memory`), the
+  model and the results too, and the collector of Go has the limit of `-max-memory` as its soft limit.
 - `femgo` collects the garbage of Go when the heap grows by a half (`GOGC=50`, unless the variable is set): the peaks are
   lower in the same time.
 - It uses `GOMAXPROCS` threads.

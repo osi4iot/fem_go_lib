@@ -49,8 +49,8 @@ func TestMumpsMemoryOfAShell(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if e.MatricesMB <= 0 || e.MatricesMB > e.MemoryMB/3 {
-		t.Fatalf("matrices %.0f MB of %.0f", e.MatricesMB, e.MemoryMB)
+	if matrices := e.MatricesMB - e.ElementsMB; e.ElementsMB <= 0 || matrices <= 0 || matrices > (e.MemoryMB-e.ElementsMB)/3 {
+		t.Fatalf("matrices %.0f MB of %.0f, elements %.0f", e.MatricesMB, e.MemoryMB, e.ElementsMB)
 	}
 	limit := int(0.8 * e.MemoryMB)
 	if within, err := EstimateModel(m, Options{MaxMemoryMB: limit}); err != nil || !within.Fits() {

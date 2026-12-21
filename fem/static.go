@@ -112,6 +112,7 @@ type system struct {
 	j2sBy        map[*element]*shellJ2
 	plasticLast  plasticSteps // the last step reached
 	path         *pathFrames  // the steps of a static path, for an animation in the viewer (path_animation.go)
+	shedElems    []int        // the solid elements whose stiffness is set aside while the system is solved (shed.go)
 }
 
 // Solve analyses a validated model.
@@ -620,7 +621,7 @@ func (s *system) number(ctx context.Context, opt Options) error {
 			stored += len(met) * 3 * 3 * 25
 		}
 	}
-	// The matrices kept at once, and the modes.
+	// The matrices kept at once, and the modes; and the pieces of the elements beside them.
 	values := 2 * stored
 	if exactLU {
 		values = 3 * stored
@@ -639,29 +640,42 @@ func (s *system) number(ctx context.Context, opt Options) error {
 		kept *= 1.5
 		values = values*3/2 + stored*iterativeBytes/8
 	}
-	mb := float64(values) * 8 / (1 << 20)
+	matrices := float64(values) * 8 / (1 << 20)
+	elements := s.piecesMB()
+	mb := matrices + elements
+	shed := s.sheds()
+	if shed { // the solid elements are set aside while the multigrid is there, and made again once it has been given back
+		mb = max(matrices+elements-float64(s.solidValues())*8/(1<<20), kept+elements)
+	}
 	certain := mb // the factors of MUMPS are only guessed here: memoryLimit refuses them once the matrix is ordered
 	if solver == "MUMPS" {
-		certain = kept
+		certain = kept + elements
 	}
 	if opt.estimate != nil {
 		*opt.estimate = Estimate{Equations: len(first), Profile: s.profile, Entries: stored, Solver: solver,
-			MemoryMB: mb, MatricesMB: certain, Operations: work(first), LimitMB: limit}
+			MemoryMB: mb, MatricesMB: certain, ElementsMB: elements, Operations: work(first), LimitMB: limit}
 		return errEstimated
 	}
 	if certain > float64(limit) {
 		return &SolveError{fmt.Sprintf("the model needs about %.0f MB (%d equations, profile %d) and the limit is %d MB", certain, len(first), s.profile, limit)}
 	}
-	release, err := opt.Budget.take(float64(values) * 8)
+	release, err := opt.Budget.take(mb * (1 << 20))
 	if err != nil {
 		return err
 	}
 	s.release = release
-	memoryLimitOf(ctx).keep(kept)
-	if solver == "MUMPS" {
-		progressOf(ctx).logf("%d equations, profile %d: %s of matrices", len(first), s.profile, Megabytes(kept))
-	} else {
-		progressOf(ctx).logf("%d equations, profile %d: about %s of memory", len(first), s.profile, Megabytes(mb))
+	memoryLimitOf(ctx).keep(kept + elements)
+	switch {
+	case solver == "MUMPS":
+		progressOf(ctx).logf("%d equations, profile %d: %s of matrices and %s of elements, without the factors", len(first), s.profile,
+			Megabytes(kept), Megabytes(elements))
+	case shed:
+		progressOf(ctx).logf("%d equations, profile %d: matrices and elements take about %s at most, %s the matrices and "+
+			"the multigrid while the stiffness of the solid elements is set aside (%s the elements)", len(first), s.profile,
+			Megabytes(mb), Megabytes(matrices), Megabytes(elements))
+	default:
+		progressOf(ctx).logf("%d equations, profile %d: matrices and elements take about %s (%s the elements)", len(first),
+			s.profile, Megabytes(mb), Megabytes(elements))
 	}
 	if choice, ok := ctx.Value(solverKey{}).(chosen); ok {
 		why := ""
@@ -819,6 +833,9 @@ func (s *system) static(ctx context.Context) error {
 	localVector(s.skew, rhs)
 	var a *skyline[float64]
 	linear := (len(s.m.combos) > 0 || s.m.superposed) && s.m.Analysis == "static" && !s.m.geo.on && s.m.uni == nil
+	if !linear && s.sheds() { // in the matrix already: made again below, when the multigrid has been given back
+		s.shed()
+	}
 	if f := s.m.reuse; linear && f != nil && f.k.n == s.k.n { // a combination after the first: the same stiffness
 		s.k, a = f.k, f.a
 		if s.k.iter != nil { // it may come from another call
@@ -865,6 +882,9 @@ func (s *system) static(ctx context.Context) error {
 	if f := s.k.iter; f != nil && !linear { // its memory, before the results take theirs
 		f.release()
 		s.k.iter = nil
+	}
+	if s.shedElems != nil {
+		s.restore()
 	}
 	if change > 1e-3*size {
 		return &SolveError{"the system is too ill-conditioned to be solved: stiffnesses too different, or almost a mechanism"}

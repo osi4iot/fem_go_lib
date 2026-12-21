@@ -101,7 +101,8 @@ func gidCommand(args []string, stdout, stderr io.Writer) error {
 	if _, err := writeGiD(filepath.Dir(base), filepath.Base(base), m, r, num); err != nil {
 		return fmt.Errorf("the files of GiD could not be written: %w", err)
 	}
-	fmt.Fprintf(stdout, "\nFinished in %s, with the results written: %s.post.res\n", fem.Seconds(time.Since(begin).Seconds()), filepath.Base(base))
+	fmt.Fprintf(stdout, "\nFinished in %s%s, with the results written: %s.post.res\n", fem.Seconds(time.Since(begin).Seconds()), peakText(),
+		filepath.Base(base))
 	for _, w := range r.Warnings {
 		fmt.Fprintln(stdout, "Warning:", w)
 	}

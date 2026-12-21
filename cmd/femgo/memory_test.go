@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// Without a limit the matrices may take 80 % of the memory available; one given stays.
+// Without a limit the matrices and the elements may take 80 % of the memory available; one given stays.
 func TestLimitMemory(t *testing.T) {
 	free := availableMemory() >> 20
 	if free < 100 {

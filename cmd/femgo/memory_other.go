@@ -6,7 +6,18 @@ import (
 	"os/exec"
 	"regexp"
 	"strconv"
+	"syscall"
 )
+
+// peakMemory is the most physical memory, in bytes, that the process has taken; 0 if it is not known. macOS gives it in
+// bytes.
+func peakMemory() int64 {
+	var u syscall.Rusage
+	if syscall.Getrusage(syscall.RUSAGE_SELF, &u) != nil {
+		return 0
+	}
+	return int64(u.Maxrss)
+}
 
 // availableMemory is the memory, in bytes, that programs may still take on macOS, from vm_stat: the pages free and those
 // that the system gives back (inactive, speculative); 0 if it is not known.
