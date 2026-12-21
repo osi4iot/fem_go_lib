@@ -42,7 +42,7 @@ func TestShedSolids(t *testing.T) {
 		}
 		kept, _ := solveWith(math.MaxInt)
 		shed, log := solveWith(0)
-		if got := strings.Contains(log, "is set aside"); got != c.sheds {
+		if got := strings.Contains(log, "set aside while it solves"); got != c.sheds {
 			t.Errorf("%s, %s: set aside %v: %s", c.name, c.elem, got, log)
 		}
 		what := c.name + " " + c.elem

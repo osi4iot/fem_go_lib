@@ -665,17 +665,16 @@ func (s *system) number(ctx context.Context, opt Options) error {
 	}
 	s.release = release
 	memoryLimitOf(ctx).keep(kept + elements)
+	pr := progressOf(ctx)
+	pr.logf("%d equations, profile %d", len(first), s.profile)
 	switch {
 	case solver == "MUMPS":
-		progressOf(ctx).logf("%d equations, profile %d: %s of matrices and %s of elements, without the factors", len(first), s.profile,
-			Megabytes(kept), Megabytes(elements))
+		pr.logf("memory: %s of matrices and %s of elements, without the factors", Megabytes(kept), Megabytes(elements))
 	case shed:
-		progressOf(ctx).logf("%d equations, profile %d: matrices and elements take about %s at most, %s the matrices and "+
-			"the multigrid while the stiffness of the solid elements is set aside (%s the elements)", len(first), s.profile,
-			Megabytes(mb), Megabytes(matrices), Megabytes(elements))
+		pr.logf("memory: about %s at most, %s of matrices and multigrid", Megabytes(mb), Megabytes(matrices))
+		pr.logf("elements: %s, set aside while it solves", Megabytes(elements))
 	default:
-		progressOf(ctx).logf("%d equations, profile %d: matrices and elements take about %s (%s the elements)", len(first),
-			s.profile, Megabytes(mb), Megabytes(elements))
+		pr.logf("memory: about %s, %s of them the elements", Megabytes(mb), Megabytes(elements))
 	}
 	if choice, ok := ctx.Value(solverKey{}).(chosen); ok {
 		why := ""
