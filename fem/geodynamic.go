@@ -602,7 +602,7 @@ func (s *system) geoTransient(ctx context.Context) (*Result, error) {
 	endSeries(r.series, r.result.Summary)
 	energy.finish()
 	res := r.result
-	res.Solver, res.Convergence, res.Energy = "energy-conserving", conv, energy
+	res.Solver, res.Convergence, res.Energy, res.Imperfection = "energy-conserving", conv, energy, s.imperfection
 	conv.Converged = reached == d.steps
 	conv.Load = float64(reached) / float64(d.steps)
 	if !conv.Converged {

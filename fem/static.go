@@ -197,7 +197,7 @@ func runSolve(ctx context.Context, m *Model, opt Options) (s *system, r *Result,
 	}
 	var hidden map[int]vec3
 	var used []ImperfectionUsed
-	if m.geo.on && m.Analysis == "static" && len(m.geo.imperfect) > 0 {
+	if m.geo.on && (m.Analysis == "static" || m.Analysis == "transient") && len(m.geo.imperfect) > 0 {
 		var restore func()
 		if restore, hidden, used, err = m.applyImperfection(ctx, opt); err != nil {
 			return nil, nil, err

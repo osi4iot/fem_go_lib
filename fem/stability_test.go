@@ -165,6 +165,39 @@ func TestStabilityImperfection(t *testing.T) {
 	}
 }
 
+// The transient analyses with geometry nonlinear take the imperfection too, direct and explicit: the column pressed at
+// half its Euler's load bows the way of the shape given, and without it stays straight.
+func TestTransientImperfection(t *testing.T) {
+	column := func(method, imp string) string {
+		return fmt.Sprintf(`{"problem":"structural","elemType":"FRAME2D","nodes":[[0,0],[0,0.5],[0,1]],"elements":[[0,1],[1,2]],
+		"materials":{"m":{"E":1e4,"rho":1}},"sections":{"s":{"A":1,"Iz":1e-4}},
+		"supports":[{"nodes":0,"fix":"pinned"},{"nodes":2,"fix":["ux"]}],"loads":[{"nodes":2,"fy":%g,"function":"ramp"}],
+		"functions":{"ramp":{"type":"ramp","t0":0,"t1":1}},
+		"analysis":{"type":"transient","method":"%s","geometry":"nonlinear","dt":0.1,"steps":10,"frameDivisions":8%s},
+		"output":{"history":[{"nodes":1,"fields":["ux"]}]}}`,
+			-0.5*math.Pi*math.Pi, method, imp)
+	}
+	for _, method := range []string{"direct", "explicit"} {
+		for _, amp := range []float64{1e-3, -1e-3} {
+			r := solve(t, column(method, fmt.Sprintf(`,"imperfection":{"mode":1,"amplitude":%g}`, amp)))
+			v := r.History[0].Values
+			ux := v[len(v)-1][0]
+			// at half the critical load the bow grows by P/(Pcr-P): as much again as the imperfection, more with the inertia
+			if ux*amp <= 0 || math.Abs(ux) < 0.5*math.Abs(amp) || math.Abs(ux) > 3*math.Abs(amp) {
+				t.Errorf("%s, amplitude %g: ux %g", method, amp, ux)
+			}
+			if len(r.Imperfection) != 1 || r.Imperfection[0].Amplitude != amp {
+				t.Errorf("%s: imperfection %+v", method, r.Imperfection)
+			}
+		}
+		r := solve(t, column(method, ""))
+		v := r.History[0].Values
+		if ux := v[len(v)-1][0]; math.Abs(ux) > 1e-12 {
+			t.Errorf("%s: the perfect column bows %g", method, ux)
+		}
+	}
+}
+
 func TestStabilityErrors(t *testing.T) {
 	for _, c := range []struct{ analysis, want string }{
 		{`,"branch":"secondary"`, "needs control arcLength"},

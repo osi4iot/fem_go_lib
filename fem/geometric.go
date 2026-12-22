@@ -1597,8 +1597,13 @@ func (m *Model) readGeometry(a *object) {
 		a.fail("geometry", "nonlinear applies to the static, transient and thermomechanical analyses of a structural problem")
 		return
 	}
+	// a transient analysis takes an imperfection too (direct or explicit): the trigger of the folds of a crushing, say
+	transient := m.Analysis == "transient" && !m.coupled
 	if m.Analysis != "static" {
 		for _, k := range []string{"increments", "control", "maxSteps", "monitor", "branch", "imperfection", "pushover", "collapse"} {
+			if k == "imperfection" && transient {
+				continue
+			}
 			if a.has(k) && k != "increments" {
 				a.used[k] = true
 				a.fail(k, "applies to the static analysis")
@@ -1623,6 +1628,8 @@ func (m *Model) readGeometry(a *object) {
 		}
 		m.readImperfection(a)
 		m.readPushover(a)
+	} else if transient {
+		m.readImperfection(a)
 	}
 	m.readMonitor(a)
 }

@@ -553,6 +553,64 @@ end group
 	}
 }
 
+// The imperfection, a shape of linear buckling added to the geometry: in the static analysis and the transient ones
+// (direct and explicit) with geometry nonlinear, and only there.
+func TestImperfection(t *testing.T) {
+	m := mesh(t, `femgo-gid 1
+nodes
+1 0 0 0
+2 0 1 0
+3 0 2 0
+end nodes
+elements
+1 Linear 2 1 2
+2 Linear 2 2 3
+end elements
+group Column
+nodes 1 2 3
+elements 1 2
+end group
+group Foot
+nodes 1
+end group
+group Head
+nodes 3
+end group
+`)
+	tree := spd(t)
+	set(t, tree, "general", map[string]string{"dimension": "2D"})
+	set(t, tree, "material/Steel", map[string]string{"rho": "7850"})
+	assign(t, tree, "bars", "Column", nil)
+	assign(t, tree, "supports", "Foot", nil)
+	assign(t, tree, "supports", "Head", map[string]string{"fix_uy": "0"})
+	assign(t, tree, "point_loads", "Head", map[string]string{"fy": "-1000", "function": "ramp"})
+	for _, c := range []map[string]string{
+		{"type": "static", "geometry": "nonlinear"},
+		{"type": "transient", "geometry": "nonlinear", "method": "direct", "dt": "0.01", "steps": "3"},
+		{"type": "transient", "geometry": "linear", "method": "explicit", "dt": "0.001", "steps": "2"},
+	} {
+		c["imperfectionMode"], c["imperfectionAmplitude"] = "1", "-0.002"
+		set(t, tree, "analysis", c)
+		model, r := solve(t, m, tree)
+		a := model["analysis"].(map[string]any)
+		if fmt.Sprint(a["imperfection"]) != "map[amplitude:-0.002 mode:1]" {
+			t.Errorf("%v: imperfection %v", c, a["imperfection"])
+		}
+		if len(r.Imperfection) != 1 || r.Imperfection[0].Amplitude != -0.002 {
+			t.Errorf("%v: the result has %+v", c, r.Imperfection)
+		}
+	}
+	// geometry linear: the tree hides it, and the model has none
+	set(t, tree, "analysis", map[string]string{"type": "static", "geometry": "linear"})
+	if model, _, _, err := Model(m, tree); err != nil || model["analysis"].(map[string]any)["imperfection"] != nil {
+		t.Errorf("geometry linear: %v %v", err, model["analysis"])
+	}
+	set(t, tree, "analysis", map[string]string{"geometry": "nonlinear", "imperfectionAmplitude": ""})
+	if _, _, _, err := Model(m, tree); err == nil || !strings.Contains(err.Error(), "needs its amplitude") {
+		t.Errorf("without amplitude: %v", err)
+	}
+}
+
 // What the problemtype gets wrong is said.
 func TestErrors(t *testing.T) {
 	m := mesh(t, portal)

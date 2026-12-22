@@ -1323,6 +1323,7 @@ func (b *builder) analysis() {
 	if c := a.value("combination"); c != "" && kind == "static" {
 		out["combination"] = c
 	}
+	b.imperfection(a, out)
 	b.model["analysis"] = out
 }
 
@@ -1477,6 +1478,26 @@ func (b *builder) surfaceElements(g *Group) []int {
 	}
 	sort.Ints(out)
 	return out
+}
+
+// imperfection is the shape of linear buckling added to the geometry of a static or transient analysis with geometry
+// nonlinear (the explicit method included), as the tree shows it.
+func (b *builder) imperfection(a *Node, out map[string]any) {
+	if b.problem != "structural" || !b.large || b.kind != "static" && b.kind != "transient" {
+		return
+	}
+	mode := number(a, "imperfectionMode", 0)
+	if mode <= 0 {
+		return
+	}
+	if mode != math.Trunc(mode) {
+		fail("the mode of the imperfection is a whole number (1 the first shape of buckling): %g", mode)
+	}
+	amp := number(a, "imperfectionAmplitude", 0)
+	if amp == 0 {
+		fail("the imperfection of mode %d needs its amplitude: the largest translation of the shape (L/1000 of a column, say)", int(mode))
+	}
+	out["imperfection"] = map[string]any{"mode": int(mode), "amplitude": amp}
 }
 
 // contactSurface is the surface of a role of a pair, from its groups.

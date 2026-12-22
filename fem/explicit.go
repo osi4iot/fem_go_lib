@@ -486,7 +486,7 @@ steps:
 	endSeries(r.series, r.result.Summary)
 	energy.finish()
 	res := r.result
-	res.Solver, res.Convergence, res.Energy, res.Explicit = "explicit", conv, energy, info
+	res.Solver, res.Convergence, res.Energy, res.Explicit, res.Imperfection = "explicit", conv, energy, info, s.imperfection
 	if res.Nodes == nil {
 		res.Nodes = map[string][]float64{}
 	}
