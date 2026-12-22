@@ -1421,7 +1421,7 @@ func (b *builder) contacts() {
 			c["slave"] = b.contactSurface(name, "slave", r["slave"])
 			c["master"] = b.contactSurface(name, "master", r["master"])
 		}
-		if m := or(p.value("method"), "auto"); m != "auto" {
+		if m := or(p.value("method"), "auto"); m != "auto" && !b.explicit { // (the tree hides it: the explicit method has its own penalty)
 			c["method"] = m
 		}
 		if f := number(p, "friction", 0); f != 0 {
@@ -1431,6 +1431,9 @@ func (b *builder) contacts() {
 			c["friction"] = f
 		}
 		for _, k := range []string{"search", "penalty", "wear", "gapConductivity"} {
+			if k == "penalty" && b.explicit {
+				continue
+			}
 			if v := number(p, k, 0); v != 0 {
 				if v < 0 {
 					fail("%s of the contact pair %q must be positive", k, name)

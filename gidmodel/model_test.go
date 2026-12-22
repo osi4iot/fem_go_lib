@@ -535,12 +535,16 @@ end group
 	assign(t, tree, "shells", "Slab", nil)
 	assign(t, tree, "supports", "Edge", map[string]string{"fix_rx": "1", "fix_ry": "1", "fix_rz": "1"})
 	assign(t, tree, "contact_surfaces", "Fold", map[string]string{"role": "self"})
+	set(t, tree, "pair/Contact 1", map[string]string{"method": "dual", "penalty": "50"}) // hidden in the explicit method
 	set(t, tree, "analysis", map[string]string{"type": "transient", "method": "explicit", "dt": "0.001", "steps": "2"})
 	model, _, warnings, err := Model(m, tree)
 	if err != nil {
 		t.Fatal(err)
 	}
 	c := model["contacts"].([]any)[0].(map[string]any)
+	if c["method"] != nil || c["penalty"] != nil {
+		t.Errorf("the explicit method has its own penalty: %v", c)
+	}
 	if self := c["self"].(map[string]any); self["elements"] != "contact Contact 1 self" {
 		t.Errorf("self %v", self)
 	}
