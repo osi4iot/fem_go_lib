@@ -15,8 +15,9 @@ import (
 // loads.
 
 type imperfection struct {
-	mode int // from 1
-	amp  float64
+	mode  int // from 1
+	amp   float64
+	elems []int // where the shape is added (its largest translation there is amp); nil: everywhere
 }
 
 // ImperfectionUsed is a shape of linear buckling added to the geometry, with its factor of the loads.
@@ -50,12 +51,18 @@ func (m *Model) readImperfection(a *object) {
 			continue
 		}
 		mode := o.integer("mode", 1, 1, 100)
+		var elems []int
+		if o.has("elements") && m.sel != nil {
+			if elems = m.sel.elements(o, "elements"); elems == nil {
+				elems = []int{} // an error told
+			}
+		}
 		amp := o.numOr("amplitude", math.NaN())
 		if math.IsNaN(amp) || amp == 0 {
 			o.fail("amplitude", "needs the largest translation of the shape, not 0 (a length: L/1000 of a column, say)")
 		}
 		o.done()
-		m.geo.imperfect = append(m.geo.imperfect, imperfection{mode, amp})
+		m.geo.imperfect = append(m.geo.imperfect, imperfection{mode, amp, elems})
 	}
 }
 
@@ -93,10 +100,30 @@ func (m *Model) applyImperfection(ctx context.Context, opt Options) (restore fun
 		}
 		pr := bs.pairs[im.mode-1]
 		phi := globalCopy(bs.skew, pr.phi)
+		shape := make([]float64, len(bs.u))
 		for e, d := range bs.dofOf {
 			if d%6 < 3 {
-				field[d] += im.amp * phi[e]
+				shape[d] = phi[e]
 			}
+		}
+		scale := im.amp
+		if im.elems != nil { // the shape only on those elements, its largest translation there the amplitude
+			in := bs.nodesOfElements(im.elems)
+			most := 0.0
+			for n := range bs.nodes {
+				if in[n] {
+					most = max(most, math.Sqrt(sq(shape[6*n])+sq(shape[6*n+1])+sq(shape[6*n+2])))
+				} else {
+					shape[6*n], shape[6*n+1], shape[6*n+2] = 0, 0, 0
+				}
+			}
+			if most < 1e-9 {
+				return nil, nil, nil, &SolveError{fmt.Sprintf("analysis.imperfection: the shape of mode %d does not move the elements given (it is elsewhere): another mode, or other elements", im.mode)}
+			}
+			scale /= most
+		}
+		for d, x := range shape {
+			field[d] += scale * x
 		}
 		used = append(used, ImperfectionUsed{Mode: im.mode, Amplitude: im.amp, Factor: pr.lambda})
 	}
@@ -134,6 +161,29 @@ func (m *Model) applyImperfection(ctx context.Context, opt Options) (restore fun
 			e.list[0].Message + " (a smaller amplitude)"}
 	}
 	return restore, hidden, used, nil
+}
+
+// nodesOfElements are the nodes of those elements, the hidden ones of the frames and of the shells included.
+func (s *system) nodesOfElements(elems []int) []bool {
+	in := make([]bool, s.nodes)
+	mark := func(p *piece) {
+		for _, d := range p.dofs {
+			in[d/s.per] = true
+		}
+	}
+	for _, k := range elems {
+		if f := s.frames[k]; f != nil {
+			for _, sub := range f.subs {
+				mark(sub.piece)
+			}
+		} else if p := s.byElem[k]; p != nil {
+			mark(p)
+		}
+		for _, n := range s.m.elems[k].nodes {
+			in[n] = true
+		}
+	}
+	return in
 }
 
 // positions gives the position of every node of the system, the hidden ones of the frames included.

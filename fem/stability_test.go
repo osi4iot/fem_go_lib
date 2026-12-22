@@ -198,6 +198,41 @@ func TestTransientImperfection(t *testing.T) {
 	}
 }
 
+// An imperfection on some elements only: the nodes of the others stay where they are, and the largest translation of
+// those is the amplitude.
+func TestImperfectionOnElements(t *testing.T) {
+	m, err := ParseJSON([]byte(`{"problem":"structural","elemType":"FRAME2D","nodes":[[0,0],[0,0.25],[0,0.5],[0,0.75],[0,1]],
+	"elements":[[0,1],[1,2],[2,3],[3,4]],"elementSets":{"top":[3]},
+	"materials":{"m":{"E":1e4}},"sections":{"s":{"A":1,"Iz":1e-4}},
+	"supports":[{"nodes":0,"fix":"pinned"},{"nodes":4,"fix":["ux"]}],"loads":[{"nodes":4,"fy":-1}],
+	"analysis":{"type":"static","geometry":"nonlinear","imperfection":{"mode":1,"amplitude":0.003,"elements":"top"}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := append([]vec3(nil), m.Nodes...)
+	restore, _, used, err := m.applyImperfection(context.Background(), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := func(n int) float64 { return m.Nodes[n].sub(before[n]).norm() }
+	// the half sine of the pinned column: in the top bar (nodes 3 and 4, 4 held sideways) node 3 moves most
+	if math.Abs(moved(3)-0.003) > 1e-12 || moved(0) != 0 || moved(1) != 0 || moved(2) != 0 || len(used) != 1 {
+		t.Errorf("moved %g %g %g %g, %+v", moved(0), moved(1), moved(2), moved(3), used)
+	}
+	restore()
+	for n := range m.Nodes {
+		if m.Nodes[n] != before[n] {
+			t.Errorf("node %d not put back", n)
+		}
+	}
+	_, err = SolveJSON(context.Background(), []byte(`{"problem":"structural","elemType":"FRAME2D","nodes":[[0,0],[0,1]],"elements":[[0,1]],
+	"materials":{"m":{"E":1e4}},"sections":{"s":{"A":1,"Iz":1e-4}},"supports":[{"nodes":0,"fix":"pinned"},{"nodes":1,"fix":["ux"]}],
+	"loads":[{"nodes":1,"fy":-1}],"analysis":{"type":"static","geometry":"nonlinear","imperfection":{"mode":1,"amplitude":0.001,"elements":"none"}}}`), Options{})
+	if err == nil || !strings.Contains(err.Error(), "none") {
+		t.Errorf("an unknown set: %v", err)
+	}
+}
+
 func TestStabilityErrors(t *testing.T) {
 	for _, c := range []struct{ analysis, want string }{
 		{`,"branch":"secondary"`, "needs control arcLength"},

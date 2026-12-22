@@ -600,6 +600,22 @@ end group
 			t.Errorf("%v: the result has %+v", c, r.Imperfection)
 		}
 	}
+	// only on the elements of Imperfection zone: the upper bar
+	m.Groups["Upper"] = &Group{Nodes: []int{2, 3}, Elements: []int{2}}
+	set(t, tree, "analysis", map[string]string{"type": "static", "geometry": "nonlinear", "imperfectionOn": "zone"})
+	if _, _, _, err := Model(m, tree); err == nil || !strings.Contains(err.Error(), "Imperfection zone (Analysis), which has none") {
+		t.Errorf("a zone without groups: %v", err)
+	}
+	assign(t, tree, "imperfection_zone", "Upper", nil)
+	model, r := solve(t, m, tree)
+	if a := model["analysis"].(map[string]any); fmt.Sprint(a["imperfection"]) != "map[amplitude:-0.002 elements:imperfection zone mode:1]" ||
+		fmt.Sprint(model["elementSets"].(map[string]any)["imperfection zone"]) != "[1]" {
+		t.Errorf("zone: %v %v", a["imperfection"], model["elementSets"])
+	}
+	if len(r.Imperfection) != 1 {
+		t.Errorf("zone: the result has %+v", r.Imperfection)
+	}
+	set(t, tree, "analysis", map[string]string{"imperfectionOn": "all"})
 	// geometry linear: the tree hides it, and the model has none
 	set(t, tree, "analysis", map[string]string{"type": "static", "geometry": "linear"})
 	if model, _, _, err := Model(m, tree); err != nil || model["analysis"].(map[string]any)["imperfection"] != nil {

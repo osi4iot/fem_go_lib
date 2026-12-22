@@ -1497,7 +1497,28 @@ func (b *builder) imperfection(a *Node, out map[string]any) {
 	if amp == 0 {
 		fail("the imperfection of mode %d needs its amplitude: the largest translation of the shape (L/1000 of a column, say)", int(mode))
 	}
-	out["imperfection"] = map[string]any{"mode": int(mode), "amplitude": amp}
+	imp := map[string]any{"mode": int(mode), "amplitude": amp}
+	if a.value("imperfectionOn") == "zone" {
+		groups := b.groups("imperfection_zone")
+		if len(groups) == 0 {
+			fail("the imperfection is on the elements of Imperfection zone (Analysis), which has none: assign it the lines, surfaces or volumes where it goes, or choose The whole model")
+		}
+		var elems []int
+		for _, g := range groups {
+			for _, id := range b.group(g).Elements {
+				if k, ok := b.elemIndex[id]; ok {
+					elems = append(elems, k)
+				}
+			}
+		}
+		if len(elems) == 0 {
+			fail("Imperfection zone has no elements of the model: its lines, surfaces or volumes are not meshed, or have no properties")
+		}
+		sort.Ints(elems)
+		b.elemSets["imperfection zone"] = slices.Compact(elems)
+		imp["elements"] = "imperfection zone"
+	}
+	out["imperfection"] = imp
 }
 
 // contactSurface is the surface of a role of a pair, from its groups.
