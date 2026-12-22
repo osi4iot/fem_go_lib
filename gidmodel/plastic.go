@@ -64,7 +64,7 @@ func (b *builder) plasticity(material string, p map[string]any) {
 // plasticMaterial is the material of that name if it has Plasticity.
 func (b *builder) plasticMaterial(name string) *Node {
 	for _, m := range b.blocks("material") {
-		if m.Attrs["name"] == name && flag(m, "plasticity") {
+		if m.Attrs["name"] == name && flag(m, "plasticity") && (b.dim != 3 || m.value("kind") != "fabric" || usualName(m.value("usual")) != "") {
 			return m
 		}
 	}

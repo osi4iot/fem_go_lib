@@ -96,74 +96,94 @@
     <condition n="solids" state="[femgo::Show %W {dimension=3D}]" pn="Solids" ov="volume" ovm="element" help="Volumes of a 3D model: tetrahedra (linear or quadratic), hexahedra, prisms or pyramids.">
       <value n="material" pn="Material" v="Steel" values="[femgo::Names material]" editable="0"/>
     </condition>
-    <container n="materials" pn="Materials" help="Right button: copy one to make another. A usual material (S275, C25/30, 6061-T6, C24…) takes its values from femgo; else give them.">
+    <container n="materials" pn="Materials" help="Right button: copy one to make another. Material: one of the table of femgo, with its values, or Custom material, whose Type (isotropic, orthotropic, fabric) says which values it needs. Only those are shown.">
       <blockdata n="material" name="Steel" sequence="1" editable_name="unique" morebutton="0">
-        <value n="usual" pn="Usual material" v="S275" help="A name that femgo knows (fem/materials.csv): steel, S355, concrete, C30/37, aluminium… Empty: the values below."/>
-        <value n="E" state="[femgo::Show %W {mechanics}]" pn="E (Pa)" v=""/>
-        <value n="E2" state="[femgo::Show %W {mechanics dimension=3D}]" pn="E weft (Pa)" v="" help="Orthotropic, of membranes and shells: E is then that of the warp (the local x), and G is needed. Empty: isotropic."/>
-        <value n="nu" state="[femgo::Show %W {mechanics}]" pn="ν" v=""/>
-        <value n="G" state="[femgo::Show %W {mechanics}]" pn="G (Pa)" v=""/>
-        <value n="rho" pn="ρ (kg/m³)" v=""/>
-        <value n="alpha" state="[femgo::Show %W {mechanics}]" pn="α (1/°C)" v=""/>
-        <value n="k" state="[femgo::Show %W {heat}]" pn="k (W/m·K)" v=""/>
-        <value n="c" state="[femgo::Show %W {heat}]" pn="c (J/kg·K)" v=""/>
-        <value n="fy" state="[femgo::Show %W {mechanics}]" pn="fy (Pa)" v="" help="The yield stress. Empty with a usual material: its own (S275: 275e6)."/>
-        <value n="plasticity" state="[femgo::Show %W {mechanics}]" actualize_tree="1" pn="Plasticity" v="0" values="1,0" dict="1,Yes,0,No" help="Von Mises' plasticity, from fy, of the shells, the 2D continuum and the solids of this material, in the static analysis and the transient one by the explicit method (along its whole history). The bars have theirs in Bars - Plastic hinges.">
+        <value n="usual" pn="Material" v="Structural steel S275 (M002)" values="[femgo::UsualMaterials]" editable="0" actualize_tree="1" help="One of the table of femgo (fem/materials.csv), with all its values; or Custom material, to give them below.">
+          <dependencies node="../value[@n='kind' or @n='E' or @n='E2' or @n='nu' or @n='G' or @n='alpha' or @n='k' or @n='c' or @n='fy' or @n='plasticity' or @n='hardening' or @n='kinematic']"/>
+        </value>
+        <value n="kind" state="[femgo::Show %W {mechanics custom dimension=3D}]" pn="Type" v="isotropic" values="isotropic,orthotropic,fabric" dict="isotropic,Isotropic,orthotropic,Orthotropic (shells),fabric,Fabric (membranes)" actualize_tree="1" help="Isotropic: E and ν (G = E/2(1+ν)). Orthotropic: shells of a material with two directions (a composite, plywood): E along the local x, E2 across, ν12, G12; its plasticity is Hill's. Fabric: membranes, E of the warp (local x), E2 of the weft, ν, G.">
+          <dependencies node="../value[@n='kind' or @n='E' or @n='E2' or @n='nu' or @n='G' or @n='alpha' or @n='k' or @n='c' or @n='fy' or @n='plasticity' or @n='hardening' or @n='kinematic']"/>
+        </value>
+        <value n="E" state="[femgo::Show %W {mechanics custom}]" pn="E (Pa)" v="" help="Orthotropic: along the local x (E1); fabric: of the warp."/>
+        <value n="E2" state="[femgo::Show %W {mechanics custom dimension=3D .kind=orthotropic|fabric}]" pn="E2 (Pa)" v="" help="Across the local x; fabric: of the weft."/>
+        <value n="nu" state="[femgo::Show %W {mechanics custom}]" pn="ν" v="" help="Orthotropic and fabric: ν12."/>
+        <value n="G" state="[femgo::Show %W {mechanics custom dimension=3D .kind=orthotropic|fabric}]" pn="G12 (Pa)" v=""/>
+        <value n="rho" pn="ρ (kg/m³)" v="" help="Custom material: its density. One of the list: empty, its own; give it to scale the mass (the explicit method: more density, a longer stable step)."/>
+        <value n="alpha" state="[femgo::Show %W {mechanics custom}]" pn="α (1/°C)" v=""/>
+        <value n="k" state="[femgo::Show %W {heat custom}]" pn="k (W/m·K)" v=""/>
+        <value n="c" state="[femgo::Show %W {heat custom}]" pn="c (J/kg·K)" v=""/>
+        <value n="fy" state="[femgo::Show %W {mechanics usual or mechanics custom .kind=isotropic|orthotropic or mechanics custom dimension=2D|revolution}]" pn="fy (Pa)" v="" help="The yield stress. Empty with one of the list: its own (S275: 275e6)."/>
+        <value n="plasticity" state="[femgo::Show %W {mechanics usual or mechanics custom .kind=isotropic|orthotropic or mechanics custom dimension=2D|revolution}]" actualize_tree="1" pn="Plasticity" v="0" values="1,0" dict="1,Yes,0,No" help="Von Mises' plasticity (Hill's of an orthotropic material), from fy, of the shells, the 2D continuum and the solids of this material, in the static analysis and the transient one by the explicit method (along its whole history). The bars have theirs in Bars - Plastic hinges.">
           <dependencies node="../value[@n='hardening' or @n='kinematic']"/>
         </value>
-        <value n="hardening" state="[femgo::Show %W {mechanics .plasticity=1}]" pn="Hardening H (Pa)" v="0" help="The slope of the stress against the plastic strain after fy. 0: perfectly plastic. From a tangent modulus Et: H = E·Et/(E - Et)."/>
-        <value n="kinematic" state="[femgo::Show %W {mechanics .plasticity=1}]" pn="Kinematic part (0-1)" v="0" help="The part of the hardening that moves the yield surface instead of growing it (Bauschinger): it matters when the load reverses. 0: isotropic; 1: kinematic."/>
+        <value n="hardening" state="[femgo::Show %W {mechanics usual .plasticity=1 or mechanics custom .kind=isotropic|orthotropic .plasticity=1 or mechanics custom dimension=2D|revolution .plasticity=1}]" pn="Hardening H (Pa)" v="0" help="The slope of the stress against the plastic strain after fy. 0: perfectly plastic. From a tangent modulus Et: H = E·Et/(E - Et)."/>
+        <value n="kinematic" state="[femgo::Show %W {mechanics usual .plasticity=1 or mechanics custom .kind=isotropic .plasticity=1 or mechanics custom dimension=2D|revolution .plasticity=1}]" pn="Kinematic part (0-1)" v="0" help="The part of the hardening that moves the yield surface instead of growing it (Bauschinger): it matters when the load reverses. 0: isotropic; 1: kinematic. Not of an orthotropic material."/>
       </blockdata>
       <blockdata n="material" name="Concrete" sequence="1" editable_name="unique" morebutton="0">
-        <value n="usual" pn="Usual material" v="C25/30"/>
-        <value n="E" state="[femgo::Show %W {mechanics}]" pn="E (Pa)" v=""/>
-        <value n="E2" state="[femgo::Show %W {mechanics dimension=3D}]" pn="E weft (Pa)" v="" help="Orthotropic, of membranes and shells: E is then that of the warp (the local x), and G is needed. Empty: isotropic."/>
-        <value n="nu" state="[femgo::Show %W {mechanics}]" pn="ν" v=""/>
-        <value n="G" state="[femgo::Show %W {mechanics}]" pn="G (Pa)" v=""/>
-        <value n="rho" pn="ρ (kg/m³)" v=""/>
-        <value n="alpha" state="[femgo::Show %W {mechanics}]" pn="α (1/°C)" v=""/>
-        <value n="k" state="[femgo::Show %W {heat}]" pn="k (W/m·K)" v=""/>
-        <value n="c" state="[femgo::Show %W {heat}]" pn="c (J/kg·K)" v=""/>
-        <value n="fy" state="[femgo::Show %W {mechanics}]" pn="fy (Pa)" v="" help="The yield stress. Empty with a usual material: its own (S275: 275e6)."/>
-        <value n="plasticity" state="[femgo::Show %W {mechanics}]" actualize_tree="1" pn="Plasticity" v="0" values="1,0" dict="1,Yes,0,No" help="Von Mises' plasticity, from fy, of the shells, the 2D continuum and the solids of this material, in the static analysis and the transient one by the explicit method (along its whole history). The bars have theirs in Bars - Plastic hinges.">
+        <value n="usual" pn="Material" v="Reinforced concrete C25/30 (Spanish HA-25) (M023)" values="[femgo::UsualMaterials]" editable="0" actualize_tree="1" help="One of the table of femgo (fem/materials.csv), with all its values; or Custom material, to give them below.">
+          <dependencies node="../value[@n='kind' or @n='E' or @n='E2' or @n='nu' or @n='G' or @n='alpha' or @n='k' or @n='c' or @n='fy' or @n='plasticity' or @n='hardening' or @n='kinematic']"/>
+        </value>
+        <value n="kind" state="[femgo::Show %W {mechanics custom dimension=3D}]" pn="Type" v="isotropic" values="isotropic,orthotropic,fabric" dict="isotropic,Isotropic,orthotropic,Orthotropic (shells),fabric,Fabric (membranes)" actualize_tree="1" help="Isotropic: E and ν (G = E/2(1+ν)). Orthotropic: shells of a material with two directions (a composite, plywood): E along the local x, E2 across, ν12, G12; its plasticity is Hill's. Fabric: membranes, E of the warp (local x), E2 of the weft, ν, G.">
+          <dependencies node="../value[@n='kind' or @n='E' or @n='E2' or @n='nu' or @n='G' or @n='alpha' or @n='k' or @n='c' or @n='fy' or @n='plasticity' or @n='hardening' or @n='kinematic']"/>
+        </value>
+        <value n="E" state="[femgo::Show %W {mechanics custom}]" pn="E (Pa)" v="" help="Orthotropic: along the local x (E1); fabric: of the warp."/>
+        <value n="E2" state="[femgo::Show %W {mechanics custom dimension=3D .kind=orthotropic|fabric}]" pn="E2 (Pa)" v="" help="Across the local x; fabric: of the weft."/>
+        <value n="nu" state="[femgo::Show %W {mechanics custom}]" pn="ν" v="" help="Orthotropic and fabric: ν12."/>
+        <value n="G" state="[femgo::Show %W {mechanics custom dimension=3D .kind=orthotropic|fabric}]" pn="G12 (Pa)" v=""/>
+        <value n="rho" pn="ρ (kg/m³)" v="" help="Custom material: its density. One of the list: empty, its own; give it to scale the mass (the explicit method: more density, a longer stable step)."/>
+        <value n="alpha" state="[femgo::Show %W {mechanics custom}]" pn="α (1/°C)" v=""/>
+        <value n="k" state="[femgo::Show %W {heat custom}]" pn="k (W/m·K)" v=""/>
+        <value n="c" state="[femgo::Show %W {heat custom}]" pn="c (J/kg·K)" v=""/>
+        <value n="fy" state="[femgo::Show %W {mechanics usual or mechanics custom .kind=isotropic|orthotropic or mechanics custom dimension=2D|revolution}]" pn="fy (Pa)" v="" help="The yield stress. Empty with one of the list: its own (S275: 275e6)."/>
+        <value n="plasticity" state="[femgo::Show %W {mechanics usual or mechanics custom .kind=isotropic|orthotropic or mechanics custom dimension=2D|revolution}]" actualize_tree="1" pn="Plasticity" v="0" values="1,0" dict="1,Yes,0,No" help="Von Mises' plasticity (Hill's of an orthotropic material), from fy, of the shells, the 2D continuum and the solids of this material, in the static analysis and the transient one by the explicit method (along its whole history). The bars have theirs in Bars - Plastic hinges.">
           <dependencies node="../value[@n='hardening' or @n='kinematic']"/>
         </value>
-        <value n="hardening" state="[femgo::Show %W {mechanics .plasticity=1}]" pn="Hardening H (Pa)" v="0" help="The slope of the stress against the plastic strain after fy. 0: perfectly plastic. From a tangent modulus Et: H = E·Et/(E - Et)."/>
-        <value n="kinematic" state="[femgo::Show %W {mechanics .plasticity=1}]" pn="Kinematic part (0-1)" v="0" help="The part of the hardening that moves the yield surface instead of growing it (Bauschinger): it matters when the load reverses. 0: isotropic; 1: kinematic."/>
+        <value n="hardening" state="[femgo::Show %W {mechanics usual .plasticity=1 or mechanics custom .kind=isotropic|orthotropic .plasticity=1 or mechanics custom dimension=2D|revolution .plasticity=1}]" pn="Hardening H (Pa)" v="0" help="The slope of the stress against the plastic strain after fy. 0: perfectly plastic. From a tangent modulus Et: H = E·Et/(E - Et)."/>
+        <value n="kinematic" state="[femgo::Show %W {mechanics usual .plasticity=1 or mechanics custom .kind=isotropic .plasticity=1 or mechanics custom dimension=2D|revolution .plasticity=1}]" pn="Kinematic part (0-1)" v="0" help="The part of the hardening that moves the yield surface instead of growing it (Bauschinger): it matters when the load reverses. 0: isotropic; 1: kinematic. Not of an orthotropic material."/>
       </blockdata>
       <blockdata n="material" name="Cable" sequence="1" editable_name="unique" morebutton="0">
-        <value n="usual" pn="Usual material" v=""/>
-        <value n="E" state="[femgo::Show %W {mechanics}]" pn="E (Pa)" v="1.65e11"/>
-        <value n="E2" state="[femgo::Show %W {mechanics dimension=3D}]" pn="E weft (Pa)" v="" help="Orthotropic, of membranes and shells: E is then that of the warp (the local x), and G is needed. Empty: isotropic."/>
-        <value n="nu" state="[femgo::Show %W {mechanics}]" pn="ν" v="0.3"/>
-        <value n="G" state="[femgo::Show %W {mechanics}]" pn="G (Pa)" v=""/>
-        <value n="rho" pn="ρ (kg/m³)" v="7850"/>
-        <value n="alpha" state="[femgo::Show %W {mechanics}]" pn="α (1/°C)" v="1.2e-5"/>
-        <value n="k" state="[femgo::Show %W {heat}]" pn="k (W/m·K)" v=""/>
-        <value n="c" state="[femgo::Show %W {heat}]" pn="c (J/kg·K)" v=""/>
-        <value n="fy" state="[femgo::Show %W {mechanics}]" pn="fy (Pa)" v="" help="The yield stress. Empty with a usual material: its own (S275: 275e6)."/>
-        <value n="plasticity" state="[femgo::Show %W {mechanics}]" actualize_tree="1" pn="Plasticity" v="0" values="1,0" dict="1,Yes,0,No" help="Von Mises' plasticity, from fy, of the shells, the 2D continuum and the solids of this material, in the static analysis and the transient one by the explicit method (along its whole history). The bars have theirs in Bars - Plastic hinges.">
+        <value n="usual" pn="Material" v="Custom material" values="[femgo::UsualMaterials]" editable="0" actualize_tree="1" help="One of the table of femgo (fem/materials.csv), with all its values; or Custom material, to give them below.">
+          <dependencies node="../value[@n='kind' or @n='E' or @n='E2' or @n='nu' or @n='G' or @n='alpha' or @n='k' or @n='c' or @n='fy' or @n='plasticity' or @n='hardening' or @n='kinematic']"/>
+        </value>
+        <value n="kind" state="[femgo::Show %W {mechanics custom dimension=3D}]" pn="Type" v="isotropic" values="isotropic,orthotropic,fabric" dict="isotropic,Isotropic,orthotropic,Orthotropic (shells),fabric,Fabric (membranes)" actualize_tree="1" help="Isotropic: E and ν (G = E/2(1+ν)). Orthotropic: shells of a material with two directions (a composite, plywood): E along the local x, E2 across, ν12, G12; its plasticity is Hill's. Fabric: membranes, E of the warp (local x), E2 of the weft, ν, G.">
+          <dependencies node="../value[@n='kind' or @n='E' or @n='E2' or @n='nu' or @n='G' or @n='alpha' or @n='k' or @n='c' or @n='fy' or @n='plasticity' or @n='hardening' or @n='kinematic']"/>
+        </value>
+        <value n="E" state="[femgo::Show %W {mechanics custom}]" pn="E (Pa)" v="1.65e11" help="Orthotropic: along the local x (E1); fabric: of the warp."/>
+        <value n="E2" state="[femgo::Show %W {mechanics custom dimension=3D .kind=orthotropic|fabric}]" pn="E2 (Pa)" v="" help="Across the local x; fabric: of the weft."/>
+        <value n="nu" state="[femgo::Show %W {mechanics custom}]" pn="ν" v="0.3" help="Orthotropic and fabric: ν12."/>
+        <value n="G" state="[femgo::Show %W {mechanics custom dimension=3D .kind=orthotropic|fabric}]" pn="G12 (Pa)" v=""/>
+        <value n="rho" pn="ρ (kg/m³)" v="7850" help="Custom material: its density. One of the list: empty, its own; give it to scale the mass (the explicit method: more density, a longer stable step)."/>
+        <value n="alpha" state="[femgo::Show %W {mechanics custom}]" pn="α (1/°C)" v="1.2e-5"/>
+        <value n="k" state="[femgo::Show %W {heat custom}]" pn="k (W/m·K)" v=""/>
+        <value n="c" state="[femgo::Show %W {heat custom}]" pn="c (J/kg·K)" v=""/>
+        <value n="fy" state="[femgo::Show %W {mechanics usual or mechanics custom .kind=isotropic|orthotropic or mechanics custom dimension=2D|revolution}]" pn="fy (Pa)" v="" help="The yield stress. Empty with one of the list: its own (S275: 275e6)."/>
+        <value n="plasticity" state="[femgo::Show %W {mechanics usual or mechanics custom .kind=isotropic|orthotropic or mechanics custom dimension=2D|revolution}]" actualize_tree="1" pn="Plasticity" v="0" values="1,0" dict="1,Yes,0,No" help="Von Mises' plasticity (Hill's of an orthotropic material), from fy, of the shells, the 2D continuum and the solids of this material, in the static analysis and the transient one by the explicit method (along its whole history). The bars have theirs in Bars - Plastic hinges.">
           <dependencies node="../value[@n='hardening' or @n='kinematic']"/>
         </value>
-        <value n="hardening" state="[femgo::Show %W {mechanics .plasticity=1}]" pn="Hardening H (Pa)" v="0" help="The slope of the stress against the plastic strain after fy. 0: perfectly plastic. From a tangent modulus Et: H = E·Et/(E - Et)."/>
-        <value n="kinematic" state="[femgo::Show %W {mechanics .plasticity=1}]" pn="Kinematic part (0-1)" v="0" help="The part of the hardening that moves the yield surface instead of growing it (Bauschinger): it matters when the load reverses. 0: isotropic; 1: kinematic."/>
+        <value n="hardening" state="[femgo::Show %W {mechanics usual .plasticity=1 or mechanics custom .kind=isotropic|orthotropic .plasticity=1 or mechanics custom dimension=2D|revolution .plasticity=1}]" pn="Hardening H (Pa)" v="0" help="The slope of the stress against the plastic strain after fy. 0: perfectly plastic. From a tangent modulus Et: H = E·Et/(E - Et)."/>
+        <value n="kinematic" state="[femgo::Show %W {mechanics usual .plasticity=1 or mechanics custom .kind=isotropic .plasticity=1 or mechanics custom dimension=2D|revolution .plasticity=1}]" pn="Kinematic part (0-1)" v="0" help="The part of the hardening that moves the yield surface instead of growing it (Bauschinger): it matters when the load reverses. 0: isotropic; 1: kinematic. Not of an orthotropic material."/>
       </blockdata>
       <blockdata n="material" name="Fabric" sequence="1" editable_name="unique" morebutton="0">
-        <value n="usual" pn="Usual material" v=""/>
-        <value n="E" state="[femgo::Show %W {mechanics}]" pn="E (Pa)" v="1e9"/>
-        <value n="E2" state="[femgo::Show %W {mechanics dimension=3D}]" pn="E weft (Pa)" v="8e8" help="Orthotropic, of membranes and shells: E is then that of the warp (the local x), and G is needed. Empty: isotropic."/>
-        <value n="nu" state="[femgo::Show %W {mechanics}]" pn="ν" v="0.3"/>
-        <value n="G" state="[femgo::Show %W {mechanics}]" pn="G (Pa)" v="5e7"/>
-        <value n="rho" pn="ρ (kg/m³)" v="1000"/>
-        <value n="alpha" state="[femgo::Show %W {mechanics}]" pn="α (1/°C)" v=""/>
-        <value n="k" state="[femgo::Show %W {heat}]" pn="k (W/m·K)" v=""/>
-        <value n="c" state="[femgo::Show %W {heat}]" pn="c (J/kg·K)" v=""/>
-        <value n="fy" state="[femgo::Show %W {mechanics}]" pn="fy (Pa)" v="" help="The yield stress. Empty with a usual material: its own (S275: 275e6)."/>
-        <value n="plasticity" state="[femgo::Show %W {mechanics}]" actualize_tree="1" pn="Plasticity" v="0" values="1,0" dict="1,Yes,0,No" help="Von Mises' plasticity, from fy, of the shells, the 2D continuum and the solids of this material, in the static analysis and the transient one by the explicit method (along its whole history). The bars have theirs in Bars - Plastic hinges.">
+        <value n="usual" pn="Material" v="Custom material" values="[femgo::UsualMaterials]" editable="0" actualize_tree="1" help="One of the table of femgo (fem/materials.csv), with all its values; or Custom material, to give them below.">
+          <dependencies node="../value[@n='kind' or @n='E' or @n='E2' or @n='nu' or @n='G' or @n='alpha' or @n='k' or @n='c' or @n='fy' or @n='plasticity' or @n='hardening' or @n='kinematic']"/>
+        </value>
+        <value n="kind" state="[femgo::Show %W {mechanics custom dimension=3D}]" pn="Type" v="fabric" values="isotropic,orthotropic,fabric" dict="isotropic,Isotropic,orthotropic,Orthotropic (shells),fabric,Fabric (membranes)" actualize_tree="1" help="Isotropic: E and ν (G = E/2(1+ν)). Orthotropic: shells of a material with two directions (a composite, plywood): E along the local x, E2 across, ν12, G12; its plasticity is Hill's. Fabric: membranes, E of the warp (local x), E2 of the weft, ν, G.">
+          <dependencies node="../value[@n='kind' or @n='E' or @n='E2' or @n='nu' or @n='G' or @n='alpha' or @n='k' or @n='c' or @n='fy' or @n='plasticity' or @n='hardening' or @n='kinematic']"/>
+        </value>
+        <value n="E" state="[femgo::Show %W {mechanics custom}]" pn="E (Pa)" v="1e9" help="Orthotropic: along the local x (E1); fabric: of the warp."/>
+        <value n="E2" state="[femgo::Show %W {mechanics custom dimension=3D .kind=orthotropic|fabric}]" pn="E2 (Pa)" v="8e8" help="Across the local x; fabric: of the weft."/>
+        <value n="nu" state="[femgo::Show %W {mechanics custom}]" pn="ν" v="0.3" help="Orthotropic and fabric: ν12."/>
+        <value n="G" state="[femgo::Show %W {mechanics custom dimension=3D .kind=orthotropic|fabric}]" pn="G12 (Pa)" v="5e7"/>
+        <value n="rho" pn="ρ (kg/m³)" v="1000" help="Custom material: its density. One of the list: empty, its own; give it to scale the mass (the explicit method: more density, a longer stable step)."/>
+        <value n="alpha" state="[femgo::Show %W {mechanics custom}]" pn="α (1/°C)" v=""/>
+        <value n="k" state="[femgo::Show %W {heat custom}]" pn="k (W/m·K)" v=""/>
+        <value n="c" state="[femgo::Show %W {heat custom}]" pn="c (J/kg·K)" v=""/>
+        <value n="fy" state="[femgo::Show %W {mechanics usual or mechanics custom .kind=isotropic|orthotropic or mechanics custom dimension=2D|revolution}]" pn="fy (Pa)" v="" help="The yield stress. Empty with one of the list: its own (S275: 275e6)."/>
+        <value n="plasticity" state="[femgo::Show %W {mechanics usual or mechanics custom .kind=isotropic|orthotropic or mechanics custom dimension=2D|revolution}]" actualize_tree="1" pn="Plasticity" v="0" values="1,0" dict="1,Yes,0,No" help="Von Mises' plasticity (Hill's of an orthotropic material), from fy, of the shells, the 2D continuum and the solids of this material, in the static analysis and the transient one by the explicit method (along its whole history). The bars have theirs in Bars - Plastic hinges.">
           <dependencies node="../value[@n='hardening' or @n='kinematic']"/>
         </value>
-        <value n="hardening" state="[femgo::Show %W {mechanics .plasticity=1}]" pn="Hardening H (Pa)" v="0" help="The slope of the stress against the plastic strain after fy. 0: perfectly plastic. From a tangent modulus Et: H = E·Et/(E - Et)."/>
-        <value n="kinematic" state="[femgo::Show %W {mechanics .plasticity=1}]" pn="Kinematic part (0-1)" v="0" help="The part of the hardening that moves the yield surface instead of growing it (Bauschinger): it matters when the load reverses. 0: isotropic; 1: kinematic."/>
+        <value n="hardening" state="[femgo::Show %W {mechanics usual .plasticity=1 or mechanics custom .kind=isotropic|orthotropic .plasticity=1 or mechanics custom dimension=2D|revolution .plasticity=1}]" pn="Hardening H (Pa)" v="0" help="The slope of the stress against the plastic strain after fy. 0: perfectly plastic. From a tangent modulus Et: H = E·Et/(E - Et)."/>
+        <value n="kinematic" state="[femgo::Show %W {mechanics usual .plasticity=1 or mechanics custom .kind=isotropic .plasticity=1 or mechanics custom dimension=2D|revolution .plasticity=1}]" pn="Kinematic part (0-1)" v="0" help="The part of the hardening that moves the yield surface instead of growing it (Bauschinger): it matters when the load reverses. 0: isotropic; 1: kinematic. Not of an orthotropic material."/>
       </blockdata>
     </container>
     <container n="sections" pn="Sections" help="Of the bars: a steel profile of the catalogue, a shape (rectangle, circle, tube), whose properties femgo computes, or the properties themselves.">

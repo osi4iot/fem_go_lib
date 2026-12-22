@@ -63,12 +63,13 @@ folder `exec` (that with MUMPS if it is there and runs); else with the one in th
      thickness), Membranes (the same, see below), 2D continuum (surfaces of a 2D model), Revolution solids (surfaces of the section), Solids (volumes). The materials and the sections are in the
      tree: copy one (right button) to make another. A section is a steel profile of the catalogue (Shape: profile, then
      its Series and Profile: IPE, HE, UPN, angles, hollow sections, UB, UC…), a rectangle, a circle, a tube, or its
-     own properties (none). A usual material (S275, C25/30, 6061-T6, C24…) takes its values
-     from femgo.
+     own properties (none). A material is one of the list of femgo (Material: S275, C25/30, 6061-T6, C24…, with all
+     its values; ρ may be given, to scale the mass) or Custom material, whose Type (isotropic; orthotropic, of shells;
+     fabric, of membranes) shows only the values it needs.
      The ends of a frame may be hinges (both bendings or one) or semi-rigid: the stiffness of each rotation, empty for
      a rigid one and 0 for a free one (also the twist). Line hinges of shells: lines along which the shells turn.
    - Tensile structures (3D, static analysis with Geometry nonlinear): bars of type cable, which only pull, and
-     Membranes, fabrics that wrinkle and go slack, isotropic or orthotropic (E weft in the material; the warp by its
+     Membranes, fabrics that wrinkle and go slack, isotropic or orthotropic (Type fabric and E2 in the material; the warp by its
      direction). The prestress of cables, trusses (N) and membranes (N/m, warp and weft) is that of the geometry drawn:
      the result is its equilibrium with the loads, so the tension at the end is not the one given. Bar loads on cables and trusses go to their
      nodes: mesh a cable with several elements, so that it takes its shape.

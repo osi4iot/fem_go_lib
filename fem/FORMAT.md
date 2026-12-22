@@ -181,6 +181,7 @@ Instead of an object, a material may be a name: `"materials": { "m": "S275" }`. 
 
 - Where the table has a range, E and ν are its mean (in rubber, the E that gives its G); `summary.structure.usualMaterials` tells the material, its standard, the values used and, if the maximum of E is more than 1.5 times the minimum, the range (`E_range`).
 - A name of several materials (`C30` is a concrete and a timber; stone, plastic, sand…) is an error that names them.
+- `{"usual": "6061-T6", "rho": 270000, "fy": 240e6}` is a usual material with its own density (a mass scaled for the explicit method, §6.4b) or yield stress; the rest is that of the table.
 - The own weight takes the density: 7850 kg/m³ of steel are 77.0 kN/m³.
 - Timber, masonry and composites are not isotropic: in shells and in the 2D continuum there is a warning. Those without a G of their own cannot be used in `FRAME3D` by their name.
 - The table has no electrical conductivity. Its yield strength is the `fy` of the plastic hinges (S275: 275 MPa).

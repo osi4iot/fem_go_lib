@@ -39,6 +39,7 @@ proc GiD_Event_LoadModelSPD { filespd } {
         if { $revolution } {
             catch { femgo::ToRevolution }
         }
+        catch { femgo::UpgradeMaterials }
         if { [femgo::Before021 $saved] } {
             catch { femgo::Downwards }
             catch { femgo::ChooseAxes }
@@ -342,7 +343,8 @@ proc femgo::ShowDisabled { node rule } {
 # that must all hold: key=a|b, where key is problem, dimension, planeType, type (of the analysis), geometry, method or
 # damping, ov (what the group is on: point, line or surface), or .name for a value beside the node, or ./name for one inside
 # it; mechanics (the problem has a structure), heat (it has temperatures)
-# and plastic (a material or some bars have plasticity).
+# and plastic (a material or some bars have plasticity); custom and usual, in a material: whether its Material is
+# Custom material or one of the list.
 proc femgo::Show { node rule } {
     if { [catch { femgo::Holds $node $rule } holds] } {
         return normal
@@ -356,6 +358,8 @@ proc femgo::Holds { node rule } {
         foreach condition $alternative {
             switch -- $condition {
                 mechanics { set ok [expr { [femgo::Value general problem] ne "thermal" }] }
+                custom { set ok [femgo::Custom $node] }
+                usual { set ok [expr { ![femgo::Custom $node] }] }
                 plastic { set ok [femgo::Plastic] }
                 heat { set ok [expr { [femgo::Value general problem] in {thermal thermomechanical} }] }
                 default {
@@ -384,6 +388,47 @@ proc femgo::Holds { node rule } {
         }
     }
     return 0
+}
+
+# Custom tells whether the material of a value beside the node is a custom one (its values in the tree).
+proc femgo::Custom { node } {
+    set usual [[$node selectNodes {../value[@n='usual']}] @v ""]
+    return [expr { $usual in [list "" "Custom material"] }]
+}
+
+# UsualMaterials is the list of Material: Custom material and those of femgo (materials.txt, from fem/materials.csv).
+proc femgo::UsualMaterials { } {
+    variable dir
+    variable usual_materials
+    if { ![info exists usual_materials] } {
+        set usual_materials [list "Custom material"]
+        set f [open [file join $dir materials.txt] r]
+        fconfigure $f -encoding utf-8
+        foreach line [split [string map {\r ""} [read $f]] \n] {
+            if { $line ne "" } {
+                lappend usual_materials $line
+            }
+        }
+        close $f
+    }
+    return [join $usual_materials ,]
+}
+
+# UpgradeMaterials gives the materials of a tree from before Type theirs: Custom material where no usual one was given,
+# and orthotropic where E2 was (fabric for one named Fabric).
+proc femgo::UpgradeMaterials { } {
+    set root [customlib::GetBaseRoot]
+    foreach block [$root selectNodes {//blockdata[@n='material']}] {
+        set usual [$block selectNodes {./value[@n='usual']}]
+        if { $usual ne "" && [$usual @v ""] eq "" } {
+            $usual setAttribute v "Custom material"
+        }
+        set kind [$block selectNodes {./value[@n='kind']}]
+        set e2 [$block selectNodes {./value[@n='E2']}]
+        if { $kind ne "" && $e2 ne "" && [$e2 @v ""] ne "" } {
+            $kind setAttribute v [expr { [string match -nocase *fabric* [$block @name]] ? "fabric" : "orthotropic" }]
+        }
+    }
 }
 
 proc femgo::Plastic { } {

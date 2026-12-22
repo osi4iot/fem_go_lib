@@ -627,7 +627,24 @@ func (m *Model) readProperties(o *object, s *selector, divisions int) {
 	described := map[string]any{}
 	for name, v := range given {
 		usual, is := v.(string)
-		if !is {
+		if obj, ok := v.(map[string]any); ok && obj["usual"] != nil { // a usual material with its own density or fy
+			c := newObject("materials."+name, v, o.e)
+			if usual = c.str("usual"); usual != "" {
+				if mat := m.namedMaterial(o, c.at("usual"), name, usual); mat != nil {
+					if c.has("rho") {
+						mat.Rho = positive(c, "rho")
+						u := m.usual[name]
+						u.Rho = mat.Rho
+						m.usual[name] = u
+					}
+					if c.has("fy") {
+						mat.fy = positive(c, "fy")
+					}
+					mats[name], oneMat = mat, name
+				}
+			}
+			c.done()
+		} else if !is {
 			described[name] = v
 		} else if mat := m.namedMaterial(o, "materials."+name, name, usual); mat != nil {
 			mats[name], oneMat = mat, name

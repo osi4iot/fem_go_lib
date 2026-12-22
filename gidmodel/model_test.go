@@ -212,7 +212,7 @@ func TestPortal(t *testing.T) {
 	if s := fmt.Sprint(model["supports"]); s != "[map[fix:fixed nodes:Base supports]]" {
 		t.Errorf("supports %s", s)
 	}
-	if s := fmt.Sprint(model["materials"]); s != "map[Concrete:C25/30 Steel:S275]" {
+	if s := fmt.Sprint(model["materials"]); s != "map[Concrete:M023 Steel:M002]" {
 		t.Errorf("materials %s", s)
 	}
 	if r.Combination == nil || *r.Combination != "Combination 1" {
@@ -735,6 +735,12 @@ func TestShowRules(t *testing.T) {
 					if c == "mechanics" || c == "heat" || c == "plastic" {
 						continue
 					}
+					if c == "custom" || c == "usual" { // by the Material beside it, which must refresh it
+						if parent.find("value", "usual") == nil || n.Tag == "value" && n.Attrs["n"] != "usual" && !dependsOn(parent.find("value", "usual"), n.Attrs["n"]) {
+							t.Errorf("%s: %s needs a value usual beside it that has <dependencies> on it", n.Attrs["n"], c)
+						}
+						continue
+					}
 					key, wanted, ok := strings.Cut(c, "=")
 					switch {
 					case !ok || wanted == "":
@@ -764,5 +770,68 @@ func TestShowRules(t *testing.T) {
 	check(nil, tree)
 	if count < 100 {
 		t.Errorf("%d rules", count)
+	}
+}
+
+// A material takes what its Material and Type show: one of the list by its id (with its own density if given), a
+// custom isotropic one without E2 nor G, an orthotropic one with them, a fabric without plasticity; a tree from before
+// Type keeps what it has.
+func TestMaterialKinds(t *testing.T) {
+	m := mesh(t, `femgo-gid 1
+nodes
+1 0 0 0
+2 1 0 0
+3 1 1 0
+4 0 1 0
+end nodes
+elements
+1 Triangle 3 1 2 3
+2 Triangle 3 1 3 4
+end elements
+group Slab
+nodes 1 2 3 4
+elements 1 2
+end group
+group Edge
+nodes 1 4
+end group
+`)
+	material := func(values map[string]string) (any, map[string]any) {
+		t.Helper()
+		tree := spd(t)
+		assign(t, tree, "shells", "Slab", map[string]string{"material": "Fabric"})
+		assign(t, tree, "supports", "Edge", map[string]string{"fix_rx": "1", "fix_ry": "1", "fix_rz": "1"})
+		set(t, tree, "material/Fabric", values)
+		model, _, _, err := Model(m, tree)
+		if err != nil {
+			t.Fatal(err)
+		}
+		props, _ := model["properties"].([]any)
+		var p map[string]any
+		if len(props) > 0 {
+			p, _ = props[0].(map[string]any)
+		}
+		return model["materials"].(map[string]any)["Fabric"], p
+	}
+	if got, _ := material(map[string]string{"usual": "Aluminium alloy 6061-T6 (M011)", "E": "1", "rho": ""}); got != "M011" {
+		t.Errorf("usual: %v", got)
+	}
+	if got, _ := material(map[string]string{"usual": "Aluminium alloy 6061-T6 (M011)", "rho": "270000"}); fmt.Sprint(got) != "map[rho:270000 usual:M011]" {
+		t.Errorf("usual with rho: %v", got)
+	}
+	if got, _ := material(map[string]string{"usual": "S275", "rho": ""}); got != "S275" {
+		t.Errorf("a name of an older tree: %v", got)
+	}
+	if got, _ := material(map[string]string{"kind": "isotropic", "E": "7e10"}); fmt.Sprint(got) != "map[E:7e+10 nu:0.3 rho:1000]" {
+		t.Errorf("isotropic: %v", got)
+	}
+	if got, p := material(map[string]string{"kind": "orthotropic", "plasticity": "1", "fy": "2e8"}); fmt.Sprint(got) != "map[E:1e+09 E2:8e+08 G:5e+07 fy:2e+08 nu:0.3 rho:1000]" || p["plasticity"] == nil {
+		t.Errorf("orthotropic: %v, %v", got, p)
+	}
+	if got, p := material(map[string]string{"plasticity": "1", "fy": "2e8"}); fmt.Sprint(got) != "map[E:1e+09 E2:8e+08 G:5e+07 nu:0.3 rho:1000]" || p["plasticity"] != nil {
+		t.Errorf("fabric: %v, %v", got, p)
+	}
+	if got, _ := material(map[string]string{"usual": "", "kind": ""}); fmt.Sprint(got) != "map[E:1e+09 E2:8e+08 G:5e+07 nu:0.3 rho:1000]" {
+		t.Errorf("a tree from before Type: %v", got)
 	}
 }

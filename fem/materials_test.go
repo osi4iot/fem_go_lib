@@ -193,3 +193,23 @@ func mustJSON(t *testing.T, v any) string {
 	}
 	return string(data)
 }
+
+// A usual material given as an object keeps the table's values but the density and fy given.
+func TestUsualMaterialOwnValues(t *testing.T) {
+	m, err := ParseJSON([]byte(`{"problem":"structural","elemType":"TRUSS2D","nodes":[[0,0],[1,0]],"elements":[[0,1]],
+	"materials":{"al":{"usual":"6061-T6","rho":270000,"fy":240e6}},"sections":{"s":{"A":1}},
+	"supports":[{"nodes":0,"fix":"pinned"},{"nodes":1,"fix":["uy"]}],"loads":[{"nodes":1,"fx":1}],"analysis":{"type":"static"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mat := m.elems[0].mat
+	if mat.E != 69e9 || mat.Rho != 270000 || mat.fy != 240e6 || m.usual["al"].Rho != 270000 {
+		t.Errorf("E %g rho %g fy %g, usual %+v", mat.E, mat.Rho, mat.fy, m.usual["al"])
+	}
+	_, err = ParseJSON([]byte(`{"problem":"structural","elemType":"TRUSS2D","nodes":[[0,0],[1,0]],"elements":[[0,1]],
+	"materials":{"al":{"usual":"6061-T6","E":1e9}},"sections":{"s":{"A":1}},
+	"supports":[{"nodes":0,"fix":"pinned"},{"nodes":1,"fix":["uy"]}],"loads":[{"nodes":1,"fx":1}],"analysis":{"type":"static"}}`))
+	if err == nil || !strings.Contains(err.Error(), "materials.al.E") {
+		t.Errorf("E with usual: %v", err)
+	}
+}

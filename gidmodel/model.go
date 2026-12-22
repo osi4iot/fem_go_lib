@@ -490,13 +490,28 @@ func (b *builder) properties(of map[int]assigned) {
 			continue
 		}
 		delete(usedMaterial, name)
-		if usual := m.value("usual"); usual != "" {
-			materials[name] = usual
+		// what the tree shows of the Material and its Type is what is read: it keeps the values of the others hidden
+		if usual := usualName(m.value("usual")); usual != "" {
+			if m.value("rho") == "" {
+				materials[name] = usual
+			} else { // a mass scaled, say
+				materials[name] = map[string]any{"usual": usual, "rho": number(m, "rho", 0)}
+			}
 			continue
 		}
+		keys := []string{"E", "nu", "rho", "alpha", "k", "c", "fy"}
+		switch kind := m.value("kind"); {
+		case b.dim != 3: // the tree hides Type and E2 in 2D
+		case kind == "orthotropic":
+			keys = append(keys, "E2", "G")
+		case kind == "fabric": // of membranes: no plasticity
+			keys = []string{"E", "E2", "nu", "G", "rho", "alpha", "k", "c"}
+		case kind == "": // a tree from before Type: what it has
+			keys = append(keys, "E2", "G")
+		}
 		mat := map[string]any{}
-		for _, k := range []string{"E", "E2", "nu", "G", "rho", "alpha", "k", "c", "fy"} {
-			if v := m.value(k); v != "" && (k != "E2" || b.dim == 3) { // in 2D the tree hides E2
+		for _, k := range keys {
+			if v := m.value(k); v != "" {
 				mat[k] = number(m, k, 0)
 			}
 		}
