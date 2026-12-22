@@ -56,7 +56,8 @@ type builder struct {
 	problem    string
 	kind       string // of the analysis
 	revolution bool   // a body of revolution: the section in the plane xy
-	large      bool   // geometry nonlinear (static or transient)
+	large      bool   // geometry nonlinear (static or transient, and the explicit method)
+	explicit   bool   // transient by the explicit method
 	tensile    bool   // it has cables or membranes
 	plastic    bool   // it has plastic hinges or plasticity, which the static analysis follows by steps
 	moved      bool   // a support has a displacement given
@@ -88,7 +89,8 @@ func (b *builder) build() {
 	b.model["problem"] = b.problem
 	if a := b.tree.find("container", "analysis"); a != nil {
 		b.kind = or(a.value("type"), "static")
-		b.large = b.problem == "structural" && (b.kind == "static" || b.kind == "transient") && a.value("geometry") == "nonlinear"
+		b.explicit = b.problem == "structural" && b.kind == "transient" && a.value("method") == "explicit"
+		b.large = b.problem == "structural" && (b.kind == "static" || b.kind == "transient") && a.value("geometry") == "nonlinear" || b.explicit
 	} else {
 		b.kind = "static"
 	}
@@ -108,6 +110,14 @@ func (b *builder) build() {
 	b.thermalLoads()
 	b.contacts()
 	b.loadCases()
+	if a := b.tree.find("container", "analysis"); b.explicit && a != nil {
+		if f := strings.TrimSpace(a.value("motion")); f != "" {
+			if !b.functions[f] {
+				fail("the motion of the supports names the function %q, which is not among the time functions", f)
+			}
+			b.usedFunctions[f] = true
+		}
+	}
 	b.timeFunctions()
 	b.analysis()
 	if len(b.loads) > 0 {
@@ -1226,7 +1236,7 @@ func (b *builder) analysis() {
 	if s := or(a.value("solver"), "auto"); s != "auto" {
 		out["solver"] = s
 	}
-	if b.large || b.plastic {
+	if (b.large || b.plastic) && !b.explicit { // (the explicit method has no iterations)
 		if b.tensile {
 			out["maxIterations"] = 400
 		}
@@ -1271,11 +1281,17 @@ func (b *builder) analysis() {
 			if a.value("geometry") == "nonlinear" {
 				out["geometry"] = "nonlinear"
 			}
-			if a.value("method") == "modal" {
+			switch a.value("method") {
+			case "modal":
 				out["method"] = "modal"
 				integer("modes")
+			case "explicit": // central differences, which follow the geometry nonlinear only, with the mass lumped
+				out["method"], out["geometry"] = "explicit", "nonlinear"
+				if f := strings.TrimSpace(a.value("motion")); f != "" {
+					out["motion"] = f
+				}
 			}
-			if a.value("mass") == "lumped" {
+			if a.value("mass") == "lumped" && a.value("method") != "explicit" {
 				out["mass"] = "lumped"
 			}
 			b.damping(a, out)

@@ -460,6 +460,49 @@ end group
 	}
 }
 
+// The explicit method: geometry nonlinear by itself, the motion of the supports by its function, and the results at the
+// steps asked.
+func TestExplicit(t *testing.T) {
+	m := mesh(t, `femgo-gid 1
+nodes
+1 0 0 0
+2 2 0 0
+end nodes
+elements
+1 Linear 2 1 2
+end elements
+group Bar
+nodes 1 2
+elements 1
+end group
+group Root
+nodes 1
+end group
+group Tip
+nodes 2
+end group
+`)
+	tree := spd(t)
+	set(t, tree, "general", map[string]string{"dimension": "2D"})
+	assign(t, tree, "bars", "Bar", nil)
+	assign(t, tree, "supports", "Root", map[string]string{"fix_rz": "1"})
+	assign(t, tree, "point_loads", "Tip", map[string]string{"fy": "-100"})
+	set(t, tree, "analysis", map[string]string{"type": "transient", "method": "explicit", "dt": "0.001", "steps": "10",
+		"maxIterations": "30", "mass": "consistent"})
+	model, r := solve(t, m, tree)
+	a := model["analysis"].(map[string]any)
+	if a["method"] != "explicit" || a["geometry"] != "nonlinear" || a["maxIterations"] != nil || a["mass"] != nil || a["motion"] != nil {
+		t.Errorf("analysis %v", a)
+	}
+	if r.Explicit == nil || len(r.Snapshots) == 0 {
+		t.Errorf("explicit %v, %d snapshots", r.Explicit, len(r.Snapshots))
+	}
+	set(t, tree, "analysis", map[string]string{"motion": "push"})
+	if _, _, _, err := Model(m, tree); err == nil || !strings.Contains(err.Error(), `"push", which is not among the time functions`) {
+		t.Errorf("a motion without its function: %v", err)
+	}
+}
+
 // What the problemtype gets wrong is said.
 func TestErrors(t *testing.T) {
 	m := mesh(t, portal)

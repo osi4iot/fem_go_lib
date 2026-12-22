@@ -2,7 +2,7 @@
 
 `femgo.gid` is a problemtype of [GiD](https://www.gidsimulation.com) (15 or later, with its data tree, CustomLib) that
 calculates with `femgo`: frames and trusses (2D and 3D), cables, membranes, shells, the 2D continuum and solids; structural, thermal and
-thermomechanical problems; static (also geometry nonlinear), modal, buckling, transient, thermal transient and
+thermomechanical problems; static (also geometry nonlinear), modal, buckling, transient (direct, by modes or explicit), thermal transient and
 thermomechanical analyses. The results come back to the postprocess of GiD. It works in Windows, Linux and macOS.
 
 ## Install
