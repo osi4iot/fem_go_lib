@@ -1450,15 +1450,17 @@ func (x *viewerExporter) bars(v *viewerMesh, kind elemKind) {
 	x.blocks(v, blocks, section, value)
 }
 
-// forceTop gives the longest of the bars that have a force, its largest value and
+// forceTop gives the longest member of the bars that have a force (longestMember), its largest value and
 // how many bars they are.
 func (x *viewerExporter) forceTop(name string) (longest, top float64, count int) {
+	var bars []int
+	defer func() { longest = x.m.longestMember(bars) }()
 	for k, el := range x.m.elems {
 		if el.bar == nil || el.hidden() || forceValues(x.states[0].r, name, k) == nil {
 			continue
 		}
 		count++
-		longest = math.Max(longest, el.bar.L)
+		bars = append(bars, k)
 		for i := range forceValues(x.states[0].r, name, k) {
 			for _, q := range x.combos {
 				sum := 0.0
