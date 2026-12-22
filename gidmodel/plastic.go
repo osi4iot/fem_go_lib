@@ -37,7 +37,8 @@ func (b *builder) plasticHinges(g *Node, elemType string, p map[string]any) {
 	b.plastic = true
 }
 
-// plasticity gives a property of shells or of the continuum that of its material.
+// plasticity gives a property of shells or of the continuum that of its material: in the static analysis, the
+// thermomechanical one and the transient one by the explicit method, which follow it.
 func (b *builder) plasticity(material string, p map[string]any) {
 	if b.problem == "thermal" {
 		return
@@ -46,8 +47,8 @@ func (b *builder) plasticity(material string, p map[string]any) {
 	if m == nil {
 		return
 	}
-	if b.kind != "static" && b.kind != "thermomechanical" {
-		b.warn("the Plasticity of the material %q is of the static analysis: this one takes it elastic", material)
+	if b.kind != "static" && b.kind != "thermomechanical" && !b.explicit {
+		b.warn("the Plasticity of the material %q is of the static analysis and of the explicit method: this one takes it elastic", material)
 		return
 	}
 	law := map[string]any{}

@@ -108,7 +108,7 @@
         <value n="k" state="[femgo::Show %W {heat}]" pn="k (W/m·K)" v=""/>
         <value n="c" state="[femgo::Show %W {heat}]" pn="c (J/kg·K)" v=""/>
         <value n="fy" state="[femgo::Show %W {mechanics}]" pn="fy (Pa)" v="" help="The yield stress. Empty with a usual material: its own (S275: 275e6)."/>
-        <value n="plasticity" state="[femgo::Show %W {mechanics}]" actualize_tree="1" pn="Plasticity" v="0" values="1,0" dict="1,Yes,0,No" help="Von Mises' plasticity, from fy, of the shells, the 2D continuum and the solids of this material, in the static analysis. The bars have theirs in Bars - Plastic hinges.">
+        <value n="plasticity" state="[femgo::Show %W {mechanics}]" actualize_tree="1" pn="Plasticity" v="0" values="1,0" dict="1,Yes,0,No" help="Von Mises' plasticity, from fy, of the shells, the 2D continuum and the solids of this material, in the static analysis and the transient one by the explicit method (along its whole history). The bars have theirs in Bars - Plastic hinges.">
           <dependencies node="../value[@n='hardening' or @n='kinematic']"/>
         </value>
         <value n="hardening" state="[femgo::Show %W {mechanics .plasticity=1}]" pn="Hardening H (Pa)" v="0" help="The slope of the stress against the plastic strain after fy. 0: perfectly plastic. From a tangent modulus Et: H = E·Et/(E - Et)."/>
@@ -125,7 +125,7 @@
         <value n="k" state="[femgo::Show %W {heat}]" pn="k (W/m·K)" v=""/>
         <value n="c" state="[femgo::Show %W {heat}]" pn="c (J/kg·K)" v=""/>
         <value n="fy" state="[femgo::Show %W {mechanics}]" pn="fy (Pa)" v="" help="The yield stress. Empty with a usual material: its own (S275: 275e6)."/>
-        <value n="plasticity" state="[femgo::Show %W {mechanics}]" actualize_tree="1" pn="Plasticity" v="0" values="1,0" dict="1,Yes,0,No" help="Von Mises' plasticity, from fy, of the shells, the 2D continuum and the solids of this material, in the static analysis. The bars have theirs in Bars - Plastic hinges.">
+        <value n="plasticity" state="[femgo::Show %W {mechanics}]" actualize_tree="1" pn="Plasticity" v="0" values="1,0" dict="1,Yes,0,No" help="Von Mises' plasticity, from fy, of the shells, the 2D continuum and the solids of this material, in the static analysis and the transient one by the explicit method (along its whole history). The bars have theirs in Bars - Plastic hinges.">
           <dependencies node="../value[@n='hardening' or @n='kinematic']"/>
         </value>
         <value n="hardening" state="[femgo::Show %W {mechanics .plasticity=1}]" pn="Hardening H (Pa)" v="0" help="The slope of the stress against the plastic strain after fy. 0: perfectly plastic. From a tangent modulus Et: H = E·Et/(E - Et)."/>
@@ -142,7 +142,7 @@
         <value n="k" state="[femgo::Show %W {heat}]" pn="k (W/m·K)" v=""/>
         <value n="c" state="[femgo::Show %W {heat}]" pn="c (J/kg·K)" v=""/>
         <value n="fy" state="[femgo::Show %W {mechanics}]" pn="fy (Pa)" v="" help="The yield stress. Empty with a usual material: its own (S275: 275e6)."/>
-        <value n="plasticity" state="[femgo::Show %W {mechanics}]" actualize_tree="1" pn="Plasticity" v="0" values="1,0" dict="1,Yes,0,No" help="Von Mises' plasticity, from fy, of the shells, the 2D continuum and the solids of this material, in the static analysis. The bars have theirs in Bars - Plastic hinges.">
+        <value n="plasticity" state="[femgo::Show %W {mechanics}]" actualize_tree="1" pn="Plasticity" v="0" values="1,0" dict="1,Yes,0,No" help="Von Mises' plasticity, from fy, of the shells, the 2D continuum and the solids of this material, in the static analysis and the transient one by the explicit method (along its whole history). The bars have theirs in Bars - Plastic hinges.">
           <dependencies node="../value[@n='hardening' or @n='kinematic']"/>
         </value>
         <value n="hardening" state="[femgo::Show %W {mechanics .plasticity=1}]" pn="Hardening H (Pa)" v="0" help="The slope of the stress against the plastic strain after fy. 0: perfectly plastic. From a tangent modulus Et: H = E·Et/(E - Et)."/>
@@ -159,7 +159,7 @@
         <value n="k" state="[femgo::Show %W {heat}]" pn="k (W/m·K)" v=""/>
         <value n="c" state="[femgo::Show %W {heat}]" pn="c (J/kg·K)" v=""/>
         <value n="fy" state="[femgo::Show %W {mechanics}]" pn="fy (Pa)" v="" help="The yield stress. Empty with a usual material: its own (S275: 275e6)."/>
-        <value n="plasticity" state="[femgo::Show %W {mechanics}]" actualize_tree="1" pn="Plasticity" v="0" values="1,0" dict="1,Yes,0,No" help="Von Mises' plasticity, from fy, of the shells, the 2D continuum and the solids of this material, in the static analysis. The bars have theirs in Bars - Plastic hinges.">
+        <value n="plasticity" state="[femgo::Show %W {mechanics}]" actualize_tree="1" pn="Plasticity" v="0" values="1,0" dict="1,Yes,0,No" help="Von Mises' plasticity, from fy, of the shells, the 2D continuum and the solids of this material, in the static analysis and the transient one by the explicit method (along its whole history). The bars have theirs in Bars - Plastic hinges.">
           <dependencies node="../value[@n='hardening' or @n='kinematic']"/>
         </value>
         <value n="hardening" state="[femgo::Show %W {mechanics .plasticity=1}]" pn="Hardening H (Pa)" v="0" help="The slope of the stress against the plastic strain after fy. 0: perfectly plastic. From a tangent modulus Et: H = E·Et/(E - Et)."/>

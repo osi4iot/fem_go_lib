@@ -1451,13 +1451,41 @@ func (b *builder) contacts() {
 	b.model["contacts"] = out
 }
 
+// surfaceElements are the elements of a group of a contact surface. GiD gives only its nodes (the condition is on
+// nodes): the shells are then those whose nodes are all in it, the surface itself. The faces of solids and the sides of
+// the 2D continuum are found by femgo from the nodes.
+func (b *builder) surfaceElements(g *Group) []int {
+	if len(g.Elements) > 0 || len(g.Nodes) == 0 {
+		return g.Elements
+	}
+	in := make(map[int]bool, len(g.Nodes))
+	for _, id := range g.Nodes {
+		in[id] = true
+	}
+	var out []int
+	for id, e := range b.mesh.Elements {
+		if b.elemType[id] != "SHELL3D" {
+			continue
+		}
+		all := len(e.Nodes) > 0
+		for _, n := range e.Nodes {
+			all = all && in[n]
+		}
+		if all {
+			out = append(out, id)
+		}
+	}
+	sort.Ints(out)
+	return out
+}
+
 // contactSurface is the surface of a role of a pair, from its groups.
 func (b *builder) contactSurface(pair, role string, groups []*Node) map[string]any {
 	name := fmt.Sprintf("contact %s %s", pair, role)
 	var shells, others []int
 	var bodies []*Node
 	for _, g := range groups {
-		for _, id := range b.group(g).Elements {
+		for _, id := range b.surfaceElements(b.group(g)) {
 			k, ok := b.elemIndex[id]
 			if !ok {
 				continue

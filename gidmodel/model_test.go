@@ -503,6 +503,56 @@ end group
 	}
 }
 
+// The self contact of shells in the explicit method: GiD gives only the nodes of the contact surface, whose shells are
+// the surface; the plasticity of their material is followed.
+func TestExplicitShellSelfContact(t *testing.T) {
+	m := mesh(t, `femgo-gid 1
+nodes
+1 0 0 0
+2 1 0 0
+3 1 1 0
+4 0 1 0
+5 2 0 0
+end nodes
+elements
+1 Triangle 3 1 2 3
+2 Triangle 3 1 3 4
+3 Triangle 3 2 5 3
+end elements
+group Slab
+nodes 1 2 3 4 5
+elements 1 2 3
+end group
+group Edge
+nodes 1 4
+end group
+group Fold
+nodes 1 2 3 4
+end group
+`)
+	tree := spd(t)
+	set(t, tree, "material/Steel", map[string]string{"plasticity": "1", "fy": "2.5e8", "hardening": "1e9"})
+	assign(t, tree, "shells", "Slab", nil)
+	assign(t, tree, "supports", "Edge", map[string]string{"fix_rx": "1", "fix_ry": "1", "fix_rz": "1"})
+	assign(t, tree, "contact_surfaces", "Fold", map[string]string{"role": "self"})
+	set(t, tree, "analysis", map[string]string{"type": "transient", "method": "explicit", "dt": "0.001", "steps": "2"})
+	model, _, warnings, err := Model(m, tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := model["contacts"].([]any)[0].(map[string]any)
+	if self := c["self"].(map[string]any); self["elements"] != "contact Contact 1 self" {
+		t.Errorf("self %v", self)
+	}
+	if got := fmt.Sprint(model["elementSets"].(map[string]any)["contact Contact 1 self"]); got != "[0 1]" {
+		t.Errorf("the shells of the surface %s, want the two of the nodes of Fold", got)
+	}
+	p := model["properties"].([]any)[0].(map[string]any)
+	if fmt.Sprint(p["plasticity"]) != "map[fy:2.5e+08 hardening:1e+09]" || len(warnings) > 0 {
+		t.Errorf("plasticity %v, warnings %v", p["plasticity"], warnings)
+	}
+}
+
 // What the problemtype gets wrong is said.
 func TestErrors(t *testing.T) {
 	m := mesh(t, portal)
