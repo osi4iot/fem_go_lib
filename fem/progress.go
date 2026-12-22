@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -181,15 +182,22 @@ func Megabytes(mb float64) string {
 }
 
 // Seconds writes a time in the unit that suits it: µs, ms, s, or minutes and seconds.
+// The unit is chosen by the value as written, rounded: 59.97 s is "1 min 0 s", not "60 s", and 3 min 59.6 s is
+// "4 min 0 s", not "3 min 60 s".
 func Seconds(t float64) string {
+	shown := func(x float64) float64 { // x as %.3g writes it
+		v, _ := strconv.ParseFloat(fmt.Sprintf("%.3g", x), 64)
+		return v
+	}
 	switch {
-	case t < 1e-3:
+	case math.Round(t*1e6) < 1000:
 		return fmt.Sprintf("%.0f µs", t*1e6)
-	case t < 1:
+	case shown(t*1e3) < 1000:
 		return fmt.Sprintf("%.3g ms", t*1e3)
-	case t < 60:
+	case shown(t) < 60:
 		return fmt.Sprintf("%.3g s", t)
 	}
-	m := math.Floor(t / 60)
-	return fmt.Sprintf("%.0f min %.0f s", m, t-60*m)
+	s := math.Round(t)
+	m := math.Floor(s / 60)
+	return fmt.Sprintf("%.0f min %.0f s", m, s-60*m)
 }

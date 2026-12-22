@@ -167,6 +167,7 @@ func (w shellJ2Iso) stress(e [5]float64, free [3]float64, st j2State) (sig [5]fl
 // both in the local axes (σᵀ·p·σ = (X + H·ε̄ₚ)² at yield), X and H. The state keeps the plastic strain in ep[0:5].
 type shellHill struct {
 	c, p  [5][5]float64
+	cinv  [5][5]float64 // c⁻¹
 	x, h  float64
 	trace float64 // a trace of hardening in the tangent alone, so that a perfectly plastic limit is not singular
 }
@@ -199,7 +200,7 @@ func (w *shellHill) point(e [5]float64, free [3]float64, st j2State) (sig [5]flo
 	if phi-(w.x+w.h*st.alpha) <= 1e-12*w.x {
 		return sig, w.c, next, false
 	}
-	cinv := invert5(w.c)
+	cinv := w.cinv
 	dg := 0.0
 	var xi [5][5]float64
 	var n [5]float64
@@ -250,15 +251,37 @@ func (w *shellHill) point(e [5]float64, free [3]float64, st j2State) (sig [5]flo
 	return sig, c, next, true
 }
 
-// invert5 inverts a 5 × 5 matrix.
+// invert5 inverts a 5 × 5 matrix: invertSmall's Gauss–Jordan with partial pivoting, the same operations in the same
+// order, on arrays (it is called at every point of an orthotropic shell that yields, and reserves no memory).
 func invert5(a [5][5]float64) (r [5][5]float64) {
-	m := make([][]float64, 5)
+	var w [5][10]float64
 	for i := range 5 {
-		m[i] = a[i][:]
+		copy(w[i][:5], a[i][:])
+		w[i][5+i] = 1
 	}
-	inv := invertSmall(m)
+	for col := range 5 {
+		p := col
+		for i := col + 1; i < 5; i++ {
+			if math.Abs(w[i][col]) > math.Abs(w[p][col]) {
+				p = i
+			}
+		}
+		w[col], w[p] = w[p], w[col]
+		d := w[col][col]
+		for k := range 10 {
+			w[col][k] /= d
+		}
+		for i := range 5 {
+			if i != col && w[i][col] != 0 {
+				f := w[i][col]
+				for k := range 10 {
+					w[i][k] -= f * w[col][k]
+				}
+			}
+		}
+	}
 	for i := range 5 {
-		copy(r[i][:], inv[i])
+		copy(r[i][:], w[i][5:])
 	}
 	return r
 }
@@ -307,6 +330,7 @@ func newHill(p *ply, fy, h float64) *shellHill {
 			}
 		}
 	}
+	w.cinv = invert5(w.c)
 	w.trace = 1e-6 * q[0][0]
 	return w
 }
@@ -338,6 +362,7 @@ type shellJ2 struct {
 	res     [3][6]float64
 	sig     [3][][5]float64
 	dofs    []int // linear: the 18 degrees of freedom of its nodes
+	fresh   bool  // trial was written by an evaluation after the last commit
 }
 
 // shellPlyLaws checks the plasticity of a shell and gives the law of each of its plies.
@@ -431,6 +456,7 @@ func (e *shellJ2) evalLocal(ul []float64, lam float64, k []float64) []float64 {
 	if k == nil {
 		return e.forcesLocal(ul, lam)
 	}
+	e.fresh = true
 	el := e.el
 	t, area := el.sec.T, el.shell.area
 	dT := el.loads.dT
@@ -526,6 +552,7 @@ func (e *shellJ2) evalLocal(ul []float64, lam float64, k []float64) []float64 {
 // forcesLocal is evalLocal without the tangent (the explicit method evaluates the forces alone, many times): the same
 // forces, by the sparse rows of B, and at the points that stay elastic the stress without the tangent of the law.
 func (e *shellJ2) forcesLocal(ul []float64, lam float64) []float64 {
+	e.fresh = true
 	el := e.el
 	t, area := el.sec.T, el.shell.area
 	dT := el.loads.dT
@@ -626,12 +653,17 @@ func (e *shellJ2) eval(u []float64, lam float64, k []float64) []float64 {
 // commit keeps the state of the last evaluation, a step reached.
 func (e *shellJ2) commit() {
 	for p := range 3 {
-		copy(e.state[p], e.trial[p])
+		// every evaluation writes the whole trial, so it is taken as the state, and the old state stays for the next
+		// evaluation to write over (a copy of every point, at every substep of the explicit method, took a tenth of it)
+		if e.fresh {
+			e.state[p], e.trial[p] = e.trial[p], e.state[p]
+		}
 		copy(e.flowing[p], e.yielded[p])
 		for q, y := range e.yielded[p] {
 			e.ever[p][q] = e.ever[p][q] || y
 		}
 	}
+	e.fresh = false
 }
 
 // atPoint is a value of the three points extrapolated linearly to a point of area coordinates z (its corners and

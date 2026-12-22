@@ -324,7 +324,7 @@ func inGroups(n, block int, eval func(k int) []float64, use func(k int, x []floa
 // next block when it ends one, as the cores may not be alike. A panic goes to the caller, where the analysis recovers it
 // (panics.go).
 func parallelFor(n, block int, do func(i int)) {
-	workers := min(runtime.GOMAXPROCS(0), n/(2*block), 16)
+	workers := min(runtime.GOMAXPROCS(0), n/(2*block))
 	if workers < 2 {
 		for i := range n {
 			do(i)

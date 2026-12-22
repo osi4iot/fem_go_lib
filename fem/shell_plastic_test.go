@@ -404,3 +404,21 @@ func TestShellJ2LayeredCollapse(t *testing.T) {
 		t.Errorf("σ1 of the top steel at the root: %g; %+v %v", s, r.Shells.Plies[0], r.Shells.Top.Sxx[0])
 	}
 }
+
+// invert5 is invertSmall on arrays: the same inverse, to the last bit.
+func TestInvert5(t *testing.T) {
+	a := [5][5]float64{{4, 1, 0.5, 0, 0.2}, {1, 3, 0.1, 0.3, 0}, {0.5, 0.1, 2, 0, 0.7}, {0, 0.3, 0, 5, 0.1}, {0.2, 0, 0.7, 0.1, 0.01}}
+	m := make([][]float64, 5)
+	for i := range 5 {
+		m[i] = append([]float64(nil), a[i][:]...)
+	}
+	want := invertSmall(m)
+	got := invert5(a)
+	for i := range 5 {
+		for j := range 5 {
+			if got[i][j] != want[i][j] {
+				t.Fatalf("[%d][%d] = %v, invertSmall %v", i, j, got[i][j], want[i][j])
+			}
+		}
+	}
+}

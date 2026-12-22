@@ -86,6 +86,8 @@ func (m *Model) applyImperfection(ctx context.Context, opt Options) (restore fun
 		}
 		return e
 	}
+	pr := progressOf(ctx)
+	pr.logf("imperfection: first the linear buckling of the model under its loads, for its shapes")
 	if err = bs.number(ctx, opt); err != nil {
 		return nil, nil, nil, fail(err)
 	}
@@ -126,6 +128,11 @@ func (m *Model) applyImperfection(ctx context.Context, opt Options) (restore fun
 			field[d] += scale * x
 		}
 		used = append(used, ImperfectionUsed{Mode: im.mode, Amplitude: im.amp, Factor: pr.lambda})
+		where := "the whole model"
+		if im.elems != nil {
+			where = fmt.Sprintf("%d elements", len(im.elems))
+		}
+		progressOf(ctx).logf("imperfection: mode %d (buckling factor %.3g), largest translation %.3g on %s", im.mode, pr.lambda, im.amp, where)
 	}
 	pos := bs.positions()
 	hidden = map[int]vec3{}
@@ -160,6 +167,7 @@ func (m *Model) applyImperfection(ctx context.Context, opt Options) (restore fun
 		return nil, nil, nil, &SolveError{"analysis.imperfection makes an element of no size or turned inside out: " + e.list[0].Path + " " +
 			e.list[0].Message + " (a smaller amplitude)"}
 	}
+	pr.logf("imperfection: the %s analysis starts from the imperfect geometry", analysis)
 	return restore, hidden, used, nil
 }
 
