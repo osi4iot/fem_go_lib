@@ -15,6 +15,7 @@ It is the solver of the [OSI4IOT](https://github.com/osi4iot/osi4iot) platform, 
 | [`fem`](fem) | the model (JSON), its validation, the elements, materials and analyses, the results, the structure of a 3D scene (`FromScene`), and the files of the postprocess of GiD (`WriteGiD`) |
 | [`gidmodel`](gidmodel) | the model of `fem` from the mesh, the groups and the data tree that the problemtype of GiD writes |
 | [`results`](results) | sets of FEM results as Parquet files with a `manifest.json` (format 3): written from the results of `fem` (`ToViewer`), from the files of GiD (`.post.msh` and `.post.res`, also several meshes of bars, shells and solids in one model, with a `<project>.states.json` that says the variables of each analysis or step and the names of the load states) or checked when another program wrote them; their content (load cases, modes, histories, sequences, spectra, combinations) and the variables of the states computed together, with the values between them interpolated |
+| [`hydro`](hydro) | floods in two dimensions on the grid of a terrain: the local inertial formulation of the shallow water equations (Bates, Horritt and Fewtrell 2010, with the weighting θ of de Almeida et al. 2012, as LISFLOOD-FP), explicit and robust when cells wet and dry; Manning's friction by cell, rain over the cells, hydrographs of inflows at cells, closed, free and water level edges; the depth and velocity at the times asked, the greatest depth and speed, the arrival of the water and the balance of the volumes; and the results as the geo sets of OSI4IOT (`WriteGeoSets`) |
 
 The format of the sets is described in Spanish in
 [`docs/formato_resultados_fem.md`](https://github.com/osi4iot/osi4iot/blob/master/docs/formato_resultados_fem.md) of OSI4IOT.
@@ -92,7 +93,11 @@ folder solves only those that have none. With `partials`, the points done so far
 happens on its standard output, one JSON object a line: `{"event": "log", "text": …}` for each line of the progress,
 `{"event": "point", "index": …, "file": …, "done": …, "total": …}` for each model of a study, `restored` and `partial`,
 then `{"event": "done", "files": […], "set": …, "warnings": […]}` or `{"event": "failed", "error": …, "model": true}`
-(`model`: the model is wrong or has no solution; its exit status is then 1). SIGTERM stops it. In Go the same is
+(`model`: the model is wrong or has no solution; its exit status is then 1). A flood is
+`{"kind": "flood", "flood": {…hydro.Model…}, "geo": {"name", "grid", "bounds", "corners", "start"}}`: it writes
+`result.json` (the times, the balance of the volumes, the greatest depth and speed, the area reached and the first
+arrival) and the geo sets `geo/<name>/` (depth and velocity) and `geo/<name>_max/` (`max_depth`, `max_speed`, and
+`arrival` in hours). SIGTERM stops it. In Go the same is
 `fem.NewParametricRun` / `fem.NewReducedRun`: `Solve` gives the checkpoint of a model, `Restore` puts it back without
 solving it, and `Parametric` exports the points done so far (`ExportParametric` and `ExportReduced` are built on it).
 
