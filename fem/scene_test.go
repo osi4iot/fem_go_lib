@@ -1763,3 +1763,25 @@ func TestScenePlateEdgeConforming(t *testing.T) {
 		}
 	}
 }
+
+func TestReadSceneMeshes(t *testing.T) {
+	data := sceneGLB(t, testSolid{name: "Caja", material: "hormigon", c: vec3{10, 20, 3}, size: vec3{4, 2, 6}})
+	objects, err := ReadSceneMeshes(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(objects) != 1 || objects[0].Name != "Caja" || objects[0].Material != "hormigon" || len(objects[0].Triangles) < 12 {
+		t.Fatalf("%+v", objects)
+	}
+	lo, hi := vec3{math.Inf(1), math.Inf(1), math.Inf(1)}, vec3{math.Inf(-1), math.Inf(-1), math.Inf(-1)}
+	for _, p := range objects[0].Points {
+		for k := range 3 {
+			lo[k], hi[k] = math.Min(lo[k], p[k]), math.Max(hi[k], p[k])
+		}
+	}
+	if !(near3(lo, vec3{8, 19, 0}) && near3(hi, vec3{12, 21, 6})) {
+		t.Fatalf("box %v %v", lo, hi)
+	}
+}
+
+func near3(a, b vec3) bool { return a.sub(b).norm() < 1e-5 }

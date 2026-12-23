@@ -417,3 +417,30 @@ func sortByDesc(list []string, key func(string) float64) {
 		}
 	}
 }
+
+// SceneMesh is an object of a scene glb with its triangles: the points in the axes of the models (z up: (x, −z, y)
+// of the glTF), in the units of the scene
+type SceneMesh struct {
+	Name      string
+	Material  string
+	Extras    map[string]any
+	Points    [][3]float64
+	Triangles [][3]int
+}
+
+// ReadSceneMeshes reads the objects with a mesh of a binary glTF (as Blender exports it, without compression)
+func ReadSceneMeshes(data []byte) ([]SceneMesh, error) {
+	meshes, err := readGLB(data)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]SceneMesh, 0, len(meshes))
+	for _, m := range meshes {
+		o := SceneMesh{Name: m.name, Material: m.material, Extras: m.extras, Triangles: m.triangles, Points: make([][3]float64, len(m.points))}
+		for k, p := range m.points {
+			o.Points[k] = [3]float64(p)
+		}
+		out = append(out, o)
+	}
+	return out, nil
+}

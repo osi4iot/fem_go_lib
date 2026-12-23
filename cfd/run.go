@@ -1,0 +1,404 @@
+package cfd
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Options of a calculation
+type Options struct {
+	// runs a tool of OpenFOAM in the folder of a case, its output in log (nil: `openfoam <tool> <args>`, the wrapper of
+	// the images of OpenCFD, which sets its environment)
+	Command func(ctx context.Context, dir string, log io.Writer, tool string, args ...string) error
+	// how many cases at a time (0: the CPUs)
+	Threads int
+	Log     io.Writer
+	// where the folders of the cases are made (none: a temporary folder); they are removed when done, unless Keep
+	Work string
+	Keep bool
+	// the folder of the cases already calculated (case_<ddd>.bin), where the new ones are written too
+	Cache string
+	// told when a case is done: its file in Cache
+	OnCase func(file string, done, total int)
+}
+
+// CaseInfo is how the case of a direction went
+type CaseInfo struct {
+	Direction  float64 `json:"direction"`
+	Cells      int     `json:"cells"`
+	Iterations int     `json:"iterations"`
+	Converged  bool    `json:"converged"`
+	// the initial residual of p at the last iteration
+	Residual float64 `json:"residual"`
+	Seconds  float64 `json:"seconds"`
+	// from the cache
+	Cached bool `json:"cached"`
+	// the points of the grid inside the buildings, or where there was no value
+	Missing int `json:"missing"`
+}
+
+// caseData is a case: u and v towards the east and the north, at each height and cell, with 1 m/s at 10 m
+type caseData struct {
+	Info CaseInfo `json:"info"`
+	Hash string   `json:"hash"`
+	Nx   int      `json:"nx"`
+	Ny   int      `json:"ny"`
+	H    int      `json:"heights"`
+	u, v [][]float32
+}
+
+var caseMagic = []byte("OSI4CFD1")
+
+// CaseFile is the name of the file of a direction in the cache
+func CaseFile(direction float64) string { return fmt.Sprintf("case_%05.1f.bin", direction) }
+
+func (c *caseData) write(path string) error {
+	head, err := json.Marshal(c)
+	if err != nil {
+		return err
+	}
+	var b bytes.Buffer
+	b.Write(caseMagic)
+	binary.Write(&b, binary.LittleEndian, uint32(len(head)))
+	b.Write(head)
+	for h := range c.H {
+		binary.Write(&b, binary.LittleEndian, c.u[h])
+		binary.Write(&b, binary.LittleEndian, c.v[h])
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b.Bytes(), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// readCase reads a case of the cache: nil when it is not there or is of other cases
+func readCase(path, hash string, cells, heights int) *caseData {
+	data, err := os.ReadFile(path)
+	if err != nil || len(data) < 12 || !bytes.Equal(data[:8], caseMagic) {
+		return nil
+	}
+	n := int(binary.LittleEndian.Uint32(data[8:12]))
+	if 12+n > len(data) {
+		return nil
+	}
+	var c caseData
+	if json.Unmarshal(data[12:12+n], &c) != nil || c.Hash != hash || c.Nx*c.Ny != cells || c.H != heights {
+		return nil
+	}
+	rest := bytes.NewReader(data[12+n:])
+	c.u, c.v = make([][]float32, heights), make([][]float32, heights)
+	for h := range heights {
+		c.u[h], c.v[h] = make([]float32, cells), make([]float32, cells)
+		if binary.Read(rest, binary.LittleEndian, c.u[h]) != nil || binary.Read(rest, binary.LittleEndian, c.v[h]) != nil {
+			return nil
+		}
+	}
+	return &c
+}
+
+func openfoam(ctx context.Context, dir string, log io.Writer, tool string, args ...string) error {
+	cmd := exec.CommandContext(ctx, "openfoam", append([]string{tool}, args...)...)
+	cmd.Dir, cmd.Stdout, cmd.Stderr = dir, log, log
+	cmd.WaitDelay = 10 * time.Second
+	return cmd.Run()
+}
+
+type logf struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (l *logf) printf(format string, a ...any) {
+	if l.w == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	fmt.Fprintf(l.w, format+"\n", a...)
+}
+
+// runCase calculates the case of a direction in its folder
+func runCase(ctx context.Context, dir string, c *Cases, direction float64, opt Options, log *logf) (*caseData, error) {
+	begin := time.Now()
+	d, err := writeCase(dir, c, direction)
+	if err != nil {
+		return nil, err
+	}
+	log.printf("direction %g°: background %d × %d × %d cells of %.2f m, %d levels down to %.2f m", direction, d.n[0], d.n[1], d.n[2], d.h0, d.levels, c.CellSize)
+	command := opt.Command
+	if command == nil {
+		command = openfoam
+	}
+	steps := [][]string{{"blockMesh"}, {"surfaceFeatureExtract"}, {"snappyHexMesh", "-overwrite"}, {"checkMesh", "-constant"}, {"simpleFoam"}}
+	for _, step := range steps {
+		name := filepath.Join(dir, "log."+step[0])
+		f, err := os.Create(name)
+		if err != nil {
+			return nil, err
+		}
+		err = command(ctx, dir, f, step[0], step[1:]...)
+		f.Close()
+		if err != nil && step[0] != "checkMesh" {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			return nil, fmt.Errorf("direction %g°: %s failed: %v%s", direction, step[0], err, tail(name))
+		}
+	}
+	info := CaseInfo{Direction: direction, Cells: meshCells(filepath.Join(dir, "log.checkMesh"))}
+	info.Iterations, info.Converged, info.Residual = solverRun(filepath.Join(dir, "log.simpleFoam"))
+	u, v, missing, err := readSamples(dir, c, newFrame(c.Grid, direction))
+	if err != nil {
+		return nil, fmt.Errorf("direction %g°: %w", direction, err)
+	}
+	info.Missing, info.Seconds = missing, time.Since(begin).Seconds()
+	return &caseData{Info: info, Nx: c.Grid.Nx, Ny: c.Grid.Ny, H: len(c.Heights), u: u, v: v}, nil
+}
+
+// tail is the last lines of a log, for an error
+func tail(path string) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(lines) > 12 {
+		lines = lines[len(lines)-12:]
+	}
+	return ":\n" + strings.Join(lines, "\n")
+}
+
+var (
+	cellsLine     = regexp.MustCompile(`(?m)^\s*cells:\s+(\d+)`)
+	timeLine      = regexp.MustCompile(`(?m)^Time = (\d+)`)
+	convergedLine = regexp.MustCompile(`SIMPLE solution converged in (\d+) iterations`)
+	pResidual     = regexp.MustCompile(`Solving for p, Initial residual = ([0-9.eE+-]+)`)
+)
+
+func meshCells(path string) int {
+	data, _ := os.ReadFile(path)
+	if m := cellsLine.FindSubmatch(data); m != nil {
+		n, _ := strconv.Atoi(string(m[1]))
+		return n
+	}
+	return 0
+}
+
+func solverRun(path string) (iterations int, converged bool, residual float64) {
+	data, _ := os.ReadFile(path)
+	if all := timeLine.FindAllSubmatch(data, -1); len(all) > 0 {
+		iterations, _ = strconv.Atoi(string(all[len(all)-1][1]))
+	}
+	if m := convergedLine.FindSubmatch(data); m != nil {
+		converged = true
+		iterations, _ = strconv.Atoi(string(m[1]))
+	}
+	if all := pResidual.FindAllSubmatch(data, -1); len(all) > 0 {
+		residual, _ = strconv.ParseFloat(string(all[len(all)-1][1]), 64)
+	}
+	return
+}
+
+// readSamples reads the wind at the points of the grid (the last time of postProcessing/gridSample), turned back to
+// the east and the north; NaN where there is none
+func readSamples(dir string, c *Cases, f frame) (u, v [][]float32, missing int, err error) {
+	base := filepath.Join(dir, "postProcessing", "gridSample")
+	entries, err := os.ReadDir(base)
+	if err != nil {
+		return nil, nil, 0, errors.New("simpleFoam wrote no samples")
+	}
+	var times []float64
+	for _, e := range entries {
+		if t, err := strconv.ParseFloat(e.Name(), 64); err == nil {
+			times = append(times, t)
+		}
+	}
+	if len(times) == 0 {
+		return nil, nil, 0, errors.New("simpleFoam wrote no samples")
+	}
+	sort.Float64s(times)
+	last := filepath.Join(base, strconv.FormatFloat(times[len(times)-1], 'f', -1, 64), "grid_U.xy")
+	file, err := os.Open(last)
+	if err != nil {
+		return nil, nil, 0, errors.New("simpleFoam wrote no samples of U")
+	}
+	defer file.Close()
+	// the samples keep the order of the points, without those it did not find (inside a building, outside the mesh)
+	type sample struct{ p, w [3]float64 }
+	var found []sample
+	s := bufio.NewScanner(file)
+	s.Buffer(make([]byte, 1<<16), 1<<20)
+	for s.Scan() {
+		fields := strings.Fields(s.Text())
+		if len(fields) < 6 || strings.HasPrefix(fields[0], "#") {
+			continue
+		}
+		var x [6]float64
+		ok := true
+		for k := range 6 {
+			if x[k], err = strconv.ParseFloat(fields[k], 64); err != nil {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			found = append(found, sample{[3]float64{x[0], x[1], x[2]}, [3]float64{x[3], x[4], x[5]}})
+		}
+	}
+	if err := s.Err(); err != nil {
+		return nil, nil, 0, err
+	}
+	cells := c.Grid.Nx * c.Grid.Ny
+	u, v = make([][]float32, len(c.Heights)), make([][]float32, len(c.Heights))
+	for h := range c.Heights {
+		u[h], v[h] = make([]float32, cells), make([]float32, cells)
+	}
+	nan := float32(math.NaN())
+	// the coordinates are written with some 6 digits: 1 cm apart is the same point
+	same := func(a vec, b [3]float64) bool {
+		for k := range 3 {
+			if math.Abs(a[k]-b[k]) > 0.01+1e-5*math.Abs(a[k]) {
+				return false
+			}
+		}
+		return true
+	}
+	next := 0
+	for k, p := range samplePoints(c, f) {
+		h, cell := k/cells, k%cells
+		if next < len(found) && same(p, found[next].p) {
+			e, n := f.back(found[next].w[0], found[next].w[1])
+			u[h][cell], v[h][cell] = float32(e), float32(n)
+			next++
+			continue
+		}
+		u[h][cell], v[h][cell] = nan, nan
+		missing++
+	}
+	if next < len(found) {
+		return nil, nil, 0, fmt.Errorf("%d samples are not points of the grid", len(found)-next)
+	}
+	return u, v, missing, nil
+}
+
+// Run calculates the cases of the directions that are not in the cache, and combines them for the times of the model
+func Run(ctx context.Context, m *Model, opt Options) (*Result, error) {
+	c := &m.Cases
+	c.Defaults()
+	if err := m.Check(); err != nil {
+		return nil, err
+	}
+	log := &logf{w: opt.Log}
+	hash := c.Hash()
+	directions := c.DirectionsList()
+	cells := c.Grid.Nx * c.Grid.Ny
+	cases := make([]*caseData, len(directions))
+	var todo []int
+	for k, d := range directions {
+		if opt.Cache != "" {
+			if cd := readCase(filepath.Join(opt.Cache, CaseFile(d)), hash, cells, len(c.Heights)); cd != nil {
+				cd.Info.Cached = true
+				cases[k] = cd
+				continue
+			}
+		}
+		todo = append(todo, k)
+	}
+	log.printf("%d directions: %d from the cache, %d to calculate", len(directions), len(directions)-len(todo), len(todo))
+	if len(todo) > 0 {
+		work := opt.Work
+		if work == "" {
+			tmp, err := os.MkdirTemp("", "cfd-")
+			if err != nil {
+				return nil, err
+			}
+			work = tmp
+			if !opt.Keep {
+				defer os.RemoveAll(tmp)
+			}
+		}
+		if opt.Cache != "" {
+			if err := os.MkdirAll(opt.Cache, 0o755); err != nil {
+				return nil, err
+			}
+		}
+		threads := opt.Threads
+		if threads <= 0 {
+			threads = runtime.NumCPU()
+		}
+		ctx, cancel := context.WithCancelCause(ctx)
+		defer cancel(nil)
+		var mu sync.Mutex
+		done := len(directions) - len(todo)
+		jobs := make(chan int)
+		var wg sync.WaitGroup
+		for range min(threads, len(todo)) {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for k := range jobs {
+					d := directions[k]
+					dir := filepath.Join(work, fmt.Sprintf("dir_%05.1f", d))
+					cd, err := runCase(ctx, dir, c, d, opt, log)
+					if err != nil {
+						cancel(err)
+						continue
+					}
+					cd.Hash = hash
+					if !opt.Keep {
+						os.RemoveAll(dir)
+					}
+					mu.Lock()
+					cases[k] = cd
+					done++
+					n := done
+					mu.Unlock()
+					log.printf("direction %g°: %d cells, %d iterations%s, %.0f s", d, cd.Info.Cells, cd.Info.Iterations,
+						map[bool]string{true: " (converged)", false: ""}[cd.Info.Converged], cd.Info.Seconds)
+					if opt.Cache != "" {
+						file := filepath.Join(opt.Cache, CaseFile(d))
+						if err := cd.write(file); err != nil {
+							cancel(err)
+							continue
+						}
+						if opt.OnCase != nil {
+							opt.OnCase(file, n, len(directions))
+						}
+					}
+				}
+			}()
+		}
+	send:
+		for _, k := range todo {
+			select {
+			case jobs <- k:
+			case <-ctx.Done():
+				break send
+			}
+		}
+		close(jobs)
+		wg.Wait()
+		if err := context.Cause(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return compose(m, directions, cases), nil
+}

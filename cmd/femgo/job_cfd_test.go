@@ -1,0 +1,116 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/osi4iot/fem_go_lib/cfd"
+)
+
+const cfdJob = `{"kind": "cfd_wind",
+ "cfd": {"cases": {"buildings": [{"name": "Nave", "footprint": [[0, 0], [30, 0], [30, 20], [0, 20]], "height": 10}],
+   "grid": {"x0": 725000, "y0": 4372000, "dx": 5, "nx": 12, "ny": 10}, "directions": 4, "maxCells": 100000},
+   "times": [{"t": 0, "speed": 6, "direction": 270}, {"t": 3600, "speed": 4, "direction": 0}],
+   "probes": [{"name": "puerta", "x": 725010, "y": 4372010}]},
+ "geo": {"name": "cfd_wind", "start": "2026-12-23T06:00:00Z", "source": "test",
+   "grid": {"crs": "EPSG:25830", "origin": [725000, 4372000], "dx": 5, "dy": 5, "nx": 12, "ny": 10},
+   "bounds": [-0.4, 39.4, -0.39, 39.41], "corners": [[-0.4, 39.4], [-0.39, 39.4], [-0.39, 39.41], [-0.4, 39.41]]}}`
+
+// uniformFoam plays OpenFOAM: 1 m/s along +x of each case at every point
+func uniformFoam(ctx context.Context, dir string, log io.Writer, tool string, args ...string) error {
+	if tool != "simpleFoam" {
+		return nil
+	}
+	fmt.Fprintln(log, "SIMPLE solution converged in 50 iterations")
+	points, err := os.ReadFile(filepath.Join(dir, "system", "points"))
+	if err != nil {
+		return err
+	}
+	out := filepath.Join(dir, "postProcessing", "gridSample", "50")
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		return err
+	}
+	var b strings.Builder
+	for line := range strings.SplitSeq(string(points), "\n") {
+		if line = strings.Trim(strings.TrimSpace(line), "()"); strings.Count(line, " ") == 2 {
+			b.WriteString(line + " 1 0 0\n")
+		}
+	}
+	return os.WriteFile(filepath.Join(out, "grid_U.xy"), []byte(b.String()), 0o644)
+}
+
+// A job cfd_wind whose cases are all in its cache (as the runner leaves them): it only mixes them, without OpenFOAM
+func TestJobCfdFromCache(t *testing.T) {
+	dir := jobFolder(t, cfdJob, false)
+	var spec struct {
+		Cfd cfd.Model `json:"cfd"`
+	}
+	if err := json.Unmarshal([]byte(cfdJob), &spec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cfd.Run(context.Background(), &spec.Cfd, cfd.Options{Command: uniformFoam, Cache: filepath.Join(dir, jobCache)}); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errs := femgo(t, "job", "-key", dir)
+	m := spec.Cfd
+	m.Cases.Defaults()
+	if list := jobEvents(t, out); code != 0 || len(list) != 1 || list[0]["key"] != m.Cases.Hash() {
+		t.Fatalf("%d %q %q", code, out, errs)
+	}
+	code, out, errs = femgo(t, "job", dir)
+	if code != 0 {
+		t.Fatalf("%d %q %q", code, out, errs)
+	}
+	list := jobEvents(t, out)
+	last := list[len(list)-1]
+	var files []string
+	for _, f := range last["files"].([]any) {
+		files = append(files, f.(string))
+	}
+	if last["event"] != "done" || !slices.Contains(files, "geo/cfd_wind/manifest.json") || len(eventsOf(list, "case")) != 0 {
+		t.Fatalf("%v", list)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, jobOut, resultFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r cfdResult
+	if err := json.Unmarshal(data, &r); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Cases) != 4 || r.Start != "2026-12-23T06:00:00Z" || !r.Cases[0].Cached || *r.Probes[0].Speed[0][1] != 6 || *r.Probes[0].Direction[1][0] != 0 || r.MaxSpeed[0] != 6 {
+		t.Fatalf("%s", data)
+	}
+	// without OpenFOAM and without the cases: it says so
+	other := strings.Replace(cfdJob, `"directions": 4`, `"directions": 6`, 1)
+	t.Setenv("PATH", t.TempDir())
+	code, out, _ = femgo(t, "job", jobFolder(t, other, false))
+	if list := jobEvents(t, out); code == 0 || !strings.Contains(fmt.Sprint(list[len(list)-1]["error"]), "blockMesh failed") {
+		t.Fatalf("%d %v", code, list)
+	}
+}
+
+func TestJobCfdRefused(t *testing.T) {
+	cases := map[string]string{
+		"no geo":      `{"kind": "cfd_wind", "cfd": {}}`,
+		"wind too":    `{"kind": "cfd_wind", "cfd": {}, "wind": {}, "geo": {}}`,
+		"cfd in wind": `{"kind": "wind", "wind": {}, "cfd": {}, "geo": {}}`,
+		"other grid":  strings.Replace(cfdJob, `"dy": 5, "nx": 12`, `"dy": 5, "nx": 13`, 1),
+		"too large":   strings.Replace(cfdJob, `"maxCells": 100000`, `"maxCells": 9000000`, 1),
+		"no times":    strings.Replace(cfdJob, `"times": [{"t": 0, "speed": 6, "direction": 270}, {"t": 3600, "speed": 4, "direction": 0}]`, `"times": []`, 1),
+	}
+	for name, input := range cases {
+		code, out, _ := femgo(t, "job", "-max-memory", "4096", jobFolder(t, input, false))
+		list := jobEvents(t, out)
+		if code != 1 || list[len(list)-1]["model"] != true {
+			t.Errorf("%s: %d %v", name, code, list)
+		}
+	}
+}
