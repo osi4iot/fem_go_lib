@@ -20,6 +20,7 @@ import (
 const floodJob = `{"kind": "flood",
  "flood": {"nx": 20, "ny": 12, "dx": 10, "elevation": %ELEV%, "manning": 0.04, "duration": 1800, "outputEvery": 600,
    "inflows": [{"i": 0, "j": 6, "name": "river", "hydrograph": [{"t": 0, "v": 2}, {"t": 900, "v": 8}, {"t": 1800, "v": 2}]}],
+   "probes": [{"name": "inlet", "i": 0, "j": 6}],
    "boundaries": [{"side": "east", "kind": "free"}]},
  "geo": {"name": "flood", "start": "2026-12-22T10:00:00Z", "source": "test",
    "grid": {"crs": "EPSG:25830", "origin": [725005, 4372005], "dx": 10, "dy": 10, "nx": 20, "ny": 12},
@@ -62,6 +63,9 @@ func TestJobFlood(t *testing.T) {
 	data, _ := os.ReadFile(filepath.Join(dir, jobOut, resultFile))
 	if err := json.Unmarshal(data, &res); err != nil {
 		t.Fatal(err)
+	}
+	if len(res.Probes) != 1 || res.Probes[0].Name != "inlet" || res.Probes[0].MaxDepth <= 0 || res.Probes[0].Arrival < 0 || len(res.Probes[0].Depth) != len(res.Times) {
+		t.Fatalf("probes %+v", res.Probes)
 	}
 	if len(res.Times) != 4 || res.MaxDepth <= 0 || res.FloodedCells == 0 || res.Balance.Inflow < 8000 || res.Balance.Left <= 0 {
 		t.Fatalf("result %+v", res)

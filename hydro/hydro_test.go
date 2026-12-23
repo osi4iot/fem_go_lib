@@ -82,6 +82,22 @@ func TestClosedBasinFills(t *testing.T) {
 	if !(r.Arrival[nx/2+ny/2*nx] > 0) {
 		t.Fatal("no arrival time at the bottom of the bowl")
 	}
+	// a probe at the bottom of the bowl and one at its rim, which the water does not reach
+	m.Probes = []Probe{{Name: "bottom", I: nx / 2, J: ny / 2}, {Name: "rim", I: 0, J: 0}}
+	probes := ProbeResults(m, r)
+	bottom, rim := probes[0], probes[1]
+	c := ny/2*nx + nx/2
+	if len(bottom.Depth) != len(r.Times) || bottom.MaxDepth != math.Round(float64(r.MaxDepth[c])*1000)/1000 ||
+		bottom.Arrival != float64(r.Arrival[c]) || bottom.Depth[len(r.Times)-1] < 0.5 {
+		t.Fatalf("bottom %+v", bottom)
+	}
+	if rim.Arrival != -1 || rim.MaxDepth != 0 {
+		t.Fatalf("rim %+v", rim)
+	}
+	m.Probes = []Probe{{I: nx, J: 0}}
+	if m.Check() == nil {
+		t.Fatal("a probe outside the grid passed")
+	}
 }
 
 // The flood wave over a horizontal plane with friction (Hunter et al. 2005; the test of Bates et al. 2010 and de

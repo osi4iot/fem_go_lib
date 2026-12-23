@@ -97,8 +97,8 @@ happens on its standard output, one JSON object a line: `{"event": "log", "text"
 then `{"event": "done", "files": […], "set": …, "warnings": […]}` or `{"event": "failed", "error": …, "model": true}`
 (`model`: the model is wrong or has no solution; its exit status is then 1). A flood is
 `{"kind": "flood", "flood": {…hydro.Model…}, "geo": {"name", "grid", "bounds", "corners", "start"}}`: it writes
-`result.json` (the times, the balance of the volumes, the greatest depth and speed, the area reached and the first
-arrival) and the geo sets `geo/<name>/` (depth and velocity) and `geo/<name>_max/` (`max_depth`, `max_speed`, and
+`result.json` (the times, the balance of the volumes, the greatest depth and speed, the area reached, the first
+arrival and the water at the `probes` of the model) and the geo sets `geo/<name>/` (depth and velocity) and `geo/<name>_max/` (`max_depth`, `max_speed`, and
 `arrival` in hours). A wind is `{"kind": "wind", "wind": {…wind.Model…}, "geo": {…}}`: it writes `result.json` (the
 wind of the probes at each time and height, the greatest speed and speed-up) and the geo set `geo/<name>/`, a vector
 `wind_<h>m` for each height above the ground. SIGTERM stops it. In Go the same is

@@ -53,7 +53,19 @@ type Model struct {
 	MinDepth float64 `json:"minDepth,omitempty"`
 	// the longest time step (s; 0: 10 s)
 	MaxStep float64 `json:"maxStep,omitempty"`
+	// cells whose water the result tells (ProbeResults): an asset, a door, a road
+	Probes []Probe `json:"probes,omitempty"`
 }
+
+// Probe is a cell whose water is told: its name, and i, j as those of an inflow
+type Probe struct {
+	Name string `json:"name"`
+	I    int    `json:"i"`
+	J    int    `json:"j"`
+}
+
+// MaxProbes is the most probes of a model
+const MaxProbes = 100
 
 // Point is a value in time: seconds from the start, and the value (between two points it changes linearly; before the
 // first and after the last, theirs)
@@ -134,6 +146,14 @@ func checkSeries(name string, series []Point, nonNegative bool) error {
 func (m *Model) Check() error {
 	if m.Nx < 1 || m.Ny < 1 || m.Nx*m.Ny > MaxCells {
 		return fmt.Errorf("the grid has from 1 to %d cells", MaxCells)
+	}
+	if len(m.Probes) > MaxProbes {
+		return fmt.Errorf("at most %d probes", MaxProbes)
+	}
+	for k, p := range m.Probes {
+		if p.I < 0 || p.J < 0 || p.I >= m.Nx || p.J >= m.Ny || len(p.Name) > 100 {
+			return fmt.Errorf("the probe %d is outside the grid, or its name is longer than 100", k+1)
+		}
 	}
 	if !(m.Dx > 0) || math.IsInf(m.Dx, 0) {
 		return errors.New("the size of the cells (dx) is positive")

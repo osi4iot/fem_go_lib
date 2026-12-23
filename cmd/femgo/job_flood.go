@@ -32,6 +32,8 @@ type floodResult struct {
 	FirstArrival float64 `json:"firstArrival"`
 	// the seconds simulated
 	Seconds float64 `json:"seconds"`
+	// the water at the probes of the model
+	Probes []hydro.ProbeResult `json:"probes"`
 }
 
 // floodMemoryMB is about the memory of a simulation: the grid, its faces, and the states kept (four floats a cell)
@@ -71,7 +73,7 @@ func runFlood(ctx context.Context, out string, spec *jobSpec, maxMemoryMB int, l
 		return nil, err
 	}
 	res := floodResult{Times: r.Times, Balance: r.Balance, Steps: r.Steps, MinStep: r.MinStep, MaxStep: r.MaxStep,
-		Warnings: r.Warnings, FirstArrival: -1}
+		Warnings: r.Warnings, FirstArrival: -1, Probes: hydro.ProbeResults(&m, r)}
 	if res.Warnings == nil {
 		res.Warnings = []string{}
 	}
