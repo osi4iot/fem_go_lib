@@ -138,8 +138,23 @@ func writeCase(dir string, c *Cases, direction float64) (domain, error) {
 	if err := pts.Close(); err != nil {
 		return d, err
 	}
+	// the points of the pressures on the walls and roofs, and their function
+	facets := ""
+	if points, _ := pressurePoints(c); len(points) > 0 {
+		var w strings.Builder
+		w.WriteString("(\n")
+		for _, p := range facetSamplePoints(c, f, d, points) {
+			w.WriteString(v3(p))
+			w.WriteByte('\n')
+		}
+		w.WriteString(")\n")
+		if err := os.WriteFile(filepath.Join(dir, "system", "facetPoints"), []byte(w.String()), 0o644); err != nil {
+			return d, err
+		}
+		facets = facetSample
+	}
 	files := []struct{ name, class, body string }{
-		{"system/controlDict", "dictionary", fmt.Sprintf(controlDict, c.Iterations, c.Iterations)},
+		{"system/controlDict", "dictionary", fmt.Sprintf(controlDict, c.Iterations, c.Iterations, facets)},
 		{"system/blockMeshDict", "dictionary", blockMesh(d)},
 		{"system/surfaceFeatureExtractDict", "dictionary", "buildings.stl { extractionMethod extractFromSurface; includedAngle 150; writeObj no; }\n"},
 		{"system/snappyHexMeshDict", "dictionary", snappy(c, d)},
@@ -235,7 +250,15 @@ functions
         type sets; libs (sampling); writeControl writeTime; interpolationScheme cellPoint; setFormat raw; fields (U k);
         sets { grid { type cloud; axis xyz; points #include "points"; } }
     }
-}
+%s}
+`
+
+// facetSample samples the pressure outside the walls and roofs (pressure.go)
+const facetSample = `    facetSample
+    {
+        type sets; libs (sampling); writeControl writeTime; interpolationScheme cellPoint; setFormat raw; fields (p);
+        sets { facets { type cloud; axis xyz; points #include "facetPoints"; } }
+    }
 `
 
 const fvSchemes = `ddtSchemes { default steadyState; }

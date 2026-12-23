@@ -56,6 +56,18 @@ type Cases struct {
 	MaxCells int     `json:"maxCells,omitempty"`
 	// the most iterations of simpleFoam (0: 1500)
 	Iterations int `json:"iterations,omitempty"`
+	// the buildings whose walls and roofs are sampled for their pressures (pressure.go)
+	Pressures *Pressures `json:"pressures,omitempty"`
+}
+
+// Pressures asks for the pressures on the walls and roofs of some buildings, as loads of a FEM model (loads.go)
+type Pressures struct {
+	// the names of the buildings (of Buildings)
+	Buildings []string `json:"buildings"`
+	// between the points on the walls and roofs, m (0: 2 × CellSize, more if they would pass MaxPressurePoints)
+	Spacing float64 `json:"spacing,omitempty"`
+	// the reference system of the metres (EPSG:…), for who reads the cases
+	CRS string `json:"crs,omitempty"`
 }
 
 // Time is a time of the forecast: seconds from the start, the speed at 10 m (m/s) and where it comes from (degrees
@@ -91,6 +103,8 @@ const (
 	MaxTriangles  = 1_000_000
 	MaxProbes     = 100
 	MaxGridCells  = 1_000_000
+	// the points of the pressures on the walls and roofs
+	MaxPressurePoints = 50_000
 	// the reference height of the speeds
 	RefHeight = 10.0
 )
@@ -196,6 +210,23 @@ func (m *Model) Check() error {
 	}
 	if triangles > MaxTriangles {
 		return fmt.Errorf("at most %d triangles", MaxTriangles)
+	}
+	if p := c.Pressures; p != nil {
+		if len(p.Buildings) == 0 || len(p.Buildings) > 100 {
+			return errors.New("the pressures are on 1 to 100 buildings")
+		}
+		for _, name := range p.Buildings {
+			found := false
+			for _, b := range c.Buildings {
+				found = found || b.Name == name
+			}
+			if !found {
+				return fmt.Errorf("the pressures are asked on %q, which is not one of the buildings", name)
+			}
+		}
+		if p.Spacing != 0 && !(p.Spacing >= 0.1 && p.Spacing <= 50) {
+			return errors.New("the points of the pressures are from 0.1 to 50 m apart")
+		}
 	}
 	if len(m.Times) > MaxTimes {
 		return fmt.Errorf("at most %d times", MaxTimes)

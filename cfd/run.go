@@ -57,17 +57,22 @@ type CaseInfo struct {
 // caseData is a case: u and v towards the east and the north, and the turbulent kinetic energy k, at each height and
 // cell, with 1 m/s at 10 m (k is nil in a case of the first version, which had only the wind)
 type caseData struct {
-	Info    CaseInfo `json:"info"`
-	Hash    string   `json:"hash"`
-	Nx      int      `json:"nx"`
-	Ny      int      `json:"ny"`
-	H       int      `json:"heights"`
-	u, v, k [][]float32
+	Info     CaseInfo      `json:"info"`
+	Hash     string        `json:"hash"`
+	Nx       int           `json:"nx"`
+	Ny       int           `json:"ny"`
+	H        int           `json:"heights"`
+	Pressure *pressureHead `json:"pressure,omitempty"`
+	u, v, k  [][]float32
+	// the Cp of the points of the pressures, and the points (pointBlock)
+	cp, points []float32
 }
 
-// the files of the cases: the first version has u and v of each height, the second u, v and k
+// the files of the cases: the first version has u and v of each height, the second u, v and k, the third u, v and k
+// and then, with pressures, the Cp of their points and the points
 var (
-	caseMagic   = []byte("OSI4CFD2")
+	caseMagic   = []byte("OSI4CFD3")
+	caseMagicV2 = []byte("OSI4CFD2")
 	caseMagicV1 = []byte("OSI4CFD1")
 )
 
@@ -88,6 +93,10 @@ func (c *caseData) write(path string) error {
 		binary.Write(&b, binary.LittleEndian, c.v[h])
 		binary.Write(&b, binary.LittleEndian, c.k[h])
 	}
+	if c.Pressure != nil {
+		binary.Write(&b, binary.LittleEndian, c.cp)
+		binary.Write(&b, binary.LittleEndian, c.points)
+	}
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, b.Bytes(), 0o644); err != nil {
 		return err
@@ -98,10 +107,10 @@ func (c *caseData) write(path string) error {
 // readCase reads a case of the cache: nil when it is not there or is of other cases
 func readCase(path, hash string, cells, heights int) *caseData {
 	data, err := os.ReadFile(path)
-	if err != nil || len(data) < 12 || !bytes.Equal(data[:8], caseMagic) && !bytes.Equal(data[:8], caseMagicV1) {
+	if err != nil || len(data) < 12 || !bytes.Equal(data[:8], caseMagic) && !bytes.Equal(data[:8], caseMagicV2) && !bytes.Equal(data[:8], caseMagicV1) {
 		return nil
 	}
-	withK := bytes.Equal(data[:8], caseMagic)
+	withK := !bytes.Equal(data[:8], caseMagicV1)
 	n := int(binary.LittleEndian.Uint32(data[8:12]))
 	if 12+n > len(data) {
 		return nil
@@ -185,8 +194,20 @@ func runCase(ctx context.Context, dir string, c *Cases, direction float64, opt O
 	if err != nil {
 		return nil, fmt.Errorf("direction %g°: %w", direction, err)
 	}
+	cd := &caseData{Info: info, Nx: c.Grid.Nx, Ny: c.Grid.Ny, H: len(c.Heights), u: u, v: v, k: k}
+	if points, spacing := pressurePoints(c); len(points) > 0 {
+		f := newFrame(c.Grid, direction)
+		cp, lost, err := readPressures(dir, facetSamplePoints(c, f, d, points))
+		if err != nil {
+			return nil, fmt.Errorf("direction %g°: %w", direction, err)
+		}
+		cd.cp, cd.points = cp, pointBlock(points, c.Grid.X0, c.Grid.Y0)
+		cd.Pressure = &pressureHead{Points: len(points), Buildings: c.Pressures.Buildings, CRS: c.Pressures.CRS, X0: c.Grid.X0,
+			Y0: c.Grid.Y0, Spacing: spacing, Directions: c.Directions, Missing: lost}
+	}
 	info.Missing, info.Seconds = missing, time.Since(begin).Seconds()
-	return &caseData{Info: info, Nx: c.Grid.Nx, Ny: c.Grid.Ny, H: len(c.Heights), u: u, v: v, k: k}, nil
+	cd.Info = info
+	return cd, nil
 }
 
 // tail is the last lines of a log, for an error

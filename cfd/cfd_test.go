@@ -129,7 +129,34 @@ func fakeFoam(calls *int) func(ctx context.Context, dir string, log io.Writer, t
 				}
 				k++
 			}
-			return w.Flush()
+			if err := w.Flush(); err != nil {
+				return err
+			}
+			// the pressures: 0.5 outside the walls (the fourth point missing), 0.1 at the reference (Cp 0.8)
+			facets, err := os.ReadFile(filepath.Join(dir, "system", "facetPoints"))
+			if err != nil {
+				return nil
+			}
+			out = filepath.Join(dir, "postProcessing", "facetSample", "99")
+			if err := os.MkdirAll(out, 0o755); err != nil {
+				return err
+			}
+			var lines []string
+			for line := range strings.SplitSeq(string(facets), "\n") {
+				if line = strings.Trim(strings.TrimSpace(line), "()"); strings.Count(line, " ") == 2 {
+					lines = append(lines, line)
+				}
+			}
+			var b strings.Builder
+			for k, line := range lines {
+				switch {
+				case k == len(lines)-1:
+					b.WriteString(line + " 0.1\n")
+				case k != 3:
+					b.WriteString(line + " 0.5\n")
+				}
+			}
+			return os.WriteFile(filepath.Join(out, "facets_p.xy"), []byte(b.String()), 0o644)
 		}
 		return nil
 	}
@@ -330,6 +357,92 @@ func TestComfort(t *testing.T) {
 	}
 }
 
+// a box of shells over the building Nave (20 × 10 × 8 m), lx along its x, without the floor
+func boxModel(lx, ly float64) map[string]any {
+	return map[string]any{"problem": "structural",
+		"mesh":       map[string]any{"box": map[string]any{"lx": lx, "ly": ly, "lz": 8.0, "cell": 2.0, "faces": []any{"top", "front", "back", "left", "right"}}},
+		"materials":  map[string]any{"c": map[string]any{"E": 3e10, "nu": 0.2}},
+		"sections":   map[string]any{"s": map[string]any{"t": 0.2}},
+		"properties": []any{map[string]any{"elements": "all", "material": "c", "section": "s"}},
+		"supports":   []any{map[string]any{"nodes": map[string]any{"z": 0.0}, "fix": "fixed"}}}
+}
+
+func TestPressures(t *testing.T) {
+	cache := t.TempDir()
+	calls := 0
+	m := &Model{
+		Cases: Cases{
+			Buildings: []Building{{Name: "Nave", Footprint: [][2]float64{{0, 0}, {20, 0}, {20, 10}, {0, 10}}, Height: 8},
+				{Name: "other", Footprint: [][2]float64{{40, 0}, {50, 0}, {50, 10}, {40, 10}}, Height: 6}},
+			Grid:       Grid{X0: -20, Y0: -20, Dx: 4, Nx: 25, Ny: 13},
+			Directions: 4, MaxCells: 50_000, Iterations: 200,
+			Pressures: &Pressures{Buildings: []string{"Nave"}, CRS: "EPSG:25830"},
+		},
+		Times: []Time{{T: 0, Speed: 5, Direction: 270}},
+	}
+	if _, err := Run(context.Background(), m, Options{Command: fakeFoam(&calls), Cache: cache}); err != nil {
+		t.Fatal(err)
+	}
+	var files [][]byte
+	for _, d := range m.Cases.DirectionsList() {
+		data, err := os.ReadFile(filepath.Join(cache, CaseFile(d)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, data)
+	}
+	s, err := ReadPressureSet(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// points 2 m apart: the walls of 20 and 10 m by 8 m, 10·4 and 5·4 points each, and the roof 10·5
+	if len(s.Points) != 2*40+2*20+50 || s.CRS != "EPSG:25830" || s.Spacing != 2 || len(s.Directions) != 4 || s.Buildings[0] != "Nave" {
+		t.Fatalf("%d points, %+v", len(s.Points), s.Directions)
+	}
+	cp := s.At(300)
+	if !math.IsNaN(cp[3]) || math.Abs(cp[0]-0.8) > 1e-6 || s.Points[0].Normal != [3]float64{0, -1, 0} || s.Points[0].Area != 4 {
+		t.Fatalf("%v %+v", cp[:5], s.Points[0])
+	}
+	// the cases are read back for the winds as before
+	if _, err := Run(context.Background(), m, Options{Command: func(context.Context, string, io.Writer, string, ...string) error {
+		return errors.New("not called")
+	}, Cache: cache}); err != nil {
+		t.Fatal(err)
+	}
+	// a box of shells on the building: each face takes q · 0.8 inwards, the roof pushes down 0.8 · 62.5 · 200 N
+	r, err := PressureLoads(boxModel(20, 10), s, Wind{Speed: 10, Direction: 270}, Placement{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Faces != 340 || r.Loaded != 340 || r.Q != 62.5 || r.MaxPressure != 50 || r.MinPressure != 50 || math.Abs(r.Force[2]+10000) > 1 ||
+		math.Abs(r.Force[0]) > 1 || math.Abs(r.Force[1]) > 1 || r.Loads[0]["p"] != -50.0 || len(r.Warnings) != 0 {
+		t.Fatalf("%+v", r)
+	}
+	// turned: its y axis to the east, x to the south, from (0, 10); a gust and an inside Cp of -0.3
+	r, err = PressureLoads(boxModel(10, 20), s, Wind{Speed: 10, Direction: 270, Gust: 1.2, Internal: -0.3}, Placement{Y: 10, Bearing: 90}, "all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q := 0.5 * 1.25 * 144; r.Loaded != 340 || math.Abs(r.Q-q) > 0.01 || math.Abs(r.MaxPressure-q*1.1) > 0.01 {
+		t.Fatalf("%+v", r)
+	}
+	// elsewhere, and only the roof
+	if _, err := PressureLoads(boxModel(20, 10), s, Wind{Speed: 10}, Placement{X: 500}, nil); err == nil || !strings.Contains(err.Error(), "place the model") {
+		t.Fatal(err)
+	}
+	if r, err := PressureLoads(boxModel(20, 10), s, Wind{Speed: 10}, Placement{}, "top"); err != nil || r.Faces != 100 {
+		t.Fatal(err, r)
+	}
+	// a case without pressures, or one missing
+	if _, err := ReadPressureSet(files[:3]); err == nil || !strings.Contains(err.Error(), "3 of the 4") {
+		t.Fatal(err)
+	}
+	m.Cases.Pressures.Buildings = []string{"nope"}
+	if err := m.Check(); err == nil {
+		t.Fatal("a building that is not there")
+	}
+}
+
 // TestOpenFOAM calculates a cube with OpenFOAM in docker: CFD_DOCKER=1 go test ./cfd -run OpenFOAM
 func TestOpenFOAM(t *testing.T) {
 	if os.Getenv("CFD_DOCKER") == "" {
@@ -356,6 +469,7 @@ func TestOpenFOAM(t *testing.T) {
 		Cases: Cases{
 			Buildings: []Building{{Name: "cube", Footprint: [][2]float64{{-10, -10}, {10, -10}, {10, 10}, {-10, 10}}, Height: 20}},
 			Grid:      Grid{X0: -60, Y0: -60, Dx: 5, Nx: 41, Ny: 25}, Directions: 4, CellSize: 1.25, MaxCells: 300_000, Iterations: 600,
+			Pressures: &Pressures{Buildings: []string{"cube"}, Spacing: 2.5},
 		},
 		Times: []Time{{T: 0, Speed: 10, Direction: 270}},
 	}
@@ -365,7 +479,8 @@ func TestOpenFOAM(t *testing.T) {
 	if work == "" {
 		work, keep = t.TempDir(), false
 	}
-	r, err := Run(context.Background(), m, Options{Command: docker, Threads: 2, Log: testLog{t}, Work: work, Keep: keep})
+	cache := t.TempDir()
+	r, err := Run(context.Background(), m, Options{Command: docker, Threads: 2, Log: testLog{t}, Work: work, Keep: keep, Cache: cache})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -389,6 +504,38 @@ func TestOpenFOAM(t *testing.T) {
 	t.Logf("%.0f s, cases %+v; upstream %.2f m/s at 10 m and %.2f at 1.75 m, corner %.2f, wake %.2f", time.Since(begin).Seconds(), r.Cases, up10, up, corner, wake)
 	if !near(up10, 10, 0.5) || !(up > 3.5 && up < 6) || !(corner > 1.5*up) || !(wake < 0) || !math.IsNaN(float64(r.U[0][0][12*41+12])) {
 		t.Fatalf("upstream %.2f and %.2f, corner %.2f, wake %.2f", up10, up, corner, wake)
+	}
+	// the pressures on the cube, from the west: the facets 0 south, 1 east, 2 north, 3 west, 4 the roof
+	var files [][]byte
+	for _, d := range m.Cases.DirectionsList() {
+		data, err := os.ReadFile(filepath.Join(cache, CaseFile(d)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, data)
+	}
+	s, err := ReadPressureSet(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cp := s.At(270)
+	mean, area := make([]float64, 5), make([]float64, 5)
+	missing := 0
+	for k, p := range s.Points {
+		if math.IsNaN(cp[k]) {
+			missing++
+			continue
+		}
+		mean[p.Facet] += cp[k] * p.Area
+		area[p.Facet] += p.Area
+	}
+	for k := range mean {
+		mean[k] /= area[k]
+	}
+	t.Logf("Cp from the west (to U at 10 m): south %.2f, east (leeward) %.2f, north %.2f, west (windward) %.2f, roof %.2f; %d of %d points missing",
+		mean[0], mean[1], mean[2], mean[3], mean[4], missing, len(s.Points))
+	if !(mean[3] > 0.3 && mean[3] < 1.5) || !(mean[1] < 0 && mean[1] > -1.2) || !(mean[4] < 0) || !(mean[0] < 0) || missing > len(s.Points)/10 {
+		t.Fatalf("Cp %v, %d missing", mean, missing)
 	}
 }
 
