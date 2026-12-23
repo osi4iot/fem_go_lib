@@ -28,7 +28,8 @@ import (
 //	{"kind": "viewer" | "solve", "model": {…}, "viewer": {…options of the export…}, "maxMemoryMB": 4096, "maxValues": 0}
 //	{"kind": "parametric", "study": {…}, "points": [{parameters, model, label}…], "viewer": {…}, "partials": true}
 //	{"kind": "reduced", "cases": [{parameters, model, label}…], "viewer": {…}}
-//	{"kind": "flood", "flood": {…hydro.Model…}, "geo": {…hydro.Geo: the name, grid and start of its geo sets…}}
+//	{"kind": "flood", "flood": {…hydro.Model…}, "geo": {…geoset.Geo: the name, grid and start of its geo sets…}}
+//	{"kind": "wind", "wind": {…wind.Model…}, "geo": {…geoset.Geo…}}
 //
 // and the results are written in its folder out/, which is emptied first:
 //   - viewer: model.glb, manifest.json, the folder of the set with its Parquet files, results.zip and result.json, as
@@ -37,7 +38,9 @@ import (
 //   - parametric: as viewer, without result.json, and points.json (what each point gave: fem.ParametricPoint);
 //   - reduced: as viewer, without result.json, and rom.json (fem.ReducedModel, what turns parameters into coefficients);
 //   - flood: result.json (the times, the balance of the volumes and a summary: job_flood.go) and the two geo sets of
-//     OSI4IOT, geo/<name>/ and geo/<name>_max/ (hydro.WriteGeoSets).
+//     OSI4IOT, geo/<name>/ and geo/<name>_max/ (hydro.WriteGeoSets);
+//   - wind: result.json (the times, the wind of the probes, the greatest speed and speed-up: job_wind.go) and the geo
+//     set geo/<name>/, a vector wind_<h>m at each height (wind.WriteGeoSet).
 //
 // The models of a study (parametric, reduced) are solved one by one, and each leaves its checkpoint in points/ (a file
 // a model, points/000017.ckpt): a job that starts again with the checkpoints of an earlier attempt in that folder does
@@ -67,7 +70,7 @@ const (
 )
 
 // The kinds of job that femgo job calculates.
-var jobKinds = []string{"viewer", "solve", "parametric", "reduced", "flood"}
+var jobKinds = []string{"viewer", "solve", "parametric", "reduced", "flood", "wind"}
 
 type jobSpec struct {
 	Kind        string          `json:"kind"`
@@ -78,12 +81,16 @@ type jobSpec struct {
 	Partials    bool            `json:"partials,omitempty"`
 	Viewer      any             `json:"viewer,omitempty"`
 	Flood       json.RawMessage `json:"flood,omitempty"`
+	Wind        json.RawMessage `json:"wind,omitempty"`
 	Geo         json.RawMessage `json:"geo,omitempty"`
 	MaxMemoryMB int             `json:"maxMemoryMB,omitempty"`
 	MaxValues   int             `json:"maxValues,omitempty"`
 }
 
 func (s *jobSpec) study() bool { return s.Kind == "parametric" || s.Kind == "reduced" }
+
+// geo: a job whose results are geo sets (flood, wind)
+func (s *jobSpec) geo() bool { return s.Kind == "flood" || s.Kind == "wind" }
 
 // events writes the events of a job, a line each, whatever goroutine tells them.
 type events struct {
@@ -159,7 +166,7 @@ func runJob(dir string, maxMemoryMB int, timeout, partialEvery time.Duration, e 
 		return err
 	}
 	var m *fem.Model
-	if !spec.study() && spec.Kind != "flood" {
+	if !spec.study() && !spec.geo() {
 		if m, err = fem.ParseJSON(spec.Model); err != nil {
 			return errModel{err}
 		}
@@ -206,6 +213,12 @@ func runJob(dir string, maxMemoryMB int, timeout, partialEvery time.Duration, e 
 		}
 	case "flood":
 		warnings, err := runFlood(ctx, out, spec, opt.MaxMemoryMB, log)
+		if err != nil {
+			return err
+		}
+		r = &fem.Result{Warnings: warnings}
+	case "wind":
+		warnings, err := runWind(ctx, out, spec, opt.MaxMemoryMB, log)
 		if err != nil {
 			return err
 		}
@@ -284,15 +297,17 @@ func readJob(dir string) (*jobSpec, error) {
 	if !slices.Contains(jobKinds, spec.Kind) {
 		return nil, errModel{fmt.Errorf("the input of the job: kind must be one of %s, not %q", strings.Join(jobKinds, ", "), spec.Kind)}
 	}
-	flood := spec.Kind == "flood"
+	flood, wind := spec.Kind == "flood", spec.Kind == "wind"
 	switch {
-	case flood && (len(spec.Model) > 0 || len(spec.Flood) == 0 || len(spec.Geo) == 0):
+	case flood && (len(spec.Model) > 0 || len(spec.Flood) == 0 || len(spec.Geo) == 0 || len(spec.Wind) > 0):
 		return nil, errModel{errors.New("the input of the job: a job flood has flood (the model of hydro) and geo (its geo sets), and no model")}
-	case !flood && (len(spec.Flood) > 0 || len(spec.Geo) > 0):
-		return nil, errModel{fmt.Errorf("the input of the job: flood and geo are for the kind flood, not %s", spec.Kind)}
-	case flood && (spec.Viewer != nil || spec.Study != nil || spec.Points != nil || spec.Cases != nil || spec.Partials):
-		return nil, errModel{errors.New("the input of the job: a job flood has only flood and geo")}
-	case flood:
+	case wind && (len(spec.Model) > 0 || len(spec.Wind) == 0 || len(spec.Geo) == 0 || len(spec.Flood) > 0):
+		return nil, errModel{errors.New("the input of the job: a job wind has wind (the model of the package wind) and geo (its geo set), and no model")}
+	case !flood && len(spec.Flood) > 0, !wind && len(spec.Wind) > 0, !spec.geo() && len(spec.Geo) > 0:
+		return nil, errModel{fmt.Errorf("the input of the job: flood, wind and geo are for the kinds flood and wind, not %s", spec.Kind)}
+	case spec.geo() && (spec.Viewer != nil || spec.Study != nil || spec.Points != nil || spec.Cases != nil || spec.Partials):
+		return nil, errModel{fmt.Errorf("the input of the job: a job %s has only %s and geo", spec.Kind, spec.Kind)}
+	case spec.geo():
 	case spec.study() && len(spec.Model) > 0:
 		return nil, errModel{fmt.Errorf("the input of the job: a job %s has no model, but the model of each point", spec.Kind)}
 	case spec.Kind == "parametric" && (spec.Study == nil || spec.Points == nil):

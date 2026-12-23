@@ -55,7 +55,7 @@ func runFlood(ctx context.Context, out string, spec *jobSpec, maxMemoryMB int, l
 	if err := m.Check(); err != nil {
 		return nil, errModel{fmt.Errorf("the flood: %w", err)}
 	}
-	if err := g.Check(&m); err != nil {
+	if err := hydro.CheckGeo(&g, &m); err != nil {
 		return nil, errModel{fmt.Errorf("the geo sets of the flood: %w", err)}
 	}
 	if need := floodMemoryMB(&m); need > maxMemoryMB {

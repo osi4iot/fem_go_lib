@@ -16,6 +16,8 @@ It is the solver of the [OSI4IOT](https://github.com/osi4iot/osi4iot) platform, 
 | [`gidmodel`](gidmodel) | the model of `fem` from the mesh, the groups and the data tree that the problemtype of GiD writes |
 | [`results`](results) | sets of FEM results as Parquet files with a `manifest.json` (format 3): written from the results of `fem` (`ToViewer`), from the files of GiD (`.post.msh` and `.post.res`, also several meshes of bars, shells and solids in one model, with a `<project>.states.json` that says the variables of each analysis or step and the names of the load states) or checked when another program wrote them; their content (load cases, modes, histories, sequences, spectra, combinations) and the variables of the states computed together, with the values between them interpolated |
 | [`hydro`](hydro) | floods in two dimensions on the grid of a terrain: the local inertial formulation of the shallow water equations (Bates, Horritt and Fewtrell 2010, with the weighting θ of de Almeida et al. 2012, as LISFLOOD-FP), explicit and robust when cells wet and dry; Manning's friction by cell, rain over the cells, hydrographs of inflows at cells, closed, free and water level edges; the depth and velocity at the times asked, the greatest depth and speed, the arrival of the water and the balance of the volumes; and the results as the geo sets of OSI4IOT (`WriteGeoSets`) |
+| [`wind`](wind) | the wind over a terrain by a mass-consistent model (Sherman 1978, as WindNinja): the wind of some stations spread with the logarithmic profile of the roughness, then corrected as little as possible to conserve the mass over the relief (a Poisson equation of a Lagrange multiplier with a vertical weight, by trilinear hexahedra on a mesh that follows the terrain, solved by conjugate gradients preconditioned by columns); the speed-up over the crests and the channelling in the valleys, not the wakes; the wind at the heights asked, at each time, and as a geo set of OSI4IOT (`WriteGeoSet`) |
+| [`geoset`](geoset) | the geo sets of OSI4IOT ("osi4iot-geo" 1): a manifest and the Parquet files of the times of a grid, which `hydro` and `wind` write |
 
 The format of the sets is described in Spanish in
 [`docs/formato_resultados_fem.md`](https://github.com/osi4iot/osi4iot/blob/master/docs/formato_resultados_fem.md) of OSI4IOT.
@@ -97,7 +99,9 @@ then `{"event": "done", "files": […], "set": …, "warnings": […]}` or `{"ev
 `{"kind": "flood", "flood": {…hydro.Model…}, "geo": {"name", "grid", "bounds", "corners", "start"}}`: it writes
 `result.json` (the times, the balance of the volumes, the greatest depth and speed, the area reached and the first
 arrival) and the geo sets `geo/<name>/` (depth and velocity) and `geo/<name>_max/` (`max_depth`, `max_speed`, and
-`arrival` in hours). SIGTERM stops it. In Go the same is
+`arrival` in hours). A wind is `{"kind": "wind", "wind": {…wind.Model…}, "geo": {…}}`: it writes `result.json` (the
+wind of the probes at each time and height, the greatest speed and speed-up) and the geo set `geo/<name>/`, a vector
+`wind_<h>m` for each height above the ground. SIGTERM stops it. In Go the same is
 `fem.NewParametricRun` / `fem.NewReducedRun`: `Solve` gives the checkpoint of a model, `Restore` puts it back without
 solving it, and `Parametric` exports the points done so far (`ExportParametric` and `ExportReduced` are built on it).
 
