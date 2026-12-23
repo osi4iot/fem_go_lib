@@ -2,7 +2,9 @@ package cfd
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -110,7 +112,7 @@ func fakeFoam(calls *int) func(ctx context.Context, dir string, log io.Writer, t
 			if err := os.MkdirAll(out, 0o755); err != nil {
 				return err
 			}
-			f, err := os.Create(filepath.Join(out, "grid_U.xy"))
+			f, err := os.Create(filepath.Join(out, "grid_k_U.xy"))
 			if err != nil {
 				return err
 			}
@@ -123,7 +125,7 @@ func fakeFoam(calls *int) func(ctx context.Context, dir string, log io.Writer, t
 					continue
 				}
 				if k%35 != 0 {
-					fmt.Fprintf(w, "%s 1 0 0\n", line)
+					fmt.Fprintf(w, "%s 0.04 1 0 0\n", line)
 				}
 				k++
 			}
@@ -245,6 +247,89 @@ func TestCaseFiles(t *testing.T) {
 	}
 }
 
+func TestComfort(t *testing.T) {
+	cache := t.TempDir()
+	calls := 0
+	m := testModel()
+	m.Times = nil
+	// from the west only, even from 0 to 20 m/s, over the ground of the cases
+	hours := make([]float64, 20)
+	for k := range hours {
+		hours[k] = 5
+	}
+	zero := make([]float64, 20)
+	m.Comfort = &Comfort{Roughness: 0.3, Bin: 1, Hours: [][]float64{zero, zero, zero, hours}}
+	r, err := Run(context.Background(), m, Options{Command: fakeFoam(&calls), Cache: cache})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := r.Comfort
+	// Lawson: the gust equivalent mean (1 + 3·√(2·0.04/3))/1.85 = 0.805 is below the mean, 1 m/s for 1 m/s: 5% of the time
+	// above 19 m/s (uncomfortable), above 15 m/s 25% (unsafe), above 20 m/s never
+	cell := 7*35 + 5
+	if c.Criteria != CriteriaLawson || !c.Gusts || c.Factor != 1 || c.Speed5[0][cell] != 19 || c.Class[0][cell] != 5 || c.Safety[0][cell] != 1 ||
+		c.Over5[0][cell] != 75 || !math.IsNaN(float64(c.Class[0][0])) {
+		t.Fatalf("%+v: %g %g %g %g", c, c.Speed5[0][cell], c.Class[0][cell], c.Safety[0][cell], c.Over5[0][cell])
+	}
+	if p := c.Probes[0]; *p.Class[0] != 5 || c.Probes[1].Class[0] != nil || c.Probes[2].Speed5[1] != nil || c.Areas[0][4] != 1 || c.SafetyAreas[0][1] != 1 {
+		t.Fatalf("probes %+v, areas %v %v", c.Probes, c.Areas, c.SafetyAreas)
+	}
+	// NEN 8100 with the climate over open land: the wind of the cases is 0.86 of it
+	m2 := testModel()
+	m2.Times = nil
+	m2.Comfort = &Comfort{Criteria: CriteriaNen8100, Bin: 1, Hours: [][]float64{zero, zero, zero, hours}}
+	r2, err := Run(context.Background(), m2, Options{Command: fakeFoam(&calls), Cache: cache})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := Factor(0.03, 0.3)
+	if math.Abs(f-0.8668) > 1e-3 || math.Abs(float64(r2.Comfort.Speed5[0][cell])-19*f) > 0.01 || r2.Comfort.Class[0][cell] != 5 || r2.Comfort.Safety[0][cell] != 2 {
+		t.Fatalf("factor %g, %g %g %g", f, r2.Comfort.Speed5[0][cell], r2.Comfort.Class[0][cell], r2.Comfort.Safety[0][cell])
+	}
+	g := &geoset.Geo{Name: "cfd_comfort", Grid: geoset.Grid{CRS: "EPSG:25830", Origin: [2]float64{-20, -20}, Dx: 2, Dy: 2, Nx: 35, Ny: 30},
+		Start: "2026-12-23T10:00:00Z"}
+	if err := CheckGeo(g, m2); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := WriteComfortSet(t.TempDir(), g, r2.Comfort)
+	if err != nil || len(manifest.Times) != 1 || len(manifest.Variables) != 8 || manifest.Variables[4].Name != "comfort_10m" {
+		t.Fatalf("%v %+v", err, manifest)
+	}
+	// a case of the first version (u and v, no k): the mean wind, with a warning
+	head, _ := json.Marshal(caseData{Info: CaseInfo{Direction: 0}, Hash: m.Cases.Hash(), Nx: 35, Ny: 30, H: 2})
+	var b bytes.Buffer
+	b.Write(caseMagicV1)
+	binary.Write(&b, binary.LittleEndian, uint32(len(head)))
+	b.Write(head)
+	for range 4 {
+		binary.Write(&b, binary.LittleEndian, make([]float32, 35*30))
+	}
+	if err := os.WriteFile(filepath.Join(cache, CaseFile(0)), b.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if cd := readCase(filepath.Join(cache, CaseFile(0)), m.Cases.Hash(), 35*30, 2); cd == nil || cd.k != nil {
+		t.Fatal("a case of the first version")
+	}
+	m3 := testModel()
+	m3.Times = nil
+	m3.Comfort = &Comfort{Roughness: 0.3, Bin: 1, Hours: [][]float64{zero, zero, zero, hours}}
+	r3, err := Run(context.Background(), m3, Options{Command: fakeFoam(&calls), Cache: cache})
+	if err != nil || r3.Comfort.Gusts || len(r3.Warnings) == 0 {
+		t.Fatalf("%v %+v", err, r3.Warnings)
+	}
+	// a job of comfort has no times
+	m4 := testModel()
+	m4.Comfort = &Comfort{Bin: 1, Hours: [][]float64{hours}}
+	m4.Cases.Defaults()
+	if err := m4.Check(); err == nil {
+		t.Fatal("comfort with times")
+	}
+	m4.Times, m4.Comfort.Hours = nil, [][]float64{{0, 0}}
+	if err := m4.Check(); err == nil {
+		t.Fatal("a climate without hours")
+	}
+}
+
 // TestOpenFOAM calculates a cube with OpenFOAM in docker: CFD_DOCKER=1 go test ./cfd -run OpenFOAM
 func TestOpenFOAM(t *testing.T) {
 	if os.Getenv("CFD_DOCKER") == "" {
@@ -275,8 +360,12 @@ func TestOpenFOAM(t *testing.T) {
 		Times: []Time{{T: 0, Speed: 10, Direction: 270}},
 	}
 	begin := time.Now()
-	work := t.TempDir()
-	r, err := Run(context.Background(), m, Options{Command: docker, Threads: 2, Log: testLog{t}, Work: work})
+	// CFD_WORK keeps the folders of the cases there
+	work, keep := os.Getenv("CFD_WORK"), true
+	if work == "" {
+		work, keep = t.TempDir(), false
+	}
+	r, err := Run(context.Background(), m, Options{Command: docker, Threads: 2, Log: testLog{t}, Work: work, Keep: keep})
 	if err != nil {
 		t.Fatal(err)
 	}

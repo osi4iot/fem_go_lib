@@ -40,10 +40,10 @@ func uniformFoam(ctx context.Context, dir string, log io.Writer, tool string, ar
 	var b strings.Builder
 	for line := range strings.SplitSeq(string(points), "\n") {
 		if line = strings.Trim(strings.TrimSpace(line), "()"); strings.Count(line, " ") == 2 {
-			b.WriteString(line + " 1 0 0\n")
+			b.WriteString(line + " 0.04 1 0 0\n")
 		}
 	}
-	return os.WriteFile(filepath.Join(out, "grid_U.xy"), []byte(b.String()), 0o644)
+	return os.WriteFile(filepath.Join(out, "grid_k_U.xy"), []byte(b.String()), 0o644)
 }
 
 // A job cfd_wind whose cases are all in its cache (as the runner leaves them): it only mixes them, without OpenFOAM
@@ -94,6 +94,45 @@ func TestJobCfdFromCache(t *testing.T) {
 	code, out, _ = femgo(t, "job", jobFolder(t, other, false))
 	if list := jobEvents(t, out); code == 0 || !strings.Contains(fmt.Sprint(list[len(list)-1]["error"]), "blockMesh failed") {
 		t.Fatalf("%d %v", code, list)
+	}
+}
+
+// A job of comfort: the climate instead of the times, a geo set of the classes
+func TestJobCfdComfort(t *testing.T) {
+	job := strings.Replace(cfdJob, `"times": [{"t": 0, "speed": 6, "direction": 270}, {"t": 3600, "speed": 4, "direction": 0}],`,
+		`"times": [], "comfort": {"criteria": "nen8100", "roughness": 0.3, "bin": 1, "hours": [[10, 10, 10, 10, 10, 10, 10, 10, 10, 10]]},`, 1)
+	job = strings.Replace(job, `"name": "cfd_wind"`, `"name": "cfd_comfort"`, 1)
+	dir := jobFolder(t, job, false)
+	var spec struct {
+		Cfd cfd.Model `json:"cfd"`
+	}
+	if err := json.Unmarshal([]byte(job), &spec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cfd.Run(context.Background(), &spec.Cfd, cfd.Options{Command: uniformFoam, Cache: filepath.Join(dir, jobCache)}); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errs := femgo(t, "job", dir)
+	if code != 0 {
+		t.Fatalf("%d %q %q", code, out, errs)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, jobOut, resultFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r cfdResult
+	if err := json.Unmarshal(data, &r); err != nil {
+		t.Fatal(err)
+	}
+	// 1 m/s for 1 m/s everywhere, the speeds of the climate even from 0 to 10 m/s: half the time above 5 m/s (E)
+	c := r.Comfort
+	if c == nil || c.Criteria != "nen8100" || c.Factor != 1 || len(c.Probes) != 1 || *c.Probes[0].Class[0] != 5 || *c.Probes[0].Over5[0] != 50 ||
+		*c.Probes[0].Speed5[0] != 9.5 || c.Areas[0][4] != 1 || len(r.Times) != 0 || r.Sets[0] != "cfd_comfort" {
+		t.Fatalf("%s", data)
+	}
+	manifest, err := os.ReadFile(filepath.Join(dir, jobOut, "geo", "cfd_comfort", "manifest.json"))
+	if err != nil || !strings.Contains(string(manifest), `"comfort_1_75m"`) || !strings.Contains(string(manifest), `"over5_10m"`) {
+		t.Fatalf("%v %s", err, manifest)
 	}
 }
 

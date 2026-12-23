@@ -73,11 +73,12 @@ type Probe struct {
 	Y    float64 `json:"y"`
 }
 
-// Model is the wind to calculate: the cases and the times of the forecast
+// Model is the wind to calculate: the cases and the times of the forecast, or the climate of a job of comfort
 type Model struct {
-	Cases  Cases   `json:"cases"`
-	Times  []Time  `json:"times"`
-	Probes []Probe `json:"probes,omitempty"`
+	Cases   Cases    `json:"cases"`
+	Times   []Time   `json:"times"`
+	Probes  []Probe  `json:"probes,omitempty"`
+	Comfort *Comfort `json:"comfort,omitempty"`
 }
 
 // the limits
@@ -206,6 +207,15 @@ func (m *Model) Check() error {
 	}
 	if len(m.Probes) > MaxProbes {
 		return fmt.Errorf("at most %d probes", MaxProbes)
+	}
+	if m.Comfort != nil {
+		if len(m.Times) > 0 {
+			return errors.New("a job of comfort has the climate of the site, not the times of a forecast")
+		}
+		m.Comfort.Defaults()
+		if err := m.Comfort.Check(); err != nil {
+			return err
+		}
 	}
 	return nil
 }

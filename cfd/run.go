@@ -54,17 +54,22 @@ type CaseInfo struct {
 	Missing int `json:"missing"`
 }
 
-// caseData is a case: u and v towards the east and the north, at each height and cell, with 1 m/s at 10 m
+// caseData is a case: u and v towards the east and the north, and the turbulent kinetic energy k, at each height and
+// cell, with 1 m/s at 10 m (k is nil in a case of the first version, which had only the wind)
 type caseData struct {
-	Info CaseInfo `json:"info"`
-	Hash string   `json:"hash"`
-	Nx   int      `json:"nx"`
-	Ny   int      `json:"ny"`
-	H    int      `json:"heights"`
-	u, v [][]float32
+	Info    CaseInfo `json:"info"`
+	Hash    string   `json:"hash"`
+	Nx      int      `json:"nx"`
+	Ny      int      `json:"ny"`
+	H       int      `json:"heights"`
+	u, v, k [][]float32
 }
 
-var caseMagic = []byte("OSI4CFD1")
+// the files of the cases: the first version has u and v of each height, the second u, v and k
+var (
+	caseMagic   = []byte("OSI4CFD2")
+	caseMagicV1 = []byte("OSI4CFD1")
+)
 
 // CaseFile is the name of the file of a direction in the cache
 func CaseFile(direction float64) string { return fmt.Sprintf("case_%05.1f.bin", direction) }
@@ -81,6 +86,7 @@ func (c *caseData) write(path string) error {
 	for h := range c.H {
 		binary.Write(&b, binary.LittleEndian, c.u[h])
 		binary.Write(&b, binary.LittleEndian, c.v[h])
+		binary.Write(&b, binary.LittleEndian, c.k[h])
 	}
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, b.Bytes(), 0o644); err != nil {
@@ -92,9 +98,10 @@ func (c *caseData) write(path string) error {
 // readCase reads a case of the cache: nil when it is not there or is of other cases
 func readCase(path, hash string, cells, heights int) *caseData {
 	data, err := os.ReadFile(path)
-	if err != nil || len(data) < 12 || !bytes.Equal(data[:8], caseMagic) {
+	if err != nil || len(data) < 12 || !bytes.Equal(data[:8], caseMagic) && !bytes.Equal(data[:8], caseMagicV1) {
 		return nil
 	}
+	withK := bytes.Equal(data[:8], caseMagic)
 	n := int(binary.LittleEndian.Uint32(data[8:12]))
 	if 12+n > len(data) {
 		return nil
@@ -105,10 +112,19 @@ func readCase(path, hash string, cells, heights int) *caseData {
 	}
 	rest := bytes.NewReader(data[12+n:])
 	c.u, c.v = make([][]float32, heights), make([][]float32, heights)
+	if withK {
+		c.k = make([][]float32, heights)
+	}
 	for h := range heights {
 		c.u[h], c.v[h] = make([]float32, cells), make([]float32, cells)
 		if binary.Read(rest, binary.LittleEndian, c.u[h]) != nil || binary.Read(rest, binary.LittleEndian, c.v[h]) != nil {
 			return nil
+		}
+		if withK {
+			c.k[h] = make([]float32, cells)
+			if binary.Read(rest, binary.LittleEndian, c.k[h]) != nil {
+				return nil
+			}
 		}
 	}
 	return &c
@@ -165,12 +181,12 @@ func runCase(ctx context.Context, dir string, c *Cases, direction float64, opt O
 	}
 	info := CaseInfo{Direction: direction, Cells: meshCells(filepath.Join(dir, "log.checkMesh"))}
 	info.Iterations, info.Converged, info.Residual = solverRun(filepath.Join(dir, "log.simpleFoam"))
-	u, v, missing, err := readSamples(dir, c, newFrame(c.Grid, direction))
+	u, v, k, missing, err := readSamples(dir, c, newFrame(c.Grid, direction))
 	if err != nil {
 		return nil, fmt.Errorf("direction %g°: %w", direction, err)
 	}
 	info.Missing, info.Seconds = missing, time.Since(begin).Seconds()
-	return &caseData{Info: info, Nx: c.Grid.Nx, Ny: c.Grid.Ny, H: len(c.Heights), u: u, v: v}, nil
+	return &caseData{Info: info, Nx: c.Grid.Nx, Ny: c.Grid.Ny, H: len(c.Heights), u: u, v: v, k: k}, nil
 }
 
 // tail is the last lines of a log, for an error
@@ -217,13 +233,13 @@ func solverRun(path string) (iterations int, converged bool, residual float64) {
 	return
 }
 
-// readSamples reads the wind at the points of the grid (the last time of postProcessing/gridSample), turned back to
-// the east and the north; NaN where there is none
-func readSamples(dir string, c *Cases, f frame) (u, v [][]float32, missing int, err error) {
+// readSamples reads the wind and k at the points of the grid (the last time of postProcessing/gridSample: grid_k_U.xy,
+// x y z k Ux Uy Uz), the wind turned back to the east and the north; NaN where there is none
+func readSamples(dir string, c *Cases, f frame) (u, v, k [][]float32, missing int, err error) {
 	base := filepath.Join(dir, "postProcessing", "gridSample")
 	entries, err := os.ReadDir(base)
 	if err != nil {
-		return nil, nil, 0, errors.New("simpleFoam wrote no samples")
+		return nil, nil, nil, 0, errors.New("simpleFoam wrote no samples")
 	}
 	var times []float64
 	for _, e := range entries {
@@ -232,44 +248,47 @@ func readSamples(dir string, c *Cases, f frame) (u, v [][]float32, missing int, 
 		}
 	}
 	if len(times) == 0 {
-		return nil, nil, 0, errors.New("simpleFoam wrote no samples")
+		return nil, nil, nil, 0, errors.New("simpleFoam wrote no samples")
 	}
 	sort.Float64s(times)
-	last := filepath.Join(base, strconv.FormatFloat(times[len(times)-1], 'f', -1, 64), "grid_U.xy")
+	last := filepath.Join(base, strconv.FormatFloat(times[len(times)-1], 'f', -1, 64), "grid_k_U.xy")
 	file, err := os.Open(last)
 	if err != nil {
-		return nil, nil, 0, errors.New("simpleFoam wrote no samples of U")
+		return nil, nil, nil, 0, errors.New("simpleFoam wrote no samples of k and U")
 	}
 	defer file.Close()
 	// the samples keep the order of the points, without those it did not find (inside a building, outside the mesh)
-	type sample struct{ p, w [3]float64 }
+	type sample struct {
+		p, w [3]float64
+		k    float64
+	}
 	var found []sample
 	s := bufio.NewScanner(file)
 	s.Buffer(make([]byte, 1<<16), 1<<20)
 	for s.Scan() {
 		fields := strings.Fields(s.Text())
-		if len(fields) < 6 || strings.HasPrefix(fields[0], "#") {
+		if len(fields) < 7 || strings.HasPrefix(fields[0], "#") {
 			continue
 		}
-		var x [6]float64
+		var x [7]float64
 		ok := true
-		for k := range 6 {
-			if x[k], err = strconv.ParseFloat(fields[k], 64); err != nil {
+		for j := range 7 {
+			if x[j], err = strconv.ParseFloat(fields[j], 64); err != nil {
 				ok = false
 				break
 			}
 		}
 		if ok {
-			found = append(found, sample{[3]float64{x[0], x[1], x[2]}, [3]float64{x[3], x[4], x[5]}})
+			found = append(found, sample{[3]float64{x[0], x[1], x[2]}, [3]float64{x[4], x[5], x[6]}, x[3]})
 		}
 	}
 	if err := s.Err(); err != nil {
-		return nil, nil, 0, err
+		return nil, nil, nil, 0, err
 	}
 	cells := c.Grid.Nx * c.Grid.Ny
-	u, v = make([][]float32, len(c.Heights)), make([][]float32, len(c.Heights))
+	u, v, k = make([][]float32, len(c.Heights)), make([][]float32, len(c.Heights)), make([][]float32, len(c.Heights))
 	for h := range c.Heights {
-		u[h], v[h] = make([]float32, cells), make([]float32, cells)
+		u[h], v[h], k[h] = make([]float32, cells), make([]float32, cells), make([]float32, cells)
 	}
 	nan := float32(math.NaN())
 	// the coordinates are written with some 6 digits: 1 cm apart is the same point
@@ -282,21 +301,21 @@ func readSamples(dir string, c *Cases, f frame) (u, v [][]float32, missing int, 
 		return true
 	}
 	next := 0
-	for k, p := range samplePoints(c, f) {
-		h, cell := k/cells, k%cells
+	for j, p := range samplePoints(c, f) {
+		h, cell := j/cells, j%cells
 		if next < len(found) && same(p, found[next].p) {
 			e, n := f.back(found[next].w[0], found[next].w[1])
-			u[h][cell], v[h][cell] = float32(e), float32(n)
+			u[h][cell], v[h][cell], k[h][cell] = float32(e), float32(n), float32(found[next].k)
 			next++
 			continue
 		}
-		u[h][cell], v[h][cell] = nan, nan
+		u[h][cell], v[h][cell], k[h][cell] = nan, nan, nan
 		missing++
 	}
 	if next < len(found) {
-		return nil, nil, 0, fmt.Errorf("%d samples are not points of the grid", len(found)-next)
+		return nil, nil, nil, 0, fmt.Errorf("%d samples are not points of the grid", len(found)-next)
 	}
-	return u, v, missing, nil
+	return u, v, k, missing, nil
 }
 
 // Run calculates the cases of the directions that are not in the cache, and combines them for the times of the model
@@ -400,5 +419,11 @@ func Run(ctx context.Context, m *Model, opt Options) (*Result, error) {
 			return nil, err
 		}
 	}
-	return compose(m, directions, cases), nil
+	r := compose(m, directions, cases)
+	if m.Comfort != nil {
+		var warnings []string
+		r.Comfort, warnings = comfort(m, directions, cases)
+		r.Warnings = append(r.Warnings, warnings...)
+	}
+	return r, nil
 }

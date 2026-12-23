@@ -29,6 +29,8 @@ type cfdResult struct {
 	MaxSpeed []float64         `json:"maxSpeed"`
 	Warnings []string          `json:"warnings"`
 	Sets     []string          `json:"sets"`
+	// a job of comfort: the criteria, the share of the area in each class and the probes
+	Comfort *cfd.ComfortResult `json:"comfort,omitempty"`
 }
 
 // cfdKey is the key of the cases of a job cfd_wind: their hash
@@ -52,7 +54,7 @@ func cfdKey(dir string) (string, error) {
 func cfdCaseMB(c *cfd.Cases) int { return c.MaxCells*2/1000 + 200 }
 
 // runCfd calculates the wind around buildings of a job: the cases not in its cache, as many at a time as CPUs (and
-// memory) the job has, and their mix for the times
+// memory) the job has, and their mix for the times, or with the climate of the site the comfort of the pedestrians
 func runCfd(ctx context.Context, dir, out string, spec *jobSpec, maxMemoryMB int, log io.Writer, e *events) ([]string, error) {
 	var m cfd.Model
 	if err := json.Unmarshal(spec.Cfd, &m); err != nil {
@@ -86,14 +88,21 @@ func runCfd(ctx context.Context, dir, out string, spec *jobSpec, maxMemoryMB int
 	if err != nil {
 		return nil, stopped(ctx, err)
 	}
-	manifest, err := cfd.WriteGeoSet(filepath.Join(out, "geo"), &g, r)
+	write := func() (*geoset.Manifest, error) { return cfd.WriteGeoSet(filepath.Join(out, "geo"), &g, r) }
+	if r.Comfort != nil {
+		write = func() (*geoset.Manifest, error) { return cfd.WriteComfortSet(filepath.Join(out, "geo"), &g, r.Comfort) }
+	}
+	manifest, err := write()
 	if err != nil {
 		return nil, err
 	}
 	res := cfdResult{Hash: m.Cases.Hash(), Start: g.Start, Times: r.Times, Heights: r.Heights, Cases: r.Cases, Probes: r.Probes,
-		MaxSpeed: r.MaxSpeed, Warnings: r.Warnings, Sets: []string{manifest.Name}}
+		MaxSpeed: r.MaxSpeed, Warnings: r.Warnings, Sets: []string{manifest.Name}, Comfort: r.Comfort}
 	if res.Warnings == nil {
 		res.Warnings = []string{}
+	}
+	if res.Times == nil {
+		res.Times = []float64{}
 	}
 	if res.Probes == nil {
 		res.Probes = []cfd.ProbeResult{}

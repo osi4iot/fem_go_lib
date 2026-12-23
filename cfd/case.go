@@ -232,7 +232,7 @@ functions
 {
     gridSample
     {
-        type sets; libs (sampling); writeControl writeTime; interpolationScheme cellPoint; setFormat raw; fields (U);
+        type sets; libs (sampling); writeControl writeTime; interpolationScheme cellPoint; setFormat raw; fields (U k);
         sets { grid { type cloud; axis xyz; points #include "points"; } }
     }
 }

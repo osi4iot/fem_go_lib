@@ -20,6 +20,8 @@ type Result struct {
 	MaxSpeed []float64
 	Probes   []ProbeResult
 	Warnings []string
+	// a job of comfort
+	Comfort *ComfortResult
 }
 
 // ProbeResult is the wind at a probe: Speed[time][height] and where it comes from, Direction[time][height]; nil (null
@@ -111,8 +113,11 @@ func compose(m *Model, directions []float64, cases []*caseData) *Result {
 }
 
 // VariableName is the name of the wind at a height in the geo set: wind_10m, wind_1_75m
-func VariableName(h float64) string {
-	return "wind_" + strings.ReplaceAll(strconv.FormatFloat(h, 'f', -1, 64), ".", "_") + "m"
+func VariableName(h float64) string { return heightName("wind", h) }
+
+// heightName is the name of a variable at a height: comfort_1_75m
+func heightName(prefix string, h float64) string {
+	return prefix + "_" + strings.ReplaceAll(strconv.FormatFloat(h, 'f', -1, 64), ".", "_") + "m"
 }
 
 // CheckGeo checks the geo set of a model before it is calculated: it must be the grid of the model, within the
@@ -127,6 +132,12 @@ func CheckGeo(g *geoset.Geo, m *Model) error {
 	}
 	if math.Abs(g.Grid.Origin[0]-c.Grid.X0) > 1e-3 || math.Abs(g.Grid.Origin[1]-c.Grid.Y0) > 1e-3 {
 		return fmt.Errorf("the grid of the geo set does not start where that of the cases")
+	}
+	if m.Comfort != nil {
+		if values := 4 * len(c.Heights) * c.Grid.Nx * c.Grid.Ny; values > geoset.MaxValues {
+			return fmt.Errorf("4 variables of comfort at %d heights on %d cells are %d values: a geo set has at most %d (fewer heights or cells)", len(c.Heights), c.Grid.Nx*c.Grid.Ny, values, geoset.MaxValues)
+		}
+		return nil
 	}
 	if len(m.Times) == 0 {
 		return fmt.Errorf("there are no times of the wind")
