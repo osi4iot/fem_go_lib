@@ -11,8 +11,10 @@ import (
 // The pressures of a wind as loads of a FEM model (docs/cfd_viento.md §13): the model, in its own metres with z up, is
 // placed among the buildings (its origin and where its y axis looks); each shell, membrane and free face of the 3D
 // continuum takes the Cp of the points of the walls and roofs near it, facing as it does, and the pressure
-// q · (Cp − Cpi), q = ½ ρ (G · U10)². A shell takes it along its normal, inwards of the building; the 3D continuum
-// against its faces, without Cpi (its inside is not air).
+// q · (Cp − Cpi), q = ½ ρ (G · U10)². A shell takes it along its normal, inwards of the building; one with points on
+// both sides (a canopy, a thin wall of a scene open to the air on both faces) takes q · (Cp of its back − Cp of its
+// front), Cpi standing for a side without points; the 3D continuum against its faces, without Cpi (its inside is not
+// air).
 
 // Wind is the wind of the loads: its speed at 10 m (m/s), where it comes from (degrees from the north), the gust
 // factor over the speed (0: 1), the Cp of the inside of the building (shells only) and the density of the air (0: 1.25)
@@ -105,7 +107,9 @@ func PressureLoads(model any, s *PressureSet, w Wind, place Placement, elements 
 		reach := math.Max(1.5*s.Spacing, 0.6*math.Sqrt(f.Area))
 		steps := int(math.Ceil(reach / cell))
 		base := key(c[0], c[1], c[2])
+		// the points on the side the normal of the face looks to, and on the other
 		sum, weight, facing := 0.0, 0.0, 0.0
+		var side [2][2]float64 // [+, −] × [Σ w·Cp, Σ w]
 		for i := -steps; i <= steps; i++ {
 			for j := -steps; j <= steps; j++ {
 				for l := -steps; l <= steps; l++ {
@@ -118,6 +122,11 @@ func PressureLoads(model any, s *PressureSet, w Wind, place Placement, elements 
 						}
 						wk := p.Area / (d + 0.1*s.Spacing)
 						sum, weight, facing = sum+wk*cp[k], weight+wk, facing+wk*dot
+						at := 0
+						if dot < 0 {
+							at = 1
+						}
+						side[at][0], side[at][1] = side[at][0]+wk*cp[k], side[at][1]+wk
 					}
 				}
 			}
@@ -128,10 +137,18 @@ func PressureLoads(model any, s *PressureSet, w Wind, place Placement, elements 
 		mean := sum / weight
 		var pIn, value float64 // towards the inside of the building; the load of the model
 		if f.Shell {
-			pIn = q * (mean - w.Internal)
-			value = pIn
+			// the net pressure along the normal: that on its back side less that on its front; a side without points
+			// is inside the building (Cpi). With one side only, pIn is the pressure from it.
+			cpOf := func(k int) float64 {
+				if side[k][1] == 0 {
+					return w.Internal
+				}
+				return side[k][0] / side[k][1]
+			}
+			value = q * (cpOf(1) - cpOf(0))
+			pIn = value
 			if facing > 0 {
-				value = -pIn // the normal looks out: the pressure pushes against it
+				pIn = -value
 			}
 		} else {
 			if facing < 0 {
@@ -149,13 +166,13 @@ func PressureLoads(model any, s *PressureSet, w Wind, place Placement, elements 
 		if r.Loaded == 1 || pIn < r.MinPressure {
 			r.MinPressure = pIn
 		}
-		out := 1.0
-		if facing < 0 {
-			out = -1
-		}
-		// the force on the structure: inwards, against the outward normal
+		// the force on the structure: inwards, against the outward normal; on a shell, its load along its normal
 		for d := range 3 {
-			r.Force[d] -= pIn * f.Area * out * f.Normal[d]
+			if f.Shell {
+				r.Force[d] += value * f.Area * f.Normal[d]
+			} else {
+				r.Force[d] -= pIn * f.Area * f.Normal[d]
+			}
 		}
 		if f.Shell {
 			r.Loads = append(r.Loads, map[string]any{"elements": []int{f.Element}, "p": value})
