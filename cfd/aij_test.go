@@ -155,6 +155,14 @@ func aijGround() float64 {
 	return 0.01
 }
 
+// aijCellSize is the cells on the buildings: CFD_AIJ_CELL, or that of the case
+func aijCellSize(def float64) float64 {
+	if c, err := strconv.ParseFloat(os.Getenv("CFD_AIJ_CELL"), 64); err == nil && c > 0 {
+		return c
+	}
+	return def
+}
+
 func aijCells() int {
 	if n, err := strconv.Atoi(os.Getenv("CFD_AIJ_CELLS")); err == nil && n > 0 {
 		return n
@@ -172,7 +180,7 @@ func TestAIJCaseH(t *testing.T) {
 	c := &Cases{
 		Buildings: []Building{{Name: "112", Footprint: [][2]float64{{-10, -5}, {0, -5}, {0, 5}, {-10, 5}}, Height: H}},
 		Grid:      Grid{X0: -25, Y0: -22.5, Dx: 1.25, Nx: 57, Ny: 37},
-		Heights:   []float64{1.25, 5, 10}, Roughness: 1.07, GroundRoughness: aijGround(), CellSize: 0.5, MaxCells: aijCells(),
+		Heights:   []float64{1.25, 5, 10}, Roughness: 1.07, GroundRoughness: aijGround(), CellSize: aijCellSize(0.5), MaxCells: aijCells(),
 		Iterations: 2000,
 	}
 	cd := aijRun(t, "aij_H", c, 270)
@@ -244,7 +252,7 @@ func TestAIJCaseC(t *testing.T) {
 				}
 			}
 			c := &Cases{Buildings: buildings, Grid: Grid{X0: -32.5, Y0: -32.5, Dx: 1.25, Nx: 53, Ny: 53},
-				Heights: []float64{2}, Roughness: 0.08, GroundRoughness: aijGround(), CellSize: 1, MaxCells: aijCells(), Iterations: 2000}
+				Heights: []float64{2}, Roughness: 0.08, GroundRoughness: aijGround(), CellSize: aijCellSize(1), MaxCells: aijCells(), Iterations: 2000}
 			name := "aij_C_" + cb + "_" + wd
 			cd := aijRun(t, name, c, 270+aijNumber(t, wd))
 			ud := inletSpeed(c, D)
