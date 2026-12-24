@@ -1785,3 +1785,31 @@ func TestReadSceneMeshes(t *testing.T) {
 }
 
 func near3(a, b vec3) bool { return a.sub(b).norm() < 1e-5 }
+
+// A tank drawn as a closed cylinder (its wall, floor and lid, as Blender's cylinder): a rigid block by itself, a shell on
+// its skin with the role surface, in its parts. A role not known is taken by the sizes (it once recursed forever).
+func TestSceneSurfaceRole(t *testing.T) {
+	tank := testSolid{name: "Tank", material: "Concrete", c: vec3{0, 0, 5}, size: vec3{8, 8, 10}, cylinder: true, axis: 2}
+	if o := reportObject(t, fromScene(t, SceneOptions{}, tank), "Tank"); o.Role == "shell" {
+		t.Fatalf("a closed cylinder without a role: %+v", o)
+	}
+	tank.extras = map[string]any{"fem_role": "surface"}
+	r := fromScene(t, SceneOptions{Thicknesses: map[string]float64{"Tank": 0.25}}, tank)
+	o := reportObject(t, r, "Tank")
+	if o.Role != "shell" || o.Parts["top"] == 0 || o.Parts["bottom"] == 0 || o.Parts["sides"] == 0 || !strings.Contains(o.Note, "role surface") {
+		t.Fatalf("the tank: %+v", o)
+	}
+	area := shellArea(t, r, "Tank", func(vec3) bool { return true })
+	if want := math.Pi*8*10 + 2*math.Pi*16; math.Abs(area-want) > 0.03*want {
+		t.Errorf("its skin: %.1f m², not %.1f", area, want)
+	}
+	if res := solveScene(t, r, map[string]any{"supports": []any{map[string]any{"nodes": "base", "fix": "fixed"}},
+		"loads": []any{map[string]any{"gravity": []any{0.0, 0.0, -9.81}}}}); res == nil {
+		t.Fatal("not solved")
+	}
+	tank.extras = map[string]any{"fem_role": "pipe"}
+	r = fromScene(t, SceneOptions{}, tank)
+	if o := reportObject(t, r, "Tank"); o.Role == "" || !strings.Contains(strings.Join(r.Report.Warnings, " "), `role "pipe"`) {
+		t.Fatalf("a role not known: %+v, %v", o, r.Report.Warnings)
+	}
+}

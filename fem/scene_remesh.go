@@ -365,6 +365,7 @@ func (b *sceneBuilder) remeshSurfaces() {
 			b.warn("%s: its surface could not be meshed", o.name)
 			continue
 		}
+		tris = dropSlivers(pts, tris)
 		o.mid, o.midTris = pts, tris
 		smallest := f.h0
 		for _, p := range pts {
@@ -376,6 +377,65 @@ func (b *sceneBuilder) remeshSurfaces() {
 		}
 		o.notes = append(o.notes, note)
 	}
+}
+
+// dropSlivers removes the triangles whose three points are aligned (a point of a border between the two ends of the
+// side it lies on, where a plate meets a curved wall): with the triangle across that side, (b a d), it becomes (b c d)
+// and (c a d); on a border the sliver goes.
+func dropSlivers(pts []vec3, tris [][3]int) [][3]int {
+	sliver := func(t [3]int) (int, bool) {
+		var l [3]float64
+		long := 0
+		for k := range 3 {
+			l[k] = pts[t[(k+1)%3]].sub(pts[t[k]]).norm()
+			if l[k] > l[long] {
+				long = k
+			}
+		}
+		a := pts[t[1]].sub(pts[t[0]]).cross(pts[t[2]].sub(pts[t[0]])).norm()
+		return long, l[long] > 0 && a <= 1e-6*l[long]*l[long]
+	}
+	for range 32 {
+		edge := map[[2]int]int{}
+		for i, t := range tris {
+			for k := range 3 {
+				edge[[2]int{t[k], t[(k+1)%3]}] = i
+			}
+		}
+		gone := make([]bool, len(tris))
+		var added [][3]int
+		changed := false
+		for i, t := range tris {
+			long, ok := sliver(t)
+			if !ok || gone[i] {
+				continue
+			}
+			a, b, c := t[long], t[(long+1)%3], t[(long+2)%3]
+			j, found := edge[[2]int{b, a}]
+			if found && gone[j] {
+				continue // its neighbour changes in this pass: in the next one
+			}
+			gone[i], changed = true, true
+			if !found {
+				continue
+			}
+			u := tris[j]
+			d := u[0] + u[1] + u[2] - a - b
+			gone[j] = true
+			added = append(added, [3]int{b, c, d}, [3]int{c, a, d})
+		}
+		if !changed {
+			break
+		}
+		next := added
+		for i, t := range tris {
+			if !gone[i] {
+				next = append(next, t)
+			}
+		}
+		tris = next
+	}
+	return tris
 }
 
 // meshSurface meshes a surface: its grids of quadrilaterals in rows, the rest with the isotropic remesher, sharing

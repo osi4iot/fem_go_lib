@@ -1350,7 +1350,7 @@ The triangles of a curved shell are at most 8000 (its sizes are taken larger oth
 
 The roles are tried in the order of the table: by its box a bar, then a curved bar, a ring, a plate, an open surface, a curved shell; else a block.
 
-`roles` (or the object's custom property `fem_role`, as glTF extras) forces `frame`, `shell`, `rigid`, `solid` or `ignore`.
+`roles` (or the object's custom property `fem_role`, as glTF extras) forces `frame`, `shell`, `surface`, `rigid`, `solid` or `ignore`. `surface` takes a closed body drawn by its skin (a tank of Blender with its floor and its lid, which would otherwise be a block) as a shell on that skin, in its parts top, bottom and sides, its thickness to be given.
 
 **Joints.** Two objects are joined when their boxes, grown by `tolerance` (a tenth of the thinner), overlap; for round solids, a point of one must also be in the box of the other.
 

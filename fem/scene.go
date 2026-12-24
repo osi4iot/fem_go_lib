@@ -35,8 +35,9 @@ type SceneOptions struct {
 	ShellSize float64 `json:"shellSize,omitempty"`
 	// Tolerance is the gap between two solids that still joins them (m); 0: a tenth of the thinner of the two.
 	Tolerance float64 `json:"tolerance,omitempty"`
-	// Roles gives the role of some objects, by name: frame, shell, rigid, solid or ignore (also the custom property
-	// fem_role of the object, in the glTF extras).
+	// Roles gives the role of some objects, by name: frame, shell, surface (a shell on the skin of a closed body, as a
+	// tank drawn with its floor and its lid), rigid, solid or ignore (also the custom property fem_role of the object,
+	// in the glTF extras).
 	Roles map[string]string `json:"roles,omitempty"`
 	// Solids meshes with tetrahedra (TETRA4) the blocks that are not given the role rigid, instead of taking them as
 	// rigid blocks.
@@ -398,15 +399,31 @@ func (b *sceneBuilder) classify(o *sobj) {
 	m := o.mesh
 	o.ax, o.c, o.half = bestBox(m)
 	o.vol = meshVolume(m, b.merge)
-	d := o.size()
 	role := b.opts.Roles[o.name]
 	if role == "" {
 		role, _ = m.extras["fem_role"].(string)
 	}
-	role = strings.ToLower(strings.TrimSpace(role))
+	b.classifyAs(o, strings.ToLower(strings.TrimSpace(role)))
+}
+
+// classifyAs gives an object the role given ("": by its sizes)
+func (b *sceneBuilder) classifyAs(o *sobj, role string) {
+	d := o.size()
 	k := b.opts.Slenderness
 	switch role {
 	case "frame", "shell", "rigid", "ignore":
+	case "surface":
+		// a closed body drawn by its skin (a tank of Blender with its floor and its lid): a shell on that skin
+		o.vol = math.NaN()
+		if b.openSurface(o) {
+			o.role = "shell"
+			o.notes = append(o.notes, "its surface (role surface)")
+			return
+		}
+		b.warn("%s: role surface, but its mesh is not a surface of up to %d triangles; taken by its sizes", o.name, curveMaxTris)
+		o.vol = meshVolume(o.mesh, b.merge)
+		b.classifyAs(o, "")
+		return
 	case "solid":
 		role, o.solid = "rigid", true
 	case "":
@@ -431,9 +448,8 @@ func (b *sceneBuilder) classify(o *sobj) {
 			role, o.solid = "rigid", b.opts.Solids
 		}
 	default:
-		b.warn("%s: role %q is not frame, shell, rigid, solid or ignore; taken by its sizes", o.name, role)
-		role = ""
-		b.classify(o)
+		b.warn("%s: role %q is not frame, shell, surface, rigid, solid or ignore; taken by its sizes", o.name, role)
+		b.classifyAs(o, "")
 		return
 	}
 	o.role = role
