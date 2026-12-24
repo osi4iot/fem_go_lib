@@ -120,8 +120,9 @@ func (a vec) cross(b vec) vec {
 // solid is the triangles of the buildings in a case, outwards
 type solid struct {
 	tris []([3]vec)
-	// the box of the buildings and their greatest height
+	// the box of the buildings, and the greatest height of one over its base
 	min, max vec
+	tall     float64
 }
 
 func (s *solid) add(a, b, c vec) {
@@ -137,9 +138,10 @@ func (s *solid) add(a, b, c vec) {
 // below is how far the buildings go under the ground, so that they cut it cleanly
 const below = 1.0
 
-// buildingsIn is the buildings and surfaces of the cases in a frame
+// buildingsIn is the buildings and surfaces of the cases in a frame, z from the datum of the cases (terrain.go)
 func buildingsIn(c *Cases, f frame) *solid {
 	s := &solid{min: vec{math.Inf(1), math.Inf(1), math.Inf(1)}, max: vec{math.Inf(-1), math.Inf(-1), math.Inf(-1)}}
+	datum := c.datum()
 	for _, b := range c.Buildings {
 		p := footprint(b.Footprint)
 		if len(p) < 3 {
@@ -151,7 +153,12 @@ func buildingsIn(c *Cases, f frame) *solid {
 		}
 		// a rotation keeps the order
 		at := func(k int, z float64) vec { return vec{q[k][0], q[k][1], z} }
-		top, bottom := b.Height, -below
+		base := 0.0
+		if c.Terrain != nil {
+			base = b.Base - datum
+		}
+		top, bottom := base+b.Height, base-below
+		s.tall = math.Max(s.tall, b.Height)
 		for k := range q {
 			l := (k + 1) % len(q)
 			s.add(at(k, bottom), at(l, bottom), at(l, top))
@@ -164,10 +171,13 @@ func buildingsIn(c *Cases, f frame) *solid {
 	}
 	for _, m := range c.Surfaces {
 		pts := make([]vec, len(m.Points))
+		lo, hi := math.Inf(1), math.Inf(-1)
 		for k, p := range m.Points {
 			x, y := f.to(p[0], p[1])
-			pts[k] = vec{x, y, p[2]}
+			pts[k] = vec{x, y, p[2] - datum}
+			lo, hi = math.Min(lo, p[2]), math.Max(hi, p[2])
 		}
+		s.tall = math.Max(s.tall, hi-lo)
 		for _, t := range m.Triangles {
 			s.add(pts[t[0]], pts[t[1]], pts[t[2]])
 		}

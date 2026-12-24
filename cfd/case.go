@@ -20,6 +20,9 @@ type domain struct {
 	layer    [2]vec  // over the grid, up to above the highest height, refined to the level of 2 × cellSize
 	layerLvl int
 	inside   vec // a point of the air (locationInMesh)
+	// over a terrain: the ground of the case, and the layer as the distance from the ground over the grid
+	ground    *ground
+	layerDist float64
 }
 
 // the box of the grid in a frame: its cells' corners turned
@@ -36,15 +39,48 @@ func gridBox(g Grid, f frame) (lo, hi [2]float64) {
 }
 
 // newDomain sizes a case: the buildings with 5 H in front and at the sides, 15 H behind and 6 H high (Franke et al.,
-// COST 732), and the grid inside; the background cells as large as needed for the most cells
+// COST 732), and the grid inside; the background cells as large as needed for the most cells. Over a terrain, the
+// domain leaves room for the ground to go down to the datum gently (a band of 6 times the relief at least, and a flat
+// strip at the edges), and starts a background cell under the lowest ground.
 func newDomain(c *Cases, f frame, s *solid) domain {
 	H := math.Max(s.max[2], 1)
+	if c.Terrain != nil {
+		H = math.Max(s.tall, 1)
+	}
 	glo, ghi := gridBox(c.Grid, f)
-	top := math.Max(6*H, 2*c.Heights[len(c.Heights)-1]+20)
 	d := domain{
 		min: vec{math.Min(s.min[0]-5*H, glo[0]), math.Min(s.min[1]-5*H, glo[1]), 0},
-		max: vec{math.Max(s.max[0]+15*H, ghi[0]), math.Max(s.max[1]+5*H, ghi[1]), top},
+		max: vec{math.Max(s.max[0]+15*H, ghi[0]), math.Max(s.max[1]+5*H, ghi[1]), 0},
 	}
+	zlo, zhi := 0.0, 0.0
+	if c.Terrain != nil {
+		g := &ground{t: c.Terrain, f: f, datum: c.datum()}
+		for k := range 2 {
+			g.core[0][k] = math.Min(glo[k], s.min[k]-H)
+			g.core[1][k] = math.Max(ghi[k], s.max[k]+H)
+		}
+		// the relief over the core, from the datum
+		relief := 0.0
+		const steps = 100
+		for j := range steps + 1 {
+			for i := range steps + 1 {
+				x := g.core[0][0] + float64(i)/steps*(g.core[1][0]-g.core[0][0])
+				y := g.core[0][1] + float64(j)/steps*(g.core[1][1]-g.core[0][1])
+				ex, ey := f.from(x, y)
+				relief = math.Max(relief, math.Abs(g.t.at(ex, ey)-g.datum))
+			}
+		}
+		band, strip := math.Max(2*H, 6*relief), 2*H
+		for k := range 2 {
+			d.min[k] = math.Min(d.min[k], g.core[0][k]-band-strip)
+			d.max[k] = math.Max(d.max[k], g.core[1][k]+band+strip)
+			g.min[k], g.max[k] = d.min[k]+strip, d.max[k]-strip
+		}
+		zlo, zhi = g.span([2]float64{d.min[0], d.min[1]}, [2]float64{d.max[0], d.max[1]})
+		d.ground = g
+	}
+	d.min[2] = zlo
+	d.max[2] = math.Max(math.Max(s.max[2]+5*H, zhi+6*H), zhi+2*c.Heights[len(c.Heights)-1]+20)
 	// the background: a quarter of the cells, the rest for the refinements
 	volume := (d.max[0] - d.min[0]) * (d.max[1] - d.min[1]) * (d.max[2] - d.min[2])
 	h0 := math.Cbrt(volume / (0.25 * float64(c.MaxCells)))
@@ -53,11 +89,14 @@ func newDomain(c *Cases, f frame, s *solid) domain {
 		d.levels++
 	}
 	d.h0 = c.CellSize * math.Pow(2, float64(d.levels))
+	if d.ground != nil {
+		d.min[2] = zlo - d.h0
+	}
 	for k := range 3 {
 		d.n[k] = max(1, int(math.Ceil((d.max[k]-d.min[k])/d.h0)))
 		d.max[k] = d.min[k] + float64(d.n[k])*d.h0
 	}
-	d.near = [2]vec{{s.min[0] - H, s.min[1] - H, 0}, {s.max[0] + 3*H, s.max[1] + H, 1.5 * H}}
+	d.near = [2]vec{{s.min[0] - H, s.min[1] - H, d.min[2]}, {s.max[0] + 3*H, s.max[1] + H, s.max[2] + 0.5*H}}
 	// the layer of the heights: cells of 2 × cellSize at most, or a fifth of the lowest height
 	want := math.Min(2*c.CellSize, math.Max(c.Heights[0]/2, c.CellSize))
 	d.layerLvl = 0
@@ -65,6 +104,7 @@ func newDomain(c *Cases, f frame, s *solid) domain {
 		d.layerLvl++
 	}
 	d.layer = [2]vec{{glo[0], glo[1], 0}, {ghi[0], ghi[1], c.Heights[0] + 2*want}}
+	d.layerDist = c.Heights[0] + 2*want
 	d.inside = vec{d.min[0] + 0.37*d.h0, d.min[1] + 0.41*d.h0, d.max[2] - 0.43*d.h0}
 	return d
 }
@@ -83,19 +123,51 @@ func writeFile(dir, name, class, body string) error {
 
 func v3(p vec) string { return fmt.Sprintf("(%.4f %.4f %.4f)", p[0], p[1], p[2]) }
 
-// samplePoints is the centres of the grid's cells at each height in the case, in the order of the samples
-func samplePoints(c *Cases, f frame) []vec {
+// samplePoints is the centres of the grid's cells at each height above the ground in the case, in the order of the
+// samples
+func samplePoints(c *Cases, f frame, gr *ground) []vec {
 	g := c.Grid
 	pts := make([]vec, 0, len(c.Heights)*g.Nx*g.Ny)
 	for _, h := range c.Heights {
 		for j := range g.Ny {
 			for i := range g.Nx {
 				x, y := f.to(g.X0+float64(i)*g.Dx, g.Y0+float64(j)*g.Dx)
-				pts = append(pts, vec{x, y, h})
+				pts = append(pts, vec{x, y, gr.at(x, y) + h})
 			}
 		}
 	}
 	return pts
+}
+
+// writeSurface writes triangles as constant/triSurface/<name>.stl
+func writeSurface(dir, name string, s *solid) error {
+	stl, err := os.Create(filepath.Join(dir, "constant", "triSurface", name+".stl"))
+	if err != nil {
+		return err
+	}
+	if err := s.writeSTL(stl, name); err != nil {
+		stl.Close()
+		return err
+	}
+	return stl.Close()
+}
+
+// MaxTerrainTriangles is the most triangles of the ground of a case
+const MaxTerrainTriangles = 500_000
+
+// writeGround writes the ground of a case: terrain.stl over the domain and a little more (the patch terrain), and
+// gridGround.stl over the grid (only to refine the cells up to the layer of the heights)
+func writeGround(dir string, c *Cases, d domain) error {
+	lo, hi := [2]float64{d.min[0] - d.h0, d.min[1] - d.h0}, [2]float64{d.max[0] + d.h0, d.max[1] + d.h0}
+	area := (hi[0] - lo[0]) * (hi[1] - lo[1])
+	h := math.Max(math.Min(c.Terrain.Dx, d.h0/2), math.Sqrt(2*area/MaxTerrainTriangles))
+	if err := writeSurface(dir, "terrain", d.ground.surface(lo, hi, h)); err != nil {
+		return err
+	}
+	glo, ghi := [2]float64{d.layer[0][0], d.layer[0][1]}, [2]float64{d.layer[1][0], d.layer[1][1]}
+	area = (ghi[0] - glo[0]) * (ghi[1] - glo[1])
+	h = math.Max(math.Min(c.Terrain.Dx, c.CellSize), math.Sqrt(2*area/MaxTerrainTriangles))
+	return writeSurface(dir, "gridGround", d.ground.surface(glo, ghi, h))
 }
 
 // writeCase writes the case of a direction in dir (its own folder)
@@ -108,16 +180,13 @@ func writeCase(dir string, c *Cases, direction float64) (domain, error) {
 			return d, err
 		}
 	}
-	stl, err := os.Create(filepath.Join(dir, "constant", "triSurface", "buildings.stl"))
-	if err != nil {
+	if err := writeSurface(dir, "buildings", s); err != nil {
 		return d, err
 	}
-	if err := s.writeSTL(stl, "buildings"); err != nil {
-		stl.Close()
-		return d, err
-	}
-	if err := stl.Close(); err != nil {
-		return d, err
+	if d.ground != nil {
+		if err := writeGround(dir, c, d); err != nil {
+			return d, err
+		}
 	}
 	// the points where the wind is sampled
 	pts, err := os.Create(filepath.Join(dir, "system", "points"))
@@ -126,7 +195,7 @@ func writeCase(dir string, c *Cases, direction float64) (domain, error) {
 	}
 	b := bufio.NewWriter(pts)
 	b.WriteString("(\n")
-	for _, p := range samplePoints(c, f) {
+	for _, p := range samplePoints(c, f, d.ground) {
 		b.WriteString(v3(p))
 		b.WriteByte('\n')
 	}
@@ -210,20 +279,30 @@ func snappy(c *Cases, d domain) string {
 	if near < 0 {
 		near = 0
 	}
+	// the layer of the heights: a box over a flat ground, the cells near the ground of the grid over a terrain
+	layerGeometry := fmt.Sprintf("layer { type searchableBox; min %s; max %s; }", v3(d.layer[0]), v3(d.layer[1]))
+	layerRegion := fmt.Sprintf("layer { mode inside; levels ((1E15 %d)); }", d.layerLvl)
+	terrain := ""
+	if d.ground != nil {
+		layerGeometry = "gridGround.stl { type triSurfaceMesh; name gridGround; }\n    terrain.stl { type triSurfaceMesh; name terrain; }"
+		layerRegion = fmt.Sprintf("gridGround { mode distance; levels ((%g %d)); }", d.layerDist, d.layerLvl)
+		level := min(1, d.levels)
+		terrain = fmt.Sprintf(" terrain { level (%d %d); patchInfo { type wall; } }", level, level)
+	}
 	return fmt.Sprintf(`castellatedMesh true; snap true; addLayers false;
 geometry
 {
     buildings.stl { type triSurfaceMesh; name buildings; }
     near { type searchableBox; min %s; max %s; }
-    layer { type searchableBox; min %s; max %s; }
+    %s
 }
 castellatedMeshControls
 {
     maxLocalCells %d; maxGlobalCells %d; minRefinementCells 10; nCellsBetweenLevels 3; maxLoadUnbalance 0.1;
     features ( { file "buildings.eMesh"; level %d; } );
-    refinementSurfaces { buildings { level (%d %d); patchInfo { type wall; } } }
+    refinementSurfaces { buildings { level (%d %d); patchInfo { type wall; } }%s }
     resolveFeatureAngle 30;
-    refinementRegions { near { mode inside; levels ((1E15 %d)); } layer { mode inside; levels ((1E15 %d)); } }
+    refinementRegions { near { mode inside; levels ((1E15 %d)); } %s }
     locationInMesh %s;
     allowFreeStandingZoneFaces true;
 }
@@ -236,8 +315,8 @@ meshQualityControls
     nSmoothScale 4; errorReduction 0.75; relaxed { maxNonOrtho 75; }
 }
 mergeTolerance 1e-6;
-`, v3(d.near[0]), v3(d.near[1]), v3(d.layer[0]), v3(d.layer[1]), c.MaxCells, c.MaxCells, d.levels, d.levels, d.levels,
-		near, d.layerLvl, v3(d.inside))
+`, v3(d.near[0]), v3(d.near[1]), layerGeometry, c.MaxCells, c.MaxCells, d.levels, d.levels, d.levels, terrain,
+		near, layerRegion, v3(d.inside))
 }
 
 const controlDict = `application simpleFoam; startFrom latestTime; startTime 0; stopAt endTime; endTime %d; deltaT 1;
@@ -280,9 +359,22 @@ relaxationFactors { equations { U 0.9; ".*" 0.9; } }
 `
 
 // initial is the fields at the start: the profile of the atmospheric boundary layer at the inlet, the walls rough
-// on the ground and smooth on the buildings
+// on the ground (and the terrain) and smooth on the buildings
 func initial(c *Cases) map[string]string {
 	z0 := c.Roughness
+	if c.GroundRoughness > 0 {
+		z0 = c.GroundRoughness
+	}
+	fields := initialFields(z0)
+	if c.Terrain != nil {
+		for name, body := range fields {
+			fields[name] = strings.ReplaceAll(body, " ground {", ` "(ground|terrain)" {`)
+		}
+	}
+	return fields
+}
+
+func initialFields(z0 float64) map[string]string {
 	return map[string]string{
 		"U": `dimensions [0 1 -1 0 0 0 0]; internalField uniform (1 0 0);
 boundaryField

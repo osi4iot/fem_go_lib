@@ -190,7 +190,7 @@ func runCase(ctx context.Context, dir string, c *Cases, direction float64, opt O
 	}
 	info := CaseInfo{Direction: direction, Cells: meshCells(filepath.Join(dir, "log.checkMesh"))}
 	info.Iterations, info.Converged, info.Residual = solverRun(filepath.Join(dir, "log.simpleFoam"))
-	u, v, k, missing, err := readSamples(dir, c, newFrame(c.Grid, direction))
+	u, v, k, missing, err := readSamples(dir, c, newFrame(c.Grid, direction), d.ground)
 	if err != nil {
 		return nil, fmt.Errorf("direction %g°: %w", direction, err)
 	}
@@ -256,7 +256,7 @@ func solverRun(path string) (iterations int, converged bool, residual float64) {
 
 // readSamples reads the wind and k at the points of the grid (the last time of postProcessing/gridSample: grid_k_U.xy,
 // x y z k Ux Uy Uz), the wind turned back to the east and the north; NaN where there is none
-func readSamples(dir string, c *Cases, f frame) (u, v, k [][]float32, missing int, err error) {
+func readSamples(dir string, c *Cases, f frame, gr *ground) (u, v, k [][]float32, missing int, err error) {
 	base := filepath.Join(dir, "postProcessing", "gridSample")
 	entries, err := os.ReadDir(base)
 	if err != nil {
@@ -322,7 +322,7 @@ func readSamples(dir string, c *Cases, f frame) (u, v, k [][]float32, missing in
 		return true
 	}
 	next := 0
-	for j, p := range samplePoints(c, f) {
+	for j, p := range samplePoints(c, f, gr) {
 		h, cell := j/cells, j%cells
 		if next < len(found) && same(p, found[next].p) {
 			e, n := f.back(found[next].w[0], found[next].w[1])

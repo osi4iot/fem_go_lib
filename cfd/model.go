@@ -1,6 +1,6 @@
 // Package cfd calculates the wind around buildings with OpenFOAM (docs/cfd_viento.md of OSI4IOT): a steady RANS case
 // (simpleFoam, k-ω SST, a neutral atmospheric boundary layer at the inlet) for each direction of the wind, with the
-// buildings meshed by snappyHexMesh on a flat ground, and the wind sampled at some heights over a grid. The cases are
+// buildings meshed by snappyHexMesh on a flat ground or a terrain (terrain.go), and the wind sampled at some heights over a grid. The cases are
 // calculated with 1 m/s at 10 m: as RANS scales with the speed, the wind of each time of a forecast is the mix of the
 // two directions next to its own, times its speed, without calculating again.
 //
@@ -16,14 +16,17 @@ import (
 	"math"
 )
 
-// Building is a building as its footprint (a polygon in metres, without holes) and its height above the ground
+// Building is a building as its footprint (a polygon in metres, without holes) and its height above its base: the
+// ground (0) on a flat ground, its elevation (that of the terrain under it, the lowest) over a terrain
 type Building struct {
 	Name      string       `json:"name,omitempty"`
 	Footprint [][2]float64 `json:"footprint"`
 	Height    float64      `json:"height"`
+	Base      float64      `json:"base,omitempty"`
 }
 
-// Surface is a closed surface of triangles in metres, z up from the ground (an object of a 3D scene)
+// Surface is a closed surface of triangles in metres, z up from the ground (an object of a 3D scene); over a terrain,
+// z is an elevation, as that of the terrain
 type Surface struct {
 	Name      string       `json:"name,omitempty"`
 	Points    [][3]float64 `json:"points"`
@@ -44,11 +47,17 @@ type Grid struct {
 type Cases struct {
 	Buildings []Building `json:"buildings,omitempty"`
 	Surfaces  []Surface  `json:"surfaces,omitempty"`
-	Grid      Grid       `json:"grid"`
+	// the elevation of the ground (none: flat)
+	Terrain *Terrain `json:"terrain,omitempty"`
+	Grid    Grid     `json:"grid"`
 	// how many directions, from the north every 360/n degrees (0: 12)
 	Directions int `json:"directions,omitempty"`
 	// the roughness length of the ground around, m (0: 0.3, a suburb)
 	Roughness float64 `json:"roughness,omitempty"`
+	// the roughness length of the ground of the site, between the buildings drawn, m (0: that of the ground around).
+	// The buildings drawn are the roughness there: the ground between them is smoother, as the floor of a wind tunnel
+	// around its model (the AIJ benchmarks)
+	GroundRoughness float64 `json:"groundRoughness,omitempty"`
 	// the heights above the ground where the wind is sampled, m (none: 1.75 and 10)
 	Heights []float64 `json:"heights,omitempty"`
 	// the size of the cells on the buildings, m (0: 1), and the most cells of a case (0: 3 M)
@@ -146,6 +155,9 @@ func (m *Model) Check() error {
 	if c.Directions < 1 || c.Directions > MaxDirections {
 		return fmt.Errorf("from 1 to %d directions", MaxDirections)
 	}
+	if c.GroundRoughness != 0 && !(c.GroundRoughness > 0 && c.GroundRoughness <= 5) {
+		return errors.New("the roughness length of the ground of the site is from 0 to 5 m")
+	}
 	if !(c.Roughness > 0 && c.Roughness <= 5) {
 		return errors.New("the roughness length is from 0 to 5 m")
 	}
@@ -170,6 +182,11 @@ func (m *Model) Check() error {
 	if !finite(g.X0, g.Y0, g.Dx) || !(g.Dx > 0) || g.Nx < 1 || g.Ny < 1 || g.Nx*g.Ny > MaxGridCells {
 		return fmt.Errorf("the grid has from 1 to %d cells of a positive size", MaxGridCells)
 	}
+	if c.Terrain != nil {
+		if err := c.Terrain.check(); err != nil {
+			return err
+		}
+	}
 	if len(c.Buildings)+len(c.Surfaces) == 0 {
 		return errors.New("there are no buildings")
 	}
@@ -184,6 +201,9 @@ func (m *Model) Check() error {
 			if !finite(p[0], p[1]) {
 				return fmt.Errorf("the building %d has a point that is not a number", k+1)
 			}
+		}
+		if b.Base != 0 && (c.Terrain == nil || !finite(b.Base) || math.Abs(b.Base) > 10_000) {
+			return fmt.Errorf("the building %d has a base: an elevation from −10 000 to 10 000 m, over a terrain", k+1)
 		}
 		if math.Abs(polygonArea(b.Footprint)) < 1e-6 {
 			return fmt.Errorf("the footprint of the building %d has no area", k+1)

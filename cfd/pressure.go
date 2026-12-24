@@ -153,10 +153,22 @@ func pressureOffset(c *Cases) float64 { return 0.75 * c.CellSize }
 // facetSamplePoints is where OpenFOAM samples the pressures in a case: outside each point, and the reference last
 func facetSamplePoints(c *Cases, f frame, d domain, points []PressurePoint) []vec {
 	off := pressureOffset(c)
+	// over a terrain the points are from the bases of their buildings
+	var bases []float64
+	if c.Terrain != nil {
+		datum := c.datum()
+		for _, b := range pressureBuildings(c) {
+			bases = append(bases, b.Base-datum)
+		}
+	}
 	out := make([]vec, 0, len(points)+1)
 	for _, p := range points {
 		x, y := f.to(p.X+off*p.Normal[0], p.Y+off*p.Normal[1])
-		out = append(out, vec{x, y, p.Z + off*p.Normal[2]})
+		z := p.Z + off*p.Normal[2]
+		if bases != nil {
+			z += bases[p.Building]
+		}
+		out = append(out, vec{x, y, z})
 	}
 	// far upstream, in the middle, at 10 m
 	return append(out, vec{d.min[0] + 2*d.h0, (d.min[1] + d.max[1]) / 2, RefHeight})

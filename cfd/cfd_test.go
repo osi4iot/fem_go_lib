@@ -443,8 +443,9 @@ func TestPressures(t *testing.T) {
 	}
 }
 
-// TestOpenFOAM calculates a cube with OpenFOAM in docker: CFD_DOCKER=1 go test ./cfd -run OpenFOAM
-func TestOpenFOAM(t *testing.T) {
+// dockerFoam runs the tools of OpenFOAM in docker (CFD_IMAGE, opencfd/openfoam-run:2606 by default), each container
+// with one CPU and at most CFD_MEMORY (2g); it skips the test without CFD_DOCKER
+func dockerFoam(t *testing.T) func(ctx context.Context, dir string, log io.Writer, tool string, args ...string) error {
 	if os.Getenv("CFD_DOCKER") == "" {
 		t.Skip("CFD_DOCKER=1 runs OpenFOAM in docker (opencfd/openfoam-run:2606)")
 	}
@@ -453,17 +454,21 @@ func TestOpenFOAM(t *testing.T) {
 		image = "opencfd/openfoam-run:2606"
 	}
 	uid := fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid())
-	// each of the two containers, at most CFD_MEMORY (2g)
 	mem := os.Getenv("CFD_MEMORY")
 	if mem == "" {
 		mem = "2g"
 	}
-	docker := func(ctx context.Context, dir string, log io.Writer, tool string, args ...string) error {
+	return func(ctx context.Context, dir string, log io.Writer, tool string, args ...string) error {
 		cmd := exec.CommandContext(ctx, "docker", append([]string{"run", "--rm", "--cpus=1", "--memory=" + mem, "--memory-swap=" + mem, "-u", uid, "-v", dir + ":" + dir, "-w", dir,
 			"--entrypoint", "openfoam", image, tool}, args...)...)
 		cmd.Stdout, cmd.Stderr = log, log
 		return cmd.Run()
 	}
+}
+
+// TestOpenFOAM calculates a cube with OpenFOAM in docker: CFD_DOCKER=1 go test ./cfd -run OpenFOAM
+func TestOpenFOAM(t *testing.T) {
+	docker := dockerFoam(t)
 	// a cube of 20 m, the grid of 5 m around it
 	m := &Model{
 		Cases: Cases{
