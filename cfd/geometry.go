@@ -159,6 +159,10 @@ func buildingsIn(c *Cases, f frame) *solid {
 		}
 		top, bottom := base+b.Height, base-below
 		s.tall = math.Max(s.tall, b.Height)
+		if b.sloped() {
+			slopedBuilding(s, &b, p, f, base+b.eaves(), bottom, math.Max(2*c.CellSize, 1))
+			continue
+		}
 		for k := range q {
 			l := (k + 1) % len(q)
 			s.add(at(k, bottom), at(l, bottom), at(l, top))
@@ -183,6 +187,48 @@ func buildingsIn(c *Cases, f frame) *solid {
 		}
 	}
 	return s
+}
+
+// slopedBuilding adds a building with a roof that is not flat: the triangles of its footprint cut in pieces about
+// spacing long, each point raised to the eaves and the roof over them, and the walls in as many pieces up to the roof
+func slopedBuilding(s *solid, b *Building, p [][2]float64, f frame, eaves, bottom, spacing float64) {
+	rs := newRoofShape(b.Roof, p)
+	tris := earClip(p)
+	n := roofDivisions(p, tris, spacing)
+	at := func(x, y, z float64) vec {
+		cx, cy := f.to(x, y)
+		return vec{cx, cy, z}
+	}
+	for _, t := range tris {
+		a, b2, c := p[t[0]], p[t[1]], p[t[2]]
+		pt := func(i, j int) vec {
+			fi, fj := float64(i)/float64(n), float64(j)/float64(n)
+			x, y := a[0]+fi*(b2[0]-a[0])+fj*(c[0]-a[0]), a[1]+fi*(b2[1]-a[1])+fj*(c[1]-a[1])
+			return at(x, y, eaves+rs.at(x, y))
+		}
+		for i := range n {
+			for j := 0; i+j < n; j++ {
+				s.add(pt(i, j), pt(i+1, j), pt(i, j+1))
+				if i+j < n-1 {
+					s.add(pt(i+1, j), pt(i+1, j+1), pt(i, j+1))
+				}
+			}
+		}
+	}
+	for k := range p {
+		a, e := p[k], p[(k+1)%len(p)]
+		for m := range n {
+			t0, t1 := float64(m)/float64(n), float64(m+1)/float64(n)
+			x0, y0 := a[0]+t0*(e[0]-a[0]), a[1]+t0*(e[1]-a[1])
+			x1, y1 := a[0]+t1*(e[0]-a[0]), a[1]+t1*(e[1]-a[1])
+			s.add(at(x0, y0, bottom), at(x1, y1, bottom), at(x1, y1, eaves+rs.at(x1, y1)))
+			s.add(at(x0, y0, bottom), at(x1, y1, eaves+rs.at(x1, y1)), at(x0, y0, eaves+rs.at(x0, y0)))
+		}
+	}
+	// the bottom, its sides cut in the same points (they are on its edges)
+	for _, t := range tris {
+		s.add(at(p[t[0]][0], p[t[0]][1], bottom), at(p[t[2]][0], p[t[2]][1], bottom), at(p[t[1]][0], p[t[1]][1], bottom))
+	}
 }
 
 // writeSTL writes the triangles as an ASCII STL of one solid

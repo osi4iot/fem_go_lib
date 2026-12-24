@@ -23,6 +23,8 @@ type Building struct {
 	Footprint [][2]float64 `json:"footprint"`
 	Height    float64      `json:"height"`
 	Base      float64      `json:"base,omitempty"`
+	// the roof (none: flat at Height); its height is part of Height (roof.go)
+	Roof *Roof `json:"roof,omitempty"`
 }
 
 // Surface is a closed surface of triangles in metres, z up from the ground (an object of a 3D scene); over a terrain,
@@ -205,6 +207,11 @@ func (m *Model) Check() error {
 		if b.Base != 0 && (c.Terrain == nil || !finite(b.Base) || math.Abs(b.Base) > 10_000) {
 			return fmt.Errorf("the building %d has a base: an elevation from −10 000 to 10 000 m, over a terrain", k+1)
 		}
+		if b.Roof != nil {
+			if err := b.Roof.check(b.Height); err != nil {
+				return fmt.Errorf("the building %d: %w", k+1, err)
+			}
+		}
 		if math.Abs(polygonArea(b.Footprint)) < 1e-6 {
 			return fmt.Errorf("the footprint of the building %d has no area", k+1)
 		}
@@ -240,8 +247,11 @@ func (m *Model) Check() error {
 			for _, b := range c.Buildings {
 				found = found || b.Name == name
 			}
+			for _, s := range c.Surfaces {
+				found = found || (name != "" && s.Name == name)
+			}
 			if !found {
-				return fmt.Errorf("the pressures are asked on %q, which is not one of the buildings", name)
+				return fmt.Errorf("the pressures are asked on %q, which is not one of the buildings nor of the surfaces", name)
 			}
 		}
 		if p.Spacing != 0 && !(p.Spacing >= 0.1 && p.Spacing <= 50) {

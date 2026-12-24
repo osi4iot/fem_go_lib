@@ -15,8 +15,9 @@ import (
 	"strings"
 )
 
-// The pressures on the walls and roofs of some buildings (Cases.Pressures; docs/cfd_viento.md §13): each wall (a side
-// of the footprint) and each roof is covered by points about Spacing apart, each with the area it stands for and the
+// The pressures on the walls and roofs of some buildings (Cases.Pressures; docs/cfd_viento.md §13), flat or not
+// (roof.go), or on the surfaces of the scenes with their names (§16): each wall (a side of the footprint), each roof
+// and each triangle of a surface is covered by points about Spacing apart, each with the area it stands for and the
 // outward normal. OpenFOAM samples the pressure a little outside each point (0.75 of a cell on the buildings), and at a
 // point far upstream at 10 m, the reference: the case keeps Cp = (p − p_ref) / (½ U10²), with U10 = 1 m/s, of each
 // point (NaN where there was none). A case file keeps the points too (as float32 from the grid's corner), so that
@@ -24,7 +25,7 @@ import (
 
 // PressurePoint is a point of a wall or a roof: on its surface, in the metres of the buildings; the outward normal, the
 // area it stands for, the building (its index in the names) and the facet (the side k of the footprint, from its point
-// k, or the roof: the number of sides)
+// k, or the roof: the number of sides; the triangle of a surface). Z is from the base of the building or surface
 type PressurePoint struct {
 	X, Y, Z  float64
 	Normal   [3]float64
@@ -48,36 +49,77 @@ type pressureHead struct {
 // the floats of a point in a case file: x, y, z from the grid's corner, the normal, the area, the building and the facet
 const pointFloats = 9
 
+// pressureTarget is a building of the pressures, or the surfaces of the scenes with that name, and the elevation of
+// its base (that of the building; the lowest point of the surfaces), from which its points are
+type pressureTarget struct {
+	name     string
+	b        *Building
+	surfaces []Surface
+	base     float64
+}
+
+// pressureTargets is the buildings and surfaces of the pressures, in the order of their names
+func pressureTargets(c *Cases) []pressureTarget {
+	var out []pressureTarget
+	for _, name := range c.Pressures.Buildings {
+		t := pressureTarget{name: name}
+		for k := range c.Buildings {
+			if c.Buildings[k].Name == name {
+				t.b, t.base = &c.Buildings[k], c.Buildings[k].Base
+				break
+			}
+		}
+		if t.b == nil {
+			t.base = math.Inf(1)
+			for _, m := range c.Surfaces {
+				if m.Name == name {
+					t.surfaces = append(t.surfaces, m)
+					for _, q := range m.Points {
+						t.base = math.Min(t.base, q[2])
+					}
+				}
+			}
+			if len(t.surfaces) == 0 {
+				continue
+			}
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+func triangleArea(a, b, c [3]float64) float64 {
+	n := vec(b).sub(vec(a)).cross(vec(c).sub(vec(a)))
+	return math.Sqrt(n[0]*n[0]+n[1]*n[1]+n[2]*n[2]) / 2
+}
+
 // pressureSpacing is the distance between the points of the pressures
-func pressureSpacing(c *Cases, buildings []Building) float64 {
+func pressureSpacing(c *Cases, targets []pressureTarget) float64 {
 	s := c.Pressures.Spacing
 	if s == 0 {
 		s = 2 * c.CellSize
 	}
 	area := 0.0
-	for _, b := range buildings {
-		p := footprint(b.Footprint)
-		for k := range p {
-			q := p[(k+1)%len(p)]
-			area += math.Hypot(q[0]-p[k][0], q[1]-p[k][1]) * b.Height
+	for _, t := range targets {
+		if t.b != nil {
+			p := footprint(t.b.Footprint)
+			for k := range p {
+				q := p[(k+1)%len(p)]
+				area += math.Hypot(q[0]-p[k][0], q[1]-p[k][1]) * t.b.Height
+			}
+			roof := 1.0
+			if t.b.sloped() {
+				roof = 1.5
+			}
+			area += roof * polygonArea(p)
 		}
-		area += polygonArea(p)
-	}
-	return math.Max(s, math.Sqrt(area/MaxPressurePoints))
-}
-
-// pressureBuildings is the buildings of the pressures, in the order of their names
-func pressureBuildings(c *Cases) []Building {
-	var out []Building
-	for _, name := range c.Pressures.Buildings {
-		for _, b := range c.Buildings {
-			if b.Name == name {
-				out = append(out, b)
-				break
+		for _, m := range t.surfaces {
+			for _, tr := range m.Triangles {
+				area += triangleArea(m.Points[tr[0]], m.Points[tr[1]], m.Points[tr[2]])
 			}
 		}
 	}
-	return out
+	return math.Max(s, math.Sqrt(area/MaxPressurePoints))
 }
 
 func insidePolygon(p [][2]float64, x, y float64) bool {
@@ -90,62 +132,148 @@ func insidePolygon(p [][2]float64, x, y float64) bool {
 	return in
 }
 
-// pressurePoints is the points of the walls and roofs of the buildings of the pressures, and their spacing
+// pressurePoints is the points of the walls and roofs of the buildings of the pressures, and of the triangles of their
+// surfaces, and their spacing
 func pressurePoints(c *Cases) ([]PressurePoint, float64) {
 	if c.Pressures == nil {
 		return nil, 0
 	}
-	buildings := pressureBuildings(c)
-	s := pressureSpacing(c, buildings)
+	targets := pressureTargets(c)
+	s := pressureSpacing(c, targets)
 	var out []PressurePoint
-	for bk, b := range buildings {
-		p := footprint(b.Footprint)
-		// the walls: counter-clockwise, the outside on the right
-		for k := range p {
-			q := p[(k+1)%len(p)]
-			dx, dy := q[0]-p[k][0], q[1]-p[k][1]
-			length := math.Hypot(dx, dy)
-			if length < 1e-6 {
-				continue
-			}
-			nu, nv := max(1, int(math.Round(length/s))), max(1, int(math.Round(b.Height/s)))
-			area := length * b.Height / float64(nu*nv)
-			for i := range nu {
-				t := (float64(i) + 0.5) / float64(nu)
-				for j := range nv {
-					out = append(out, PressurePoint{X: p[k][0] + t*dx, Y: p[k][1] + t*dy, Z: (float64(j) + 0.5) / float64(nv) * b.Height,
-						Normal: [3]float64{dy / length, -dx / length, 0}, Area: area, Building: bk, Facet: k})
-				}
-			}
-		}
-		// the roof: a grid inside the footprint, its areas scaled to that of the roof
-		lo, hi := [2]float64{math.Inf(1), math.Inf(1)}, [2]float64{math.Inf(-1), math.Inf(-1)}
-		for _, x := range p {
-			lo = [2]float64{math.Min(lo[0], x[0]), math.Min(lo[1], x[1])}
-			hi = [2]float64{math.Max(hi[0], x[0]), math.Max(hi[1], x[1])}
-		}
-		first := len(out)
-		for x := lo[0] + s/2; x < hi[0]; x += s {
-			for y := lo[1] + s/2; y < hi[1]; y += s {
-				if insidePolygon(p, x, y) {
-					out = append(out, PressurePoint{X: x, Y: y, Z: b.Height, Normal: [3]float64{0, 0, 1}, Building: bk, Facet: len(p)})
-				}
-			}
-		}
-		if len(out) == first {
-			cx, cy := 0.0, 0.0
-			for _, x := range p {
-				cx, cy = cx+x[0]/float64(len(p)), cy+x[1]/float64(len(p))
-			}
-			out = append(out, PressurePoint{X: cx, Y: cy, Z: b.Height, Normal: [3]float64{0, 0, 1}, Building: bk, Facet: len(p)})
-		}
-		roof := polygonArea(p) / float64(len(out)-first)
-		for k := first; k < len(out); k++ {
-			out[k].Area = roof
+	for bk, t := range targets {
+		if t.b != nil {
+			out = buildingPoints(out, t.b, bk, s)
+		} else {
+			out = surfacePoints(out, t, bk, s)
 		}
 	}
 	return out, s
 }
+
+// buildingPoints adds the points of the walls and the roof of a building
+func buildingPoints(out []PressurePoint, b *Building, bk int, s float64) []PressurePoint {
+	p := footprint(b.Footprint)
+	eaves := b.eaves()
+	var rs *roofShape
+	if b.sloped() {
+		rs = newRoofShape(b.Roof, p)
+	}
+	roofAt := func(x, y float64) float64 {
+		if rs == nil {
+			return 0
+		}
+		return rs.at(x, y)
+	}
+	// the walls: counter-clockwise, the outside on the right; each column up to the roof over it
+	for k := range p {
+		q := p[(k+1)%len(p)]
+		dx, dy := q[0]-p[k][0], q[1]-p[k][1]
+		length := math.Hypot(dx, dy)
+		if length < 1e-6 {
+			continue
+		}
+		nu := max(1, int(math.Round(length/s)))
+		for i := range nu {
+			t := (float64(i) + 0.5) / float64(nu)
+			x, y := p[k][0]+t*dx, p[k][1]+t*dy
+			top := eaves + roofAt(x, y)
+			nv := max(1, int(math.Round(top/s)))
+			area := length / float64(nu) * top / float64(nv)
+			for j := range nv {
+				out = append(out, PressurePoint{X: x, Y: y, Z: (float64(j) + 0.5) / float64(nv) * top,
+					Normal: [3]float64{dy / length, -dx / length, 0}, Area: area, Building: bk, Facet: k})
+			}
+		}
+	}
+	// the roof: a grid inside the footprint, its areas scaled to that of the roof (over its slope)
+	lo, hi := [2]float64{math.Inf(1), math.Inf(1)}, [2]float64{math.Inf(-1), math.Inf(-1)}
+	for _, x := range p {
+		lo = [2]float64{math.Min(lo[0], x[0]), math.Min(lo[1], x[1])}
+		hi = [2]float64{math.Max(hi[0], x[0]), math.Max(hi[1], x[1])}
+	}
+	first := len(out)
+	up := [3]float64{0, 0, 1}
+	point := func(x, y float64) PressurePoint {
+		n := up
+		if rs != nil {
+			n = rs.normal(x, y, s/4)
+		}
+		return PressurePoint{X: x, Y: y, Z: eaves + roofAt(x, y), Normal: n, Building: bk, Facet: len(p)}
+	}
+	for x := lo[0] + s/2; x < hi[0]; x += s {
+		for y := lo[1] + s/2; y < hi[1]; y += s {
+			if insidePolygon(p, x, y) {
+				out = append(out, point(x, y))
+			}
+		}
+	}
+	if len(out) == first {
+		cx, cy := 0.0, 0.0
+		for _, x := range p {
+			cx, cy = cx+x[0]/float64(len(p)), cy+x[1]/float64(len(p))
+		}
+		out = append(out, point(cx, cy))
+	}
+	plan := polygonArea(p) / float64(len(out)-first)
+	for k := first; k < len(out); k++ {
+		out[k].Area = plan / out[k].Normal[2]
+	}
+	return out
+}
+
+// surfacePoints adds the points of the surfaces of a name: each triangle cut in pieces about s long, a point at the
+// centre of each with the normal of the triangle, outwards (the surfaces are turned if they enclose a negative volume)
+func surfacePoints(out []PressurePoint, t pressureTarget, bk int, s float64) []PressurePoint {
+	volume := 0.0
+	for _, m := range t.surfaces {
+		for _, tr := range m.Triangles {
+			a, b, c := m.Points[tr[0]], m.Points[tr[1]], m.Points[tr[2]]
+			volume += a[0]*(b[1]*c[2]-b[2]*c[1]) - a[1]*(b[0]*c[2]-b[2]*c[0]) + a[2]*(b[0]*c[1]-b[1]*c[0])
+		}
+	}
+	sign := 1.0
+	if volume < 0 {
+		sign = -1
+	}
+	facet := 0
+	for _, m := range t.surfaces {
+		for _, tr := range m.Triangles {
+			a, b, c := vec(m.Points[tr[0]]), vec(m.Points[tr[1]]), vec(m.Points[tr[2]])
+			nrm := b.sub(a).cross(c.sub(a))
+			l := math.Sqrt(nrm[0]*nrm[0] + nrm[1]*nrm[1] + nrm[2]*nrm[2])
+			if l < 1e-12 {
+				facet++
+				continue
+			}
+			normal := [3]float64{sign * nrm[0] / l, sign * nrm[1] / l, sign * nrm[2] / l}
+			longest := math.Max(math.Sqrt(sqv(b.sub(a))), math.Max(math.Sqrt(sqv(c.sub(b))), math.Sqrt(sqv(a.sub(c)))))
+			n := min(64, max(1, int(math.Ceil(longest/s))))
+			area := l / 2 / float64(n*n)
+			// the centres of the n² pieces: up and down triangles of the subdivision
+			for i := range n {
+				for j := 0; i+j < n; j++ {
+					for _, up := range []bool{true, false} {
+						var fi, fj float64
+						if up {
+							fi, fj = (float64(i)+1.0/3)/float64(n), (float64(j)+1.0/3)/float64(n)
+						} else if i+j < n-1 {
+							fi, fj = (float64(i)+2.0/3)/float64(n), (float64(j)+2.0/3)/float64(n)
+						} else {
+							continue
+						}
+						x := vec{a[0] + fi*(b[0]-a[0]) + fj*(c[0]-a[0]), a[1] + fi*(b[1]-a[1]) + fj*(c[1]-a[1]), a[2] + fi*(b[2]-a[2]) + fj*(c[2]-a[2])}
+						out = append(out, PressurePoint{X: x[0], Y: x[1], Z: x[2] - t.base, Normal: normal, Area: area, Building: bk, Facet: facet})
+					}
+				}
+			}
+			facet++
+		}
+	}
+	return out
+}
+
+func sqv(a vec) float64 { return a[0]*a[0] + a[1]*a[1] + a[2]*a[2] }
 
 // pressureOffset is how far outside the surface the pressure of a point is sampled
 func pressureOffset(c *Cases) float64 { return 0.75 * c.CellSize }
@@ -153,21 +281,16 @@ func pressureOffset(c *Cases) float64 { return 0.75 * c.CellSize }
 // facetSamplePoints is where OpenFOAM samples the pressures in a case: outside each point, and the reference last
 func facetSamplePoints(c *Cases, f frame, d domain, points []PressurePoint) []vec {
 	off := pressureOffset(c)
-	// over a terrain the points are from the bases of their buildings
+	// the points are from the bases of their buildings or surfaces (0 for a building on a flat ground)
 	var bases []float64
-	if c.Terrain != nil {
-		datum := c.datum()
-		for _, b := range pressureBuildings(c) {
-			bases = append(bases, b.Base-datum)
-		}
+	datum := c.datum()
+	for _, t := range pressureTargets(c) {
+		bases = append(bases, t.base-datum)
 	}
 	out := make([]vec, 0, len(points)+1)
 	for _, p := range points {
 		x, y := f.to(p.X+off*p.Normal[0], p.Y+off*p.Normal[1])
-		z := p.Z + off*p.Normal[2]
-		if bases != nil {
-			z += bases[p.Building]
-		}
+		z := p.Z + off*p.Normal[2] + bases[p.Building]
 		out = append(out, vec{x, y, z})
 	}
 	// far upstream, in the middle, at 10 m
