@@ -444,7 +444,7 @@ func TestPressures(t *testing.T) {
 }
 
 // dockerFoam runs the tools of OpenFOAM in docker (CFD_IMAGE, opencfd/openfoam-run:2606 by default), each container
-// with one CPU and at most CFD_MEMORY (2g); it skips the test without CFD_DOCKER
+// with CFD_CPUS (1) and at most CFD_MEMORY (2g); it skips the test without CFD_DOCKER
 func dockerFoam(t *testing.T) func(ctx context.Context, dir string, log io.Writer, tool string, args ...string) error {
 	if os.Getenv("CFD_DOCKER") == "" {
 		t.Skip("CFD_DOCKER=1 runs OpenFOAM in docker (opencfd/openfoam-run:2606)")
@@ -458,8 +458,12 @@ func dockerFoam(t *testing.T) func(ctx context.Context, dir string, log io.Write
 	if mem == "" {
 		mem = "2g"
 	}
+	cpus := os.Getenv("CFD_CPUS")
+	if cpus == "" {
+		cpus = "1"
+	}
 	return func(ctx context.Context, dir string, log io.Writer, tool string, args ...string) error {
-		cmd := exec.CommandContext(ctx, "docker", append([]string{"run", "--rm", "--cpus=1", "--memory=" + mem, "--memory-swap=" + mem, "-u", uid, "-v", dir + ":" + dir, "-w", dir,
+		cmd := exec.CommandContext(ctx, "docker", append([]string{"run", "--rm", "--cpus=" + cpus, "--shm-size=1g", "-e", "HOME=/tmp", "--memory=" + mem, "--memory-swap=" + mem, "-u", uid, "-v", dir + ":" + dir, "-w", dir,
 			"--entrypoint", "openfoam", image, tool}, args...)...)
 		cmd.Stdout, cmd.Stderr = log, log
 		return cmd.Run()

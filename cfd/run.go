@@ -27,7 +27,7 @@ type Options struct {
 	// runs a tool of OpenFOAM in the folder of a case, its output in log (nil: `openfoam <tool> <args>`, the wrapper of
 	// the images of OpenCFD, which sets its environment)
 	Command func(ctx context.Context, dir string, log io.Writer, tool string, args ...string) error
-	// how many cases at a time (0: the CPUs)
+	// how many cases at a time, or the processes of a transient one, which go one after the other (0: the CPUs)
 	Threads int
 	Log     io.Writer
 	// where the folders of the cases are made (none: a temporary folder); they are removed when done, unless Keep
@@ -41,10 +41,11 @@ type Options struct {
 
 // CaseInfo is how the case of a direction went
 type CaseInfo struct {
-	Direction  float64 `json:"direction"`
-	Cells      int     `json:"cells"`
-	Iterations int     `json:"iterations"`
-	Converged  bool    `json:"converged"`
+	Direction float64 `json:"direction"`
+	Cells     int     `json:"cells"`
+	// of a transient case, its steps and whether it calculated all of them
+	Iterations int  `json:"iterations"`
+	Converged  bool `json:"converged"`
 	// the initial residual of p at the last iteration
 	Residual float64 `json:"residual"`
 	Seconds  float64 `json:"seconds"`
@@ -172,8 +173,25 @@ func runCase(ctx context.Context, dir string, c *Cases, direction float64, opt O
 	if command == nil {
 		command = openfoam
 	}
+	var plan lesPlan
 	steps := [][]string{{"blockMesh"}, {"surfaceFeatureExtract"}, {"snappyHexMesh", "-overwrite"}, {"checkMesh", "-constant"}, {"simpleFoam"}}
+	processes := max(1, opt.Threads)
+	if c.les() {
+		s := buildingsIn(c, newFrame(c.Grid, direction))
+		plan = newLESPlan(c, d, s)
+		if err := writeLES(dir, c, d, s, processes); err != nil {
+			return nil, err
+		}
+		steps = append(steps[:len(steps)-1], lesSteps(processes)...)
+		log.printf("direction %g°: transient, %d steps of %.2f s, the average from the step %d, %d processes", direction, plan.end, plan.dt, plan.start, processes)
+	}
 	for _, step := range steps {
+		if c.les() && step[0] == "setExprFields" {
+			// snappyHexMesh stops refining at the most cells, without telling: a transient case with coarse cells is not worth its hours
+			if n := meshCells(filepath.Join(dir, "log.checkMesh")); n > c.MaxCells*95/100 {
+				return nil, fmt.Errorf("direction %g°: the mesh reaches the most cells (%d of %d): raise maxCells, or cellSize", direction, n, c.MaxCells)
+			}
+		}
 		name := filepath.Join(dir, "log."+step[0])
 		f, err := os.Create(name)
 		if err != nil {
@@ -190,6 +208,16 @@ func runCase(ctx context.Context, dir string, c *Cases, direction float64, opt O
 	}
 	info := CaseInfo{Direction: direction, Cells: meshCells(filepath.Join(dir, "log.checkMesh"))}
 	info.Iterations, info.Converged, info.Residual = solverRun(filepath.Join(dir, "log.simpleFoam"))
+	if c.les() {
+		solver := "log.pimpleFoam"
+		if processes > 1 {
+			solver = "log.mpirun"
+		}
+		info.Iterations, info.Converged, info.Residual = lesRun(filepath.Join(dir, solver), plan)
+		if !info.Converged {
+			return nil, fmt.Errorf("direction %g°: the transient case stopped at the step %d of %d", direction, info.Iterations, plan.end)
+		}
+	}
 	u, v, k, missing, err := readSamples(dir, c, newFrame(c.Grid, direction), d.ground)
 	if err != nil {
 		return nil, fmt.Errorf("direction %g°: %w", direction, err)
@@ -255,7 +283,8 @@ func solverRun(path string) (iterations int, converged bool, residual float64) {
 }
 
 // readSamples reads the wind and k at the points of the grid (the last time of postProcessing/gridSample: grid_k_U.xy,
-// x y z k Ux Uy Uz), the wind turned back to the east and the north; NaN where there is none
+// x y z k Ux Uy Uz; of a transient case grid_UMean_UPrime2Mean.xy, x y z, the mean wind and xx xy xz yy yz zz of its
+// fluctuation, whose k is half their trace), the wind turned back to the east and the north; NaN where there is none
 func readSamples(dir string, c *Cases, f frame, gr *ground) (u, v, k [][]float32, missing int, err error) {
 	base := filepath.Join(dir, "postProcessing", "gridSample")
 	entries, err := os.ReadDir(base)
@@ -272,7 +301,11 @@ func readSamples(dir string, c *Cases, f frame, gr *ground) (u, v, k [][]float32
 		return nil, nil, nil, 0, errors.New("simpleFoam wrote no samples")
 	}
 	sort.Float64s(times)
-	last := filepath.Join(base, strconv.FormatFloat(times[len(times)-1], 'f', -1, 64), "grid_k_U.xy")
+	name, columns := "grid_k_U.xy", 7
+	if c.les() {
+		name, columns = "grid_UMean_UPrime2Mean.xy", 12
+	}
+	last := filepath.Join(base, strconv.FormatFloat(times[len(times)-1], 'f', -1, 64), name)
 	file, err := os.Open(last)
 	if err != nil {
 		return nil, nil, nil, 0, errors.New("simpleFoam wrote no samples of k and U")
@@ -288,18 +321,20 @@ func readSamples(dir string, c *Cases, f frame, gr *ground) (u, v, k [][]float32
 	s.Buffer(make([]byte, 1<<16), 1<<20)
 	for s.Scan() {
 		fields := strings.Fields(s.Text())
-		if len(fields) < 7 || strings.HasPrefix(fields[0], "#") {
+		if len(fields) < columns || strings.HasPrefix(fields[0], "#") {
 			continue
 		}
-		var x [7]float64
+		var x [12]float64
 		ok := true
-		for j := range 7 {
+		for j := range columns {
 			if x[j], err = strconv.ParseFloat(fields[j], 64); err != nil {
 				ok = false
 				break
 			}
 		}
-		if ok {
+		if ok && c.les() {
+			found = append(found, sample{[3]float64{x[0], x[1], x[2]}, [3]float64{x[3], x[4], x[5]}, (x[6] + x[9] + x[11]) / 2})
+		} else if ok {
 			found = append(found, sample{[3]float64{x[0], x[1], x[2]}, [3]float64{x[4], x[5], x[6]}, x[3]})
 		}
 	}
@@ -328,6 +363,10 @@ func readSamples(dir string, c *Cases, f frame, gr *ground) (u, v, k [][]float32
 			e, n := f.back(found[next].w[0], found[next].w[1])
 			u[h][cell], v[h][cell], k[h][cell] = float32(e), float32(n), float32(found[next].k)
 			next++
+			// a case in parallel gives twice the points between two processes
+			for next < len(found) && same(p, found[next].p) {
+				next++
+			}
 			continue
 		}
 		u[h][cell], v[h][cell], k[h][cell] = nan, nan, nan
@@ -390,7 +429,13 @@ func Run(ctx context.Context, m *Model, opt Options) (*Result, error) {
 		done := len(directions) - len(todo)
 		jobs := make(chan int)
 		var wg sync.WaitGroup
-		for range min(threads, len(todo)) {
+		// the transient cases go one at a time, each with all the processes
+		atATime := threads
+		opt.Threads = threads
+		if c.les() {
+			atATime = 1
+		}
+		for range min(atATime, len(todo)) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()

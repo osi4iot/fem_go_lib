@@ -105,6 +105,9 @@ func newDomain(c *Cases, f frame, s *solid) domain {
 	}
 	d.layer = [2]vec{{glo[0], glo[1], 0}, {ghi[0], ghi[1], c.Heights[0] + 2*want}}
 	d.layerDist = c.Heights[0] + 2*want
+	if c.les() {
+		lesDomain(&d, s)
+	}
 	d.inside = vec{d.min[0] + 0.37*d.h0, d.min[1] + 0.41*d.h0, d.max[2] - 0.43*d.h0}
 	return d
 }

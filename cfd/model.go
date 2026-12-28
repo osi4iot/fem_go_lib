@@ -67,6 +67,8 @@ type Cases struct {
 	MaxCells int     `json:"maxCells,omitempty"`
 	// the most iterations of simpleFoam (0: 1500)
 	Iterations int `json:"iterations,omitempty"`
+	// how they are calculated: steady (none), or transient and averaged in time (MethodLES)
+	Method string `json:"method,omitempty"`
 	// the buildings whose walls and roofs are sampled for their pressures (pressure.go)
 	Pressures *Pressures `json:"pressures,omitempty"`
 }
@@ -179,6 +181,9 @@ func (m *Model) Check() error {
 	}
 	if c.Iterations < 10 || c.Iterations > 20_000 {
 		return errors.New("from 10 to 20 000 iterations")
+	}
+	if err := c.checkMethod(); err != nil {
+		return err
 	}
 	g := c.Grid
 	if !finite(g.X0, g.Y0, g.Dx) || !(g.Dx > 0) || g.Nx < 1 || g.Ny < 1 || g.Nx*g.Ny > MaxGridCells {

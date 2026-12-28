@@ -103,7 +103,7 @@ func aijRun(t *testing.T, name string, c *Cases, direction float64) *caseData {
 	if work == "" {
 		work = t.TempDir()
 	}
-	cd, err := runCase(context.Background(), filepath.Join(work, name), c, direction, Options{Command: docker, Threads: 1},
+	cd, err := runCase(context.Background(), filepath.Join(work, name), c, direction, Options{Command: docker, Threads: aijProcesses()},
 		&logf{w: testLog{t}})
 	if err != nil {
 		t.Fatal(err)
@@ -170,6 +170,14 @@ func aijIterations() int {
 		return n
 	}
 	return 2000
+}
+
+// CFD_CPUS: the processes of a transient case (CFD_AIJ_METHOD=les)
+func aijProcesses() int {
+	if n, err := strconv.Atoi(os.Getenv("CFD_CPUS")); err == nil && n > 0 {
+		return n
+	}
+	return 1
 }
 
 func aijCells() int {
@@ -261,7 +269,7 @@ func TestAIJCaseC(t *testing.T) {
 				}
 			}
 			c := &Cases{Buildings: buildings, Grid: Grid{X0: -32.5, Y0: -32.5, Dx: 1.25, Nx: 53, Ny: 53},
-				Heights: []float64{2}, Roughness: 0.08, GroundRoughness: aijGround(), CellSize: aijCellSize(1), MaxCells: aijCells(), Iterations: aijIterations()}
+				Heights: []float64{2}, Roughness: 0.08, GroundRoughness: aijGround(), CellSize: aijCellSize(1), MaxCells: aijCells(), Iterations: aijIterations(), Method: os.Getenv("CFD_AIJ_METHOD")}
 			name := "aij_C_" + cb + "_" + wd
 			cd := aijRun(t, name, c, 270+aijNumber(t, wd))
 			ud := inletSpeed(c, D)
