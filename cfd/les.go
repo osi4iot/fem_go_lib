@@ -32,6 +32,8 @@ func (c *Cases) les() bool { return c.Method == MethodLES }
 // checkMethod checks how the cases are calculated
 func (c *Cases) checkMethod() error {
 	switch {
+	case c.Method == "" && len(c.InletTurbulence) > 0:
+		return fmt.Errorf("the turbulence of the inlet (inletTurbulence) is of the transient cases (method %q)", MethodLES)
 	case c.Method == "":
 		return nil
 	case c.Method != MethodLES:
@@ -40,8 +42,27 @@ func (c *Cases) checkMethod() error {
 		return errors.New("the transient cases (les) are on a flat ground, without a terrain")
 	case c.Pressures != nil:
 		return errors.New("the transient cases (les) do not give the pressures yet: they are not checked")
+	case len(c.InletTurbulence) != 0 && len(c.InletTurbulence) != 3:
+		return errors.New("the turbulence of the inlet is three numbers: the rms along the wind, across it and vertical, by the speed at 10 m")
+	}
+	for _, x := range c.InletTurbulence {
+		if !(x > 0 && x <= 1) {
+			return fmt.Errorf("the turbulence of the inlet is over 0 and up to 1, by the speed at 10 m, not %g", x)
+		}
 	}
 	return nil
+}
+
+// lesTurbulence is the rms of the wind of the inlet along it, across and vertical, and its shear stress −u'w', with 1 m/s
+// at 10 m
+func lesTurbulence(c *Cases) (su, sv, sw, shear float64) {
+	ustar := 0.41 / math.Log((RefHeight+c.Roughness)/c.Roughness)
+	su, sv, sw = lesSigmaU*ustar, lesSigmaV*ustar, lesSigmaW*ustar
+	if t := c.InletTurbulence; len(t) == 3 {
+		su, sv, sw = t[0], t[1], t[2]
+	}
+	// a little turbulence over a rough ground: the stress may not pass what the rms allow
+	return su, sv, sw, math.Min(ustar*ustar, 0.7*su*sw)
 }
 
 // lesPlan is the times of a transient case, s with 1 m/s at 10 m
@@ -72,7 +93,7 @@ func lesDomain(d *domain, s *solid) {
 
 // lesInlet is the mean wind and the Reynolds stresses at the inlet, a column of points at four places across
 func lesInlet(c *Cases, d domain) map[string]string {
-	ustar := 0.41 / math.Log((RefHeight+c.Roughness)/c.Roughness)
+	su, sv, sw, shear := lesTurbulence(c)
 	var heights []float64
 	for z := d.min[2] - d.h0; z < d.max[2]+2*d.h0; {
 		heights = append(heights, z)
@@ -82,7 +103,7 @@ func lesInlet(c *Cases, d domain) map[string]string {
 			z = math.Max(1.25*z, z+0.5)
 		}
 	}
-	stress := fmt.Sprintf("(%.6g 0 %.6g %.6g 0 %.6g)", sq(lesSigmaU*ustar), -ustar*ustar, sq(lesSigmaV*ustar), sq(lesSigmaW*ustar))
+	stress := fmt.Sprintf("(%.6g 0 %.6g %.6g 0 %.6g)", sq(su), -shear, sq(sv), sq(sw))
 	var points, wind, stresses []string
 	across := d.max[1] - d.min[1]
 	for _, y := range []float64{d.min[1] - 1, d.min[1] + across/3, d.min[1] + 2*across/3, d.max[1] + 1} {

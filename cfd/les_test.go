@@ -112,6 +112,44 @@ func atoi(t *testing.T, s string) int {
 	return int(math.Round(aijNumber(t, s)))
 }
 
+// TestLESTurbulence checks the turbulence of the inlet: that of the roughness, or the one given, whose stress it allows
+func TestLESTurbulence(t *testing.T) {
+	c := testModel().Cases
+	c.Method, c.Roughness = MethodLES, 1.07
+	c.Defaults()
+	hash := c.Hash()
+	ustar := 0.41 / math.Log((RefHeight+1.07)/1.07)
+	near := func(name string, got, want float64) {
+		t.Helper()
+		if math.Abs(got-want) > 1e-9 {
+			t.Errorf("%s: %g, not %g", name, got, want)
+		}
+	}
+	su, sv, sw, shear := lesTurbulence(&c)
+	near("u", su, 2.5*ustar)
+	near("v", sv, 1.9*ustar)
+	near("w", sw, 1.4*ustar)
+	near("the stress", shear, ustar*ustar)
+	c.InletTurbulence = []float64{0.27, 0.2, 0.16}
+	if c.Hash() == hash {
+		t.Error("another turbulence is another case")
+	}
+	if err := c.checkMethod(); err != nil {
+		t.Error(err)
+	}
+	if su, sv, sw, _ = lesTurbulence(&c); su != 0.27 || sv != 0.2 || sw != 0.16 {
+		t.Errorf("the turbulence given: %g %g %g", su, sv, sw)
+	}
+	f := newFrame(c.Grid, 0)
+	s := buildingsIn(&c, f)
+	if r := lesInlet(&c, newDomain(&c, f, s))["0/R"]; !strings.Contains(r, "(0.0729 0 -0.0302") || !strings.Contains(r, " 0.04 0 0.0256)") {
+		t.Errorf("the stresses of the inlet: %.200s", r)
+	}
+	c.InletTurbulence = []float64{0.1, 0.1, 0.1}
+	_, _, _, shear = lesTurbulence(&c)
+	near("the stress of little turbulence", shear, 0.007)
+}
+
 func TestLESRefused(t *testing.T) {
 	for name, change := range map[string]func(m *Model){
 		"method":    func(m *Model) { m.Cases.Method = "dns" },
@@ -119,6 +157,9 @@ func TestLESRefused(t *testing.T) {
 		"terrain": func(m *Model) {
 			m.Cases.Method, m.Cases.Terrain = MethodLES, &Terrain{X0: -20, Y0: -20, Dx: 100, Nx: 2, Ny: 2, Z: []float64{0, 0, 0, 0}}
 		},
+		"turbulence of a steady case": func(m *Model) { m.Cases.InletTurbulence = []float64{0.2, 0.2, 0.1} },
+		"two turbulences":             func(m *Model) { m.Cases.Method, m.Cases.InletTurbulence = MethodLES, []float64{0.2, 0.2} },
+		"no turbulence":               func(m *Model) { m.Cases.Method, m.Cases.InletTurbulence = MethodLES, []float64{0.2, 0, 0.1} },
 	} {
 		m := testModel()
 		change(m)

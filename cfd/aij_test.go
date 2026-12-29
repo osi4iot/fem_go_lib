@@ -200,8 +200,12 @@ func TestAIJCaseH(t *testing.T) {
 		Heights:   []float64{1.25, 5, 10}, Roughness: 1.07, GroundRoughness: aijGround(), CellSize: aijCellSize(0.5), MaxCells: aijCells(),
 		Iterations: aijIterations(), Method: os.Getenv("CFD_AIJ_METHOD"),
 	}
-	cd := aijRun(t, "aij_H", c, 270)
 	uh := inletSpeed(c, H)
+	if c.Method == MethodLES {
+		// that of the tunnel from z/H = 0.4 to 1.5 (AF_caseH.csv): less than a neutral boundary layer over that roughness has
+		c.InletTurbulence = []float64{0.214 * uh, 0.153 * uh, 0.126 * uh}
+	}
+	cd := aijRun(t, "aij_H", c, 270)
 	type pair struct{ p, o []float64 }
 	speed, k := make([]pair, 3), make([]pair, 3)
 	for _, r := range aijCSV(t, "RS_caseH.csv") {

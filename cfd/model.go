@@ -69,6 +69,9 @@ type Cases struct {
 	Iterations int `json:"iterations,omitempty"`
 	// how they are calculated: steady (none), or transient and averaged in time (MethodLES)
 	Method string `json:"method,omitempty"`
+	// the turbulence that reaches the buildings in a transient case: the rms of the wind along, across and vertical, by its
+	// mean speed at 10 m, the same at every height (none: that of a neutral boundary layer over the roughness)
+	InletTurbulence []float64 `json:"inletTurbulence,omitempty"`
 	// the buildings whose walls and roofs are sampled for their pressures (pressure.go)
 	Pressures *Pressures `json:"pressures,omitempty"`
 }
