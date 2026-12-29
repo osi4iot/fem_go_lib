@@ -113,7 +113,7 @@ solving it, and `Parametric` exports the points done so far (`ExportParametric` 
 ## MUMPS (optional)
 
 By default the equations are solved by a skyline (L·D·Lᵀ in the profile, pure Go). Built with `-tags mumps`, the large
-ones are factorised by [MUMPS](https://mumps-solver.org) (sequential, with CGO), much faster on meshes of solids, and
+ones are factorised by [MUMPS](https://mumps-solver.org) (without MPI, with CGO), much faster on meshes of solids, and
 their matrices are kept sparse, without the zeros of the profile:
 
 | Model | Equations | Skyline | MUMPS |
@@ -129,7 +129,7 @@ their matrices are kept sparse, without the zeros of the profile:
 ```
 sudo apt install libmumps-seq-dev libopenblas-dev      # Debian, Ubuntu
 go build -tags mumps ./cmd/femgo
-femgo version                                          # solvers: skyline, MUMPS 5.4.1 (sequential, PORD ordering) …
+femgo version                                          # solvers: skyline, MUMPS 5.4.1 (without MPI, PORD ordering) …
 ```
 
 - A matrix is factorised by MUMPS when the skyline would take `fem.MumpsMinWork` operations or more (10⁸ by default:
@@ -162,8 +162,23 @@ femgo version                                          # solvers: skyline, MUMPS
   MUMPS names one of the degrees of freedom of the mechanism.
 - A large mesh gives a large result: `femgo run -max-values` (50 million numbers by default; `fem.Options.MaxValues`,
   5 million by default in the library).
-- The MUMPS of Debian has neither METIS nor OpenMP: PORD orders the matrix. A MUMPS built with METIS and OpenMP would be
-  faster still.
+- The MUMPS of Debian has no OpenMP: only OpenBLAS works with several threads, in the products of large blocks, and in a shell
+  more than half of the factorisation is not that. `gid/solvers/mumps.sh` builds one with OpenMP, whose threads take also
+  branches of the elimination tree, for the programs of the zips of GiD and the image `fem_runner` of OSI4IOT; it needs an
+  OpenBLAS built with `USE_OPENMP=1`. The library finds which one it has. The factorisation of a roof of `SHELL3D` with 963 000
+  equations, on a processor of 8 fast and 4 slow cores:
+
+  | Threads | MUMPS of Debian | MUMPS with OpenMP |
+  |---|---|---|
+  | 1 | 10.5 s | 10.4 s |
+  | 4 | 6.9 s | 3.6 s |
+  | 8 | 6.6 s | 2.2 s |
+  | 12 | 7.3 s | 2.6 s |
+
+  It takes the processors there are, up to 8; `OMP_NUM_THREADS` sets another number. With several threads the sums are not always
+  made in the same order, and the last digits of a result may change from one calculation to the next. For compact 3D solids the iterative
+  solver (below) is still ahead: 3.7 s against 5.9 in a column of 180 000 equations, the whole calculation.
+- PORD orders the matrix. METIS makes smaller factors (a sixth less operations in that roof) but took 3 s more to order it.
 
 ## Iterative solver (optional)
 

@@ -28,7 +28,7 @@ RUN set -e; mkdir /openblas; cd /openblas; \
     else t=x86_64-linux-gnu; \
         set -- TARGET=CORE2 DYNAMIC_ARCH=1 "DYNAMIC_LIST=CORE2 NEHALEM SANDYBRIDGE HASWELL ZEN"; fi; \
     make -j$(nproc) libs netlib HOSTCC=gcc CC=$t-gcc FC=$t-gfortran AR=$t-ar RANLIB=$t-ranlib BINARY=64 "$@" \
-        USE_THREAD=1 USE_OPENMP=0 NUM_THREADS=64 NO_SHARED=1 NO_LAPACKE=1 NO_CBLAS=1 >log 2>&1 || { tail -n 40 log; exit 1; }; \
+        USE_THREAD=1 USE_OPENMP=1 NUM_THREADS=64 NO_SHARED=1 NO_LAPACKE=1 NO_CBLAS=1 >log 2>&1 || { tail -n 40 log; exit 1; }; \
     mkdir -p /static/lib /static/licenses; cp -L libopenblas.a /static/lib/; cp LICENSE /static/licenses/OpenBLAS.txt; \
     cd /; rm -rf /openblas
 COPY gid/solvers/mumps.sh /mumps.sh
@@ -61,7 +61,9 @@ COPY gid/solvers/check_*.json /
 RUN set -e; run=; [ "$ARCH" = arm64 ] && run="qemu-aarch64 -L /usr/aarch64-linux-gnu"; \
     export OPENBLAS_VERBOSE=2; \
     $run /out/femgo-linux-$ARCH-solvers version | tee /tmp/v; grep -q MUMPS /tmp/v; grep -q AMGCL /tmp/v; \
-    for s in mumps iterative; do $run /out/femgo-linux-$ARCH-solvers run -force -o /tmp/$s /check_$s.json; done
+    for s in mumps iterative; do $run /out/femgo-linux-$ARCH-solvers run -force -o /tmp/$s /check_$s.json >/tmp/$s.log 2>&1 || { cat /tmp/$s.log; exit 1; }; \
+        cat /tmp/$s.log; done; \
+    grep "with the matrices; .*threads" /tmp/mumps.log | grep -v "only in the BLAS" # MUMPS with OpenMP
 
 FROM scratch
 COPY --from=check /out/ /

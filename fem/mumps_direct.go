@@ -68,7 +68,7 @@ type mumpsFactor struct {
 
 // DirectSolvers names the direct solvers of linear systems that the library was built with.
 func DirectSolvers() string {
-	return fmt.Sprintf("skyline, MUMPS %s (sequential, %s ordering) from %.0e operations", mumpsVersion(),
+	return fmt.Sprintf("skyline, MUMPS %s (without MPI, %s ordering) from %.0e operations", mumpsVersion(),
 		map[int]string{0: "AMD", 2: "AMF", 3: "SCOTCH", 4: "PORD", 5: "METIS", 6: "QAMD", 7: "automatic"}[mumpsOrdering],
 		MumpsMinWork)
 }
@@ -271,7 +271,7 @@ func (m *mumpsMatrix) analyseWithin(ctx context.Context) error {
 		return err
 	}
 	_, mb := m.memoryMB()
-	return memoryLimitOf(ctx).factors(ctx, m.n, mb)
+	return memoryLimitOf(ctx).factors(ctx, m.n, mb, m.threadsText())
 }
 
 // factoriseRetrying factorises, with more room for the delayed pivots while they need it.

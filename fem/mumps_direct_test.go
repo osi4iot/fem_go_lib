@@ -150,3 +150,68 @@ func TestMumpsEstimateFollowers(t *testing.T) {
 	}
 	solve(t, model)
 }
+
+// The threads of MUMPS: those of the environment, or the processors up to a limit.
+func TestMumpsTreeThreads(t *testing.T) {
+	t.Setenv("OMP_NUM_THREADS", "")
+	t.Setenv("OPENBLAS_NUM_THREADS", "")
+	for cpus, want := range map[int]int{1: 1, 4: 4, 8: 8, 20: 8} {
+		if n := mumpsTreeThreads(cpus); n != want {
+			t.Errorf("%d processors: %d threads, not %d", cpus, n, want)
+		}
+	}
+	t.Setenv("OPENBLAS_NUM_THREADS", "3")
+	if n := mumpsTreeThreads(20); n != 3 {
+		t.Errorf("OPENBLAS_NUM_THREADS=3: %d threads", n)
+	}
+	t.Setenv("OMP_NUM_THREADS", "12")
+	if n := mumpsTreeThreads(20); n != 12 {
+		t.Errorf("OMP_NUM_THREADS=12: %d threads", n)
+	}
+}
+
+func TestQuotaOf(t *testing.T) {
+	for limit, want := range map[string]int{"100000 100000\n": 1, "150000 100000": 2, "400000 100000": 4, "max 100000": 20, "": 20} {
+		if n := quotaOf(limit, 20); n != want {
+			t.Errorf("%q: %d processors, not %d", limit, n, want)
+		}
+	}
+}
+
+// The iterative solver changes the threads of OpenMP between the analysis of a matrix and its factorisation (Newton): MUMPS
+// goes on with its own.
+func TestMumpsAfterIterative(t *testing.T) {
+	needIterative(t)
+	defer func(w float64) { MumpsMinWork = w }(MumpsMinWork)
+	MumpsMinWork = 0
+	iterate := func() {
+		if _, err := SolveJSON(context.Background(), []byte(iterativeBeam("iterative", "HEXA8", 3, 12, 0.3, heldBelow, `{"nodes":"top","fz":-500}`, "", "", "")), Options{MaxMemoryMB: 4000}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := newSkyline[float64]([]int{0, 0, 1})
+	for _, e := range [][3]float64{{0, 0, 4}, {0, 1, 1}, {1, 1, 3}, {1, 2, -1}, {2, 2, 2}} {
+		s.add(int(e[0]), int(e[1]), e[2])
+	}
+	t.Setenv("OMP_NUM_THREADS", "3")
+	rows, cols, values := mumpsEntries(s)
+	for i := range rows {
+		rows[i]--
+		cols[i]--
+	}
+	m := newMumps(s.n, rows, cols, values, 2)
+	defer m.free()
+	for _, job := range []func() error{m.analyse, m.factorise, m.factorise} {
+		if err := job(); err != nil {
+			t.Fatal(err)
+		}
+		iterate()
+	}
+	b := []float64{5, 3, 1} // the matrix by (1, 1, 1)
+	if err := m.solve(b); err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range b {
+		near(t, "x", x, 1, 1e-12)
+	}
+}

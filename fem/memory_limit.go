@@ -45,7 +45,7 @@ func (l *memoryLimit) keep(mb float64) {
 }
 
 // factors checks the MB that the factors of a matrix of n equations need, and tells them.
-func (l *memoryLimit) factors(ctx context.Context, n, mb int) error {
+func (l *memoryLimit) factors(ctx context.Context, n, mb int, threads string) error {
 	if l == nil {
 		return nil
 	}
@@ -58,7 +58,7 @@ func (l *memoryLimit) factors(ctx context.Context, n, mb int) error {
 	}
 	if mb > l.needMB {
 		l.needMB = mb
-		progressOf(ctx).logf("MUMPS needs about %d MB for the factors: %.0f MB with the matrices", mb, total)
+		progressOf(ctx).logf("MUMPS needs about %d MB for the factors: %.0f MB with the matrices; %s", mb, total, threads)
 	}
 	return nil
 }

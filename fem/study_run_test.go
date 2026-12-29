@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"math"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -55,6 +58,32 @@ func exported(t *testing.T) func(x any, err error) string {
 		}
 		return string(data)
 	}
+}
+
+// sameButRounding compares two exports whose models were solved apart: MUMPS with several threads does not add always in the
+// same order, and the last digits change from one time to another.
+func sameButRounding(t *testing.T, got, want string) bool {
+	t.Helper()
+	var a, b any
+	if json.Unmarshal([]byte(got), &a) != nil || json.Unmarshal([]byte(want), &b) != nil {
+		t.Fatal("an export is not JSON")
+	}
+	var same func(a, b any) bool
+	same = func(a, b any) bool {
+		switch x := a.(type) {
+		case float64:
+			y, ok := b.(float64)
+			return ok && math.Abs(x-y) <= 1e-9*max(1, math.Abs(x))
+		case []any:
+			y, ok := b.([]any)
+			return ok && slices.EqualFunc(x, y, same)
+		case map[string]any:
+			y, ok := b.(map[string]any)
+			return ok && maps.EqualFunc(x, y, same)
+		}
+		return a == b
+	}
+	return same(a, b)
 }
 
 // solveAll solves the models of a run that are not done, and returns their checkpoints.
@@ -206,7 +235,7 @@ func TestStudyRunMembraneAndReduced(t *testing.T) {
 		t.Fatal(err)
 	}
 	solveAll(t, again)
-	if got := exported(t)(again.Parametric()); got != want {
+	if got := exported(t)(again.Parametric()); !sameButRounding(t, got, want) {
 		t.Error("membrane: the export differs")
 	}
 

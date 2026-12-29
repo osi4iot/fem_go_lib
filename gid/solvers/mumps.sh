@@ -1,11 +1,13 @@
 #!/bin/sh
-# Builds MUMPS (sequential, real and complex double precision, with the ordering PORD) as the static libraries that
+# Builds MUMPS (without MPI, with OpenMP, real and complex double precision, with the ordering PORD) as the static libraries that
 # fem_go_lib links with -tags mumps:
 #   mumps.sh <folder>   leaves <folder>/lib/lib{dmumps,zmumps,mumps_common,mpiseq,pord}_seq.a, <folder>/include and
 #                       <folder>/licenses
 # It needs make, curl, a C compiler (CC, by default cc) and one of Fortran (FC, by default gfortran); AR and RANLIB are
-# those of another machine when it is built for it. It is the same for the Linux zips (Dockerfile) and for macOS
-# (install-solvers.command).
+# those of another machine when it is built for it. It is the same for the zips of Linux and Windows (Dockerfile,
+# Dockerfile.windows), for macOS (install-solvers.command) and for the image fem_runner of OSI4IOT.
+# What links it needs libgomp, and an OpenBLAS built with USE_OPENMP=1: one with threads of its own fights with those of
+# OpenMP, which call it from several branches of the matrix at a time.
 set -e
 version=5.6.2
 sha256=13a2c1aff2bd1aa92fe84b7b35d88f43434019963ca09ef7e8c90821a8f1d59a
@@ -54,7 +56,7 @@ LIBSEQ = -L\$(topdir)/libseq -lmpiseq\$(PLAT)
 LIBBLAS =
 LIBOTHERS =
 CDEFS = -DAdd_
-OPTF = -O2 -fPIC -fallow-argument-mismatch
+OPTF = -O2 -fPIC -fopenmp -fallow-argument-mismatch
 OPTC = -O2 -fPIC -I.
 OPTL = -O2
 INCS = \$(INCSEQ)

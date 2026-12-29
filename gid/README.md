@@ -37,7 +37,8 @@ instead of 4 minutes), and Solver: auto chooses among them. The log says the sol
 - **Windows**: as in Linux, the zip brings `exec/femgo-windows-amd64-solvers.exe` with both inside, and the other program, with the
   skyline alone, for where that does not run. It needs no library but those of Windows.
 
-MUMPS takes up to 4 threads, or up to 8 for large matrices; `OPENBLAS_NUM_THREADS` sets another number.
+MUMPS is built with OpenMP and takes the processors of the machine, up to 8 threads; `OMP_NUM_THREADS` sets another number. The
+log tells how many ("MUMPS needs about … MB …; 8 threads").
 
 With Go: `go install github.com/osi4iot/fem_go_lib/cmd/femgo@latest` (it lands in `~/go/bin`, where the problemtype
 finds it even if it is not in the PATH), and load the folder `gid/femgo.gid` of this repository.

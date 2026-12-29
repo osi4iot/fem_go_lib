@@ -14,7 +14,11 @@ package fem
 #ifndef _WIN32
 #include <dlfcn.h>
 #endif
+#include <stdio.h>
 #include <stdlib.h>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 #include <dmumps_c.h>
 #include <zmumps_c.h>
 
@@ -87,6 +91,7 @@ static int mumps_icntl_of(int z, void *id, int i) { return GET(z, id, icntl[i - 
 static void mumps_cntl(int z, void *id, int i, double v) { SET(z, id, cntl[i - 1], v); }
 static int mumps_pivnul(int z, void *id, int k) { return GET(z, id, pivnul_list[k]); }
 static int mumps_infog(int z, void *id, int i) { return GET(z, id, infog[i - 1]); }
+static int mumps_info(int z, void *id, int i) { return GET(z, id, info[i - 1]); }
 static double mumps_rinfog(int z, void *id, int i) { return GET(z, id, rinfog[i - 1]); }
 
 // The threads of OpenBLAS, if that is the BLAS linked: weak when it is inside the program, else looked for among its
@@ -107,6 +112,24 @@ static void blas_threads(int n) {
 
 static const char *mumps_version(void) { return MUMPS_VERSION; }
 
+// The branches of the tree of the elimination at a time, one for each thread, where MUMPS has OpenMP. In the versions 5.5
+// and 5.6, those tried, it is a control that its guide does not tell, KEEP(401): another version is left as it comes.
+static void mumps_tree(int z, void *id, int on) {
+	int major = 0, minor = 0;
+	if (sscanf(MUMPS_VERSION, "%d.%d", &major, &minor) == 2 && major == 5 && (minor == 5 || minor == 6))
+		SET(z, id, keep[400], on);
+}
+
+// The C library of GNU gives each thread a heap of its own and keeps there what is freed: with factors made again and
+// again by eight threads a shell of 119 000 equations took 6 GB instead of 2. So the large blocks are of the system, and
+// go back to it.
+static void mumps_heap(void) {
+#ifdef __GLIBC__
+	mallopt(M_MMAP_THRESHOLD, 1 << 20);
+	mallopt(M_TRIM_THRESHOLD, 1 << 20);
+#endif
+}
+
 static void mumps_free(int z, void *id) {
 	SET(z, id, job, -2);
 	mumps_call(z, id);
@@ -123,6 +146,8 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"strconv"
+	"sync"
 	"unsafe"
 )
 
@@ -151,7 +176,8 @@ func newMumpsOf[T scalar](n int, rows, cols []int32, values []T, sym int) *mumps
 	if _, ok := any(values).([]complex128); ok {
 		z = 1
 	}
-	m := &mumpsMatrix{id: C.mumps_new(z, C.int(sym)), z: z, n: n, nnz: len(values), rhsCap: 1}
+	m := &mumpsMatrix{z: z, n: n, nnz: len(values), rhsCap: 1}
+	mumpsDo(func() { m.id = C.mumps_new(z, C.int(sym)) })
 	C.mumps_matrix(z, m.id, C.int(n), C.longlong(len(values)))
 	r, c := m.pattern()
 	for k := range rows { // MUMPS numbers from 1
@@ -166,17 +192,112 @@ func newMumpsOf[T scalar](n int, rows, cols []int32, values []T, sym int) *mumps
 }
 
 func (m *mumpsMatrix) job(job int) error {
-	if n := mumpsThreads(m.rinfog(1), runtime.GOMAXPROCS(0)); job > 1 && n > 0 {
+	if job == 1 {
+		// the same threads for all the jobs of the matrix: MUMPS refuses to factorise with others than it was analysed with
+		m.icntl(16, mumpsTreeThreads(processors()))
+		m.tree(!mumpsSerial)
+	}
+	if n := mumpsThreads(m.rinfog(1), processors()); mumpsSerial && job > 1 && n > 0 {
 		C.blas_threads(C.int(n))
 	}
-	C.mumps_job(m.z, m.id, C.int(job))
+	mumpsDo(func() { C.mumps_job(m.z, m.id, C.int(job)) })
+	if job == 1 && !mumpsSerial && m.infog(1) == mumpsNoOpenMP && C.mumps_info(m.z, m.id, 2) == 0 {
+		mumpsSerial = true
+		return m.job(job)
+	}
 	if e := m.infog(1); e < 0 {
 		return fmt.Errorf("MUMPS job %d: INFOG(1) = %d, INFOG(2) = %d", job, e, m.infog(2))
 	}
 	return nil
 }
 
-// mumpsThreads are the threads of OpenBLAS for factors of so many operations (RINFOG(1), of the analysis): with all
+// mumpsSerial tells that the MUMPS linked has no OpenMP (that of Debian): only OpenBLAS works with several threads, in
+// the products of large blocks, and half or more of the factorisation of a shell is not that. With OpenMP (that of
+// gid/solvers/mumps.sh) the threads take also branches of the tree: the factors of a shell of 963 000 equations take
+// 10.4 s with one thread and 2.2 with 8, where the other goes from 10.5 to 6.6 with three times the processor time. The
+// first matrix finds it.
+var mumpsSerial bool
+
+const mumpsNoOpenMP = -58 // INFOG(1) of an analysis with the branches asked for, INFO(2) = 0: it was compiled without
+
+// mumpsTreeThreads are the threads of a MUMPS with OpenMP: those of the environment, or the processors up to 8 (with 12, 8 of
+// them fast, it was slower).
+func mumpsTreeThreads(cpus int) int {
+	for _, name := range []string{"OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS"} {
+		if n, err := strconv.Atoi(os.Getenv(name)); err == nil && n > 0 {
+			return n
+		}
+	}
+	return min(cpus, 8)
+}
+
+// threadsText tells the threads of the factorisation, once analysed.
+func (m *mumpsMatrix) threadsText() string {
+	if !mumpsSerial {
+		return fmt.Sprintf("%d threads", mumpsTreeThreads(processors()))
+	}
+	if n := mumpsThreads(m.rinfog(1), processors()); n > 0 {
+		return fmt.Sprintf("%d threads, only in the BLAS", n)
+	}
+	return "the threads of the environment, only in the BLAS"
+}
+
+// processors are those that Go uses, which in a container with a limit of one are two: the second thread then only waits
+// for the first (a shell of 963 000 equations, 38 s instead of 34).
+func processors() int {
+	n := runtime.GOMAXPROCS(0)
+	if data, err := os.ReadFile("/sys/fs/cgroup/cpu.max"); err == nil { // Linux, cgroup v2
+		n = min(n, quotaOf(string(data), n))
+	}
+	return n
+}
+
+// quotaOf reads the limit of a container, "<microseconds> <period>" or "max <period>": the processors, rounded up, or
+// otherwise n.
+func quotaOf(limit string, n int) int {
+	var quota, period int
+	if k, _ := fmt.Sscan(limit, &quota, &period); k == 2 && quota > 0 && period > 0 {
+		return (quota + period - 1) / period
+	}
+	return n
+}
+
+// tree asks for the branches of the tree at a time.
+func (m *mumpsMatrix) tree(on bool) {
+	var v C.int
+	if on {
+		v = 1
+	}
+	C.mumps_tree(m.z, m.id, v)
+}
+
+// mumpsDo runs f in the only thread of the system that calls MUMPS: OpenMP keeps the threads that work for each one that
+// calls it, and a goroutine goes from one to another.
+func mumpsDo(f func()) {
+	mumpsStart.Do(func() {
+		C.mumps_heap()
+		go func() {
+			runtime.LockOSThread()
+			for f := range mumpsCalls {
+				f()
+				mumpsDone <- struct{}{}
+			}
+		}()
+	})
+	mumpsCaller.Lock()
+	defer mumpsCaller.Unlock()
+	mumpsCalls <- f
+	<-mumpsDone
+}
+
+var (
+	mumpsStart  sync.Once
+	mumpsCaller sync.Mutex
+	mumpsCalls  = make(chan func())
+	mumpsDone   = make(chan struct{})
+)
+
+// mumpsThreads are the threads of OpenBLAS under a MUMPS without OpenMP for factors of so many operations (RINFOG(1), of the analysis): with all
 // those of the machine they wait for one another more than they work. In a processor of 8 fast and 4 slow cores, a shell
 // of 30 000 equations took 19 s with 4 and 31 s with 20, and a solid of 148 000, 12.8 s with 4, 11.6 s with 8 and 13.3 s
 // with 12. 0 leaves those of the environment (OPENBLAS_NUM_THREADS, OMP_NUM_THREADS).
@@ -249,4 +370,4 @@ func (m *mumpsMatrix) negative() int { return m.infog(12) }
 // memoryMB is the memory that the factorisation took, all of it (INFOG(19)), and what the analysis estimated (17).
 func (m *mumpsMatrix) memoryMB() (used, estimated int) { return m.infog(19), m.infog(17) }
 
-func (m *mumpsMatrix) free() { C.mumps_free(m.z, m.id) }
+func (m *mumpsMatrix) free() { mumpsDo(func() { C.mumps_free(m.z, m.id) }) }

@@ -19,7 +19,7 @@ RUN set -e; mkdir /openblas; cd /openblas; \
     curl -fsSL --retry 3 -o o.tar.gz https://github.com/OpenMathLib/OpenBLAS/releases/download/v$OPENBLAS/OpenBLAS-$OPENBLAS.tar.gz; \
     echo "$OPENBLAS_SHA256  o.tar.gz" | sha256sum -c; tar xzf o.tar.gz --strip-components 1; \
     make -j$(nproc) libs netlib HOSTCC=gcc CC=$T-gcc FC=$T-gfortran AR=$T-ar RANLIB=$T-ranlib BINARY=64 TARGET=CORE2 \
-        DYNAMIC_ARCH=1 DYNAMIC_LIST="CORE2 NEHALEM SANDYBRIDGE HASWELL ZEN" USE_THREAD=1 USE_OPENMP=0 NUM_THREADS=64 \
+        DYNAMIC_ARCH=1 DYNAMIC_LIST="CORE2 NEHALEM SANDYBRIDGE HASWELL ZEN" USE_THREAD=1 USE_OPENMP=1 NUM_THREADS=64 \
         NO_SHARED=1 NO_LAPACKE=1 NO_CBLAS=1 >log 2>&1 || { tail -n 40 log; exit 1; }; \
     mkdir -p /static/lib /static/licenses; cp -L libopenblas.a /static/lib/; cp LICENSE /static/licenses/OpenBLAS.txt
 COPY gid/solvers/mumps.sh /mumps.sh
@@ -51,7 +51,9 @@ COPY --from=build /out/ /out/
 COPY gid/solvers/check_*.json /
 RUN set -e; export WINEDEBUG=-all; wine /out/femgo-windows-amd64-solvers.exe version | tee /tmp/v; grep -q MUMPS /tmp/v; \
     grep -q AMGCL /tmp/v; for s in mumps iterative; do \
-        wine /out/femgo-windows-amd64-solvers.exe run -force -o /tmp/$s /check_$s.json; done
+        wine /out/femgo-windows-amd64-solvers.exe run -force -o /tmp/$s /check_$s.json >/tmp/$s.log 2>&1 || { cat /tmp/$s.log; exit 1; }; \
+        cat /tmp/$s.log; done; \
+    grep "with the matrices; .*threads" /tmp/mumps.log | grep -v "only in the BLAS" # MUMPS with OpenMP
 
 FROM scratch
 COPY --from=check /out/ /
