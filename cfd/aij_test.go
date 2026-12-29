@@ -198,7 +198,7 @@ func TestAIJCaseH(t *testing.T) {
 		Buildings: []Building{{Name: "112", Footprint: [][2]float64{{-10, -5}, {0, -5}, {0, 5}, {-10, 5}}, Height: H}},
 		Grid:      Grid{X0: -25, Y0: -22.5, Dx: 1.25, Nx: 57, Ny: 37},
 		Heights:   []float64{1.25, 5, 10}, Roughness: 1.07, GroundRoughness: aijGround(), CellSize: aijCellSize(0.5), MaxCells: aijCells(),
-		Iterations: aijIterations(),
+		Iterations: aijIterations(), Method: os.Getenv("CFD_AIJ_METHOD"),
 	}
 	cd := aijRun(t, "aij_H", c, 270)
 	uh := inletSpeed(c, H)
