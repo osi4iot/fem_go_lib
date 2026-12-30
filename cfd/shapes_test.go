@@ -78,6 +78,19 @@ func TestShapesDomain(t *testing.T) {
 		if d.Direction != 270 || math.Abs(d.Length-(box.max[0]-box.min[0])) > 1e-9 || math.Abs(d.Width-(box.max[1]-box.min[1])) > 1e-9 || d.Height != box.max[2] {
 			t.Fatalf("%s: %g°, %g x %g x %g", name, d.Direction, d.Length, d.Width, d.Height)
 		}
+		// the faces of the cells of blockMesh; over the terrain, those of the lowest ones that are over the ground
+		if len(d.Top.Triangles) != 2*box.n[0]*box.n[1] || (terrain == nil && len(d.Inlet.Triangles) != 2*box.n[1]*box.n[2]) || d.Cell != box.h0 {
+			t.Fatalf("%s: %d triangles at the top, %d at the inlet, cells %v", name, len(d.Top.Triangles), len(d.Inlet.Triangles), box.n)
+		}
+		area := 0.0
+		for _, tri := range d.Inlet.Triangles {
+			a := vec(tri[0])
+			n := vec(tri[1]).sub(a).cross(vec(tri[2]).sub(a))
+			area += math.Sqrt(n[0]*n[0]+n[1]*n[1]+n[2]*n[2]) / 2
+		}
+		if math.Abs(area-d.Width*d.Height) > 1e-6*area {
+			t.Fatalf("%s: the inlet has %g m2 of %g", name, area, d.Width*d.Height)
+		}
 		middle := [3]float64{(box.min[0] + box.max[0]) / 2, (box.min[1] + box.max[1]) / 2, d.Height / 2}
 		for _, s := range []Shape{d.Inlet, d.Outlet, d.Sides, d.Top} {
 			for _, tri := range s.Triangles {

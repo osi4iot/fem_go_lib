@@ -48,12 +48,15 @@ func (c *Cases) Shapes(margin, step float64) (buildings, surfaces []Shape, terra
 }
 
 // Domain is the air that the case of a direction calculates, to draw it with the Shapes: the box of blockMesh from the
-// ground up, in their frame. The faces look inwards: seen from outside, only the far ones face the eye.
+// ground up, in their frame. The faces look inwards.
 type Domain struct {
 	Direction float64 // where the wind comes from, one of DirectionsList
 	// along the wind, across it and up from the ground at its edges, m
 	Length, Width, Height float64
-	// the wind enters by the inlet and leaves by the outlet; it slips along the sides and the top
+	// the size of the cells of blockMesh, m, before the mesher divides those near the ground and the buildings
+	Cell float64
+	// the wind enters by the inlet and leaves by the outlet; it slips along the sides and the top. Their triangles are the
+	// faces of those cells, two for each: a b c and a c d
 	Inlet, Outlet, Sides, Top Shape
 	// the ground around that of Shapes, to the edges, where it is flat
 	Ground Shape
@@ -76,7 +79,7 @@ func (c *Cases) Domain(direction, margin float64) Domain {
 	// over a terrain the box starts under the lowest ground, but the ground of its edges is at 0
 	lo, hi := d.min, d.max
 	lo[2] = 0
-	out := Domain{Direction: nearest, Length: hi[0] - lo[0], Width: hi[1] - lo[1], Height: hi[2]}
+	out := Domain{Direction: nearest, Length: hi[0] - lo[0], Width: hi[1] - lo[1], Height: hi[2], Cell: d.h0}
 	back := func(p vec) [3]float64 {
 		x, y := f.back(p[0], p[1])
 		return [3]float64{x, y, p[2]}
@@ -86,16 +89,47 @@ func (c *Cases) Domain(direction, margin float64) Domain {
 			out.Corners[4*k+i] = back(vec{p[0], p[1], z})
 		}
 	}
-	face := func(s *Shape, i, j, k, l int) {
-		a, b, c, d := out.Corners[i], out.Corners[j], out.Corners[k], out.Corners[l]
-		s.Triangles = append(s.Triangles, [3][3]float64{a, b, c}, [3][3]float64{a, c, d})
+	// where the cells cut the edge between two corners, from 0 to 1
+	cuts := func(i, j int) []float64 {
+		a, b := out.Corners[i], out.Corners[j]
+		at := []float64{0}
+		if a[2] == b[2] {
+			n := int(math.Round(math.Hypot(b[0]-a[0], b[1]-a[1]) / d.h0))
+			for k := 1; k < n; k++ {
+				at = append(at, float64(k)/float64(n))
+			}
+			return append(at, 1)
+		}
+		// upwards: over a terrain the first cells start under the ground
+		for k := 1; k < d.n[2]; k++ {
+			if z := d.min[2] + float64(k)*d.h0; z > 1e-6*d.h0 {
+				at = append(at, z/hi[2])
+			}
+		}
+		return append(at, 1)
+	}
+	face := func(s *Shape, i, j, l int) {
+		o, us, vs := out.Corners[i], cuts(i, j), cuts(i, l)
+		at := func(u, v float64) [3]float64 {
+			var p [3]float64
+			for a := range 3 {
+				p[a] = o[a] + u*(out.Corners[j][a]-o[a]) + v*(out.Corners[l][a]-o[a])
+			}
+			return p
+		}
+		for m := range len(us) - 1 {
+			for n := range len(vs) - 1 {
+				a, b, c, d := at(us[m], vs[n]), at(us[m+1], vs[n]), at(us[m+1], vs[n+1]), at(us[m], vs[n+1])
+				s.Triangles = append(s.Triangles, [3][3]float64{a, b, c}, [3][3]float64{a, c, d})
+			}
+		}
 	}
 	out.Inlet.Name, out.Outlet.Name, out.Sides.Name, out.Top.Name, out.Ground.Name = "Inlet", "Outlet", "Sides", "Top", "Ground"
-	face(&out.Inlet, 0, 3, 7, 4)
-	face(&out.Outlet, 1, 5, 6, 2)
-	face(&out.Sides, 0, 4, 5, 1)
-	face(&out.Sides, 3, 2, 6, 7)
-	face(&out.Top, 4, 7, 6, 5)
+	face(&out.Inlet, 0, 3, 4)
+	face(&out.Outlet, 1, 5, 2)
+	face(&out.Sides, 0, 4, 1)
+	face(&out.Sides, 3, 2, 7)
+	face(&out.Top, 4, 7, 5)
 	// the ground, but for the pieces inside that of Shapes; those of its border pass under it, without crossing it
 	hx, hy := float64(c.Grid.Nx)*c.Grid.Dx/2+margin, float64(c.Grid.Ny)*c.Grid.Dx/2+margin
 	const pieces = 100 // along the longest side
