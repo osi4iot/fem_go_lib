@@ -197,7 +197,13 @@ func runCase(ctx context.Context, dir string, c *Cases, direction float64, opt O
 		if err != nil {
 			return nil, err
 		}
-		err = command(ctx, dir, f, step[0], step[1:]...)
+		var out io.Writer = f
+		if c.les() && (step[0] == "mpirun" || step[0] == "pimpleFoam") {
+			out = &lesProgress{w: f, steps: plan.end, begin: time.Now(), tell: func(done int, left time.Duration) {
+				log.printf("direction %g°: %d %% of the steps, about %.0f min left", direction, done, math.Ceil(left.Minutes()))
+			}}
+		}
+		err = command(ctx, dir, out, step[0], step[1:]...)
 		f.Close()
 		if err != nil && step[0] != "checkMesh" {
 			if ctx.Err() != nil {
@@ -490,6 +496,9 @@ func Run(ctx context.Context, m *Model, opt Options) (*Result, error) {
 		var warnings []string
 		r.Comfort, warnings = comfort(m, directions, cases)
 		r.Warnings = append(r.Warnings, warnings...)
+		if c.les() {
+			r.Warnings = append(r.Warnings, "the comfort takes the gusts of the transient cases, which are not validated near the ground: too strong in the wind tunnel tests")
+		}
 	}
 	return r, nil
 }

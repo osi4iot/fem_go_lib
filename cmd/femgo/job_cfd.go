@@ -53,6 +53,15 @@ func cfdKey(dir string) (string, error) {
 // cfdCaseMB is about the memory of a case of OpenFOAM (snappyHexMesh takes the most): some 2 kB a cell
 func cfdCaseMB(c *cfd.Cases) int { return c.MaxCells*2/1000 + 200 }
 
+// cfdThreads is the steady cases calculated at a time, as many as CPUs and memory there are; or the processes of a
+// transient one, which share the memory of one case: all the CPUs
+func cfdThreads(c *cfd.Cases, cpus, maxMemoryMB int) int {
+	if c.Method == cfd.MethodLES {
+		return cpus
+	}
+	return max(1, min(cpus, maxMemoryMB/cfdCaseMB(c)))
+}
+
 // runCfd calculates the wind around buildings of a job: the cases not in its cache, as many at a time as CPUs (and
 // memory) the job has, and their mix for the times, or with the climate of the site the comfort of the pedestrians
 func runCfd(ctx context.Context, dir, out string, spec *jobSpec, maxMemoryMB int, log io.Writer, e *events) ([]string, error) {
@@ -76,7 +85,7 @@ func runCfd(ctx context.Context, dir, out string, spec *jobSpec, maxMemoryMB int
 		return nil, errModel{fmt.Errorf("a case of %d cells needs about %d MB, and the job may take %d MB: fewer cells", m.Cases.MaxCells, perCase, maxMemoryMB)}
 	}
 	// GOMAXPROCS keeps to the CPUs of the container
-	threads := max(1, min(runtime.GOMAXPROCS(0), maxMemoryMB/perCase))
+	threads := cfdThreads(&m.Cases, runtime.GOMAXPROCS(0), maxMemoryMB)
 	cache := filepath.Join(dir, jobCache)
 	r, err := cfd.Run(ctx, &m, cfd.Options{
 		Threads: threads, Log: log, Work: filepath.Join(dir, "cases"), Cache: cache,

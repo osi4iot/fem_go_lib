@@ -3,11 +3,13 @@ package cfd
 import (
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // MethodLES is a transient case (pimpleFoam, WALE) whose wind is averaged in time, instead of the steady RANS one: about an
@@ -175,7 +177,41 @@ func lesSteps(processes int) [][]string {
 	if processes < 2 {
 		return [][]string{{"setExprFields"}, {"pimpleFoam"}}
 	}
-	return [][]string{{"setExprFields"}, {"decomposePar"}, {"mpirun", "-np", fmt.Sprint(processes), "pimpleFoam", "-parallel"}}
+	// not bound to the cores: Open MPI starts at the first one of the machine in every container, and two of them on it
+	// shared the same cores, at half the speed; and the CPUs of a container may be more than the cores (hyper-threading),
+	// which it refuses otherwise
+	return [][]string{{"setExprFields"}, {"decomposePar"},
+		{"mpirun", "--bind-to", "none", "--oversubscribe", "-np", fmt.Sprint(processes), "pimpleFoam", "-parallel"}}
+}
+
+// lesProgress passes the output of pimpleFoam on, and tells each tenth of its steps and the time left: a direction takes
+// about an hour
+type lesProgress struct {
+	w     io.Writer
+	tell  func(done int, left time.Duration)
+	steps int
+	begin time.Time
+	n     int
+	line  []byte // the line not ended yet
+}
+
+func (p *lesProgress) Write(data []byte) (int, error) {
+	for _, b := range data {
+		if b != '\n' {
+			if len(p.line) < 8 {
+				p.line = append(p.line, b)
+			}
+			continue
+		}
+		if strings.HasPrefix(string(p.line), "Time = ") {
+			p.n++
+			if tenth := p.n * 10 / p.steps; tenth > (p.n-1)*10/p.steps && tenth < 10 {
+				p.tell(tenth*10, time.Duration(float64(time.Since(p.begin))*float64(p.steps-p.n)/float64(p.n)))
+			}
+		}
+		p.line = p.line[:0]
+	}
+	return p.w.Write(data)
 }
 
 var lesTime = regexp.MustCompile(`(?m)^Time = `)

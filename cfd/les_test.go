@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLESCase(t *testing.T) {
@@ -69,7 +70,7 @@ func TestLESCase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "blockMesh; surfaceFeatureExtract; snappyHexMesh -overwrite; checkMesh -constant; setExprFields; decomposePar; mpirun -np 4 pimpleFoam -parallel"
+	want := "blockMesh; surfaceFeatureExtract; snappyHexMesh -overwrite; checkMesh -constant; setExprFields; decomposePar; mpirun --bind-to none --oversubscribe -np 4 pimpleFoam -parallel"
 	if got := strings.Join(tools, "; "); got != want {
 		t.Fatalf("tools %s", got)
 	}
@@ -220,5 +221,26 @@ func TestOpenFOAMLES(t *testing.T) {
 	t.Logf("%+v; at 10 m, upstream %.2f and at the side %.2f m/s; at 2.5 m, the wake %.2f, by the wall %.2f", r.Cases, up, side, wake, corner)
 	if !(side < -8.5 && side > -12) || !(up < -5) || !(wake > 0) || !(corner < -4) {
 		t.Fatal("not the wind around a cube")
+	}
+}
+
+// Each tenth of the steps is told once, whatever the pieces in which the output comes
+func TestLESProgress(t *testing.T) {
+	var out strings.Builder
+	var told []int
+	p := &lesProgress{w: &out, steps: 40, begin: time.Now(), tell: func(done int, left time.Duration) {
+		if left < 0 {
+			t.Errorf("%s left", left)
+		}
+		told = append(told, done)
+	}}
+	text := "deltaT = 1\n" + strings.Repeat("Time = 0.4\n\nExecutionTime = 2 s\nsmoothSolver: Time = no\n", 40)
+	for k := 0; k < len(text); k += 5 {
+		if n, err := p.Write([]byte(text[k:min(k+5, len(text))])); err != nil || n == 0 {
+			t.Fatal(n, err)
+		}
+	}
+	if out.String() != text || fmt.Sprint(told) != "[10 20 30 40 50 60 70 80 90]" {
+		t.Fatalf("%v", told)
 	}
 }

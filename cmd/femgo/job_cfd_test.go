@@ -153,3 +153,18 @@ func TestJobCfdRefused(t *testing.T) {
 		}
 	}
 }
+
+// The memory limits the steady cases calculated at a time, not the processes of a transient one
+func TestCfdThreads(t *testing.T) {
+	c := &cfd.Cases{MaxCells: 1_000_000} // 2200 MB
+	if n := cfdThreads(c, 8, 7000); n != 3 {
+		t.Errorf("steady: %d", n)
+	}
+	if n := cfdThreads(c, 8, 2300); n != 1 {
+		t.Errorf("steady, a single one: %d", n)
+	}
+	c.Method = cfd.MethodLES
+	if n := cfdThreads(c, 8, 2300); n != 8 {
+		t.Errorf("transient: %d", n)
+	}
+}
