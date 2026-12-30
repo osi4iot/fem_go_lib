@@ -104,7 +104,7 @@ func aijRun(t *testing.T, name string, c *Cases, direction float64) *caseData {
 		work = t.TempDir()
 	}
 	cd, err := runCase(context.Background(), filepath.Join(work, name), c, direction, Options{Command: docker, Threads: aijProcesses()},
-		&logf{w: testLog{t}})
+		&logf{w: testLog{t}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

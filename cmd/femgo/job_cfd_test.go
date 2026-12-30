@@ -142,7 +142,7 @@ func TestJobCfdRefused(t *testing.T) {
 		"wind too":    `{"kind": "cfd_wind", "cfd": {}, "wind": {}, "geo": {}}`,
 		"cfd in wind": `{"kind": "wind", "wind": {}, "cfd": {}, "geo": {}}`,
 		"other grid":  strings.Replace(cfdJob, `"dy": 5, "nx": 12`, `"dy": 5, "nx": 13`, 1),
-		"too large":   strings.Replace(cfdJob, `"maxCells": 100000`, `"maxCells": 9000000`, 1),
+		"too large":   strings.Replace(cfdJob, `"maxCells": 100000`, `"maxCells": 11000000`, 1),
 		"no times":    strings.Replace(cfdJob, `"times": [{"t": 0, "speed": 6, "direction": 270}, {"t": 3600, "speed": 4, "direction": 0}]`, `"times": []`, 1),
 	}
 	for name, input := range cases {
@@ -151,21 +151,6 @@ func TestJobCfdRefused(t *testing.T) {
 		if code != 1 || list[len(list)-1]["model"] != true {
 			t.Errorf("%s: %d %v", name, code, list)
 		}
-	}
-}
-
-// The memory limits the steady cases calculated at a time, not the processes of a transient one
-func TestCfdThreads(t *testing.T) {
-	c := &cfd.Cases{MaxCells: 1_000_000} // 2200 MB
-	if n := cfdThreads(c, 8, 7000); n != 3 {
-		t.Errorf("steady: %d", n)
-	}
-	if n := cfdThreads(c, 8, 2300); n != 1 {
-		t.Errorf("steady, a single one: %d", n)
-	}
-	c.Method = cfd.MethodLES
-	if n := cfdThreads(c, 8, 2300); n != 8 {
-		t.Errorf("transient: %d", n)
 	}
 }
 

@@ -37,12 +37,23 @@ type Options struct {
 	Cache string
 	// told when a case is done: its file in Cache
 	OnCase func(file string, done, total int)
+	// the memory of all the cases calculated at a time, MB (0: not limited). The mesh of the first direction tells how
+	// many fit, up to Threads
+	MemoryMB int
+	// told at once of what the result will warn of the mesh and the memory: a case takes hours
+	Warn func(text string)
 }
+
+// CaseMB is about the memory of a case of so many cells: some 2 kB a cell (measured with
+// 1.58 M cells: 2.9 GB simpleFoam and 2.4 GB snappyHexMesh, one after the other)
+func CaseMB(cells int) int { return cells*2/1000 + 200 }
 
 // CaseInfo is how the case of a direction went
 type CaseInfo struct {
 	Direction float64 `json:"direction"`
 	Cells     int     `json:"cells"`
+	// the mesher stopped refining at the most cells (MaxCells): there are cells larger than those asked for
+	Full bool `json:"full,omitempty"`
 	// of a transient case, its steps and whether it calculated all of them
 	Iterations int  `json:"iterations"`
 	Converged  bool `json:"converged"`
@@ -167,8 +178,36 @@ func meshSteps() [][]string {
 	return [][]string{{"blockMesh"}, {"surfaceFeatureExtract"}, {"snappyHexMesh", "-overwrite"}, {"checkMesh", "-constant"}}
 }
 
-// runCase calculates the case of a direction in its folder
-func runCase(ctx context.Context, dir string, c *Cases, direction float64, opt Options, log *logf) (*caseData, error) {
+// meshFull says whether the mesher stopped at the most cells, which it only tells in its log. It discards the cells inside
+// the buildings afterwards, so the mesh may have many less.
+func meshFull(dir string, cells, most int) bool {
+	data, _ := os.ReadFile(filepath.Join(dir, "log.snappyHexMesh"))
+	return bytes.Contains(data, []byte("since reached limit")) || cells > most*95/100
+}
+
+// killed says whether a tool was killed from outside, as the kernel does when there is no memory left (the wrapper of
+// OpenFOAM is a shell: 128 + 9)
+func killed(err error) bool {
+	var e *exec.ExitError
+	return errors.As(err, &e) && (e.ExitCode() == 137 || strings.Contains(e.Error(), "signal: killed"))
+}
+
+const lessMemory = "larger cells on the buildings (cellSize), a smaller area or more memory"
+
+// toolError is the error of a tool of OpenFOAM
+func toolError(direction float64, tool, log string, err error, memoryMB int) error {
+	if killed(err) {
+		has := ""
+		if memoryMB > 0 {
+			has = fmt.Sprintf(" of %d MB", memoryMB)
+		}
+		return fmt.Errorf("direction %g°: %s was killed, most likely because the memory%s ran out: %s", direction, tool, has, lessMemory)
+	}
+	return fmt.Errorf("direction %g°: %s failed: %v%s", direction, tool, err, tail(log))
+}
+
+// runCase calculates the case of a direction in its folder. meshed is told the cells of its mesh
+func runCase(ctx context.Context, dir string, c *Cases, direction float64, opt Options, log *logf, meshed func(cells int, full bool)) (*caseData, error) {
 	begin := time.Now()
 	d, err := writeCase(dir, c, direction)
 	if err != nil {
@@ -191,13 +230,8 @@ func runCase(ctx context.Context, dir string, c *Cases, direction float64, opt O
 		steps = append(steps[:len(steps)-1], lesSteps(processes)...)
 		log.printf("direction %g°: transient, %d steps of %.2f s, the average from the step %d, %d processes", direction, plan.end, plan.dt, plan.start, processes)
 	}
+	cells, full := 0, false
 	for _, step := range steps {
-		if c.les() && step[0] == "setExprFields" {
-			// snappyHexMesh stops refining at the most cells, without telling: a transient case with coarse cells is not worth its hours
-			if n := meshCells(filepath.Join(dir, "log.checkMesh")); n > c.MaxCells*95/100 {
-				return nil, fmt.Errorf("direction %g°: the mesh reaches the most cells (%d of %d): raise maxCells, or cellSize", direction, n, c.MaxCells)
-			}
-		}
 		name := filepath.Join(dir, "log."+step[0])
 		f, err := os.Create(name)
 		if err != nil {
@@ -215,10 +249,24 @@ func runCase(ctx context.Context, dir string, c *Cases, direction float64, opt O
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			return nil, fmt.Errorf("direction %g°: %s failed: %v%s", direction, step[0], err, tail(name))
+			return nil, toolError(direction, step[0], name, err, opt.MemoryMB)
+		}
+		if step[0] == "checkMesh" {
+			cells = meshCells(name)
+			full = meshFull(dir, cells, c.MaxCells)
+			// a transient case with coarse cells is not worth its hours
+			if full && c.les() {
+				return nil, fmt.Errorf("direction %g°: the mesh reaches the most cells (%d of %d): raise maxCells, or cellSize", direction, cells, c.MaxCells)
+			}
+			if need := CaseMB(cells); opt.MemoryMB > 0 && need > opt.MemoryMB {
+				return nil, fmt.Errorf("direction %g°: the mesh has %d cells and needs about %d MB, and the cases may take %d MB: %s", direction, cells, need, opt.MemoryMB, lessMemory)
+			}
+			if meshed != nil {
+				meshed(cells, full)
+			}
 		}
 	}
-	info := CaseInfo{Direction: direction, Cells: meshCells(filepath.Join(dir, "log.checkMesh"))}
+	info := CaseInfo{Direction: direction, Cells: cells, Full: full}
 	info.Iterations, info.Converged, info.Residual = solverRun(filepath.Join(dir, "log.simpleFoam"))
 	if c.les() {
 		solver := "log.pimpleFoam"
@@ -413,6 +461,7 @@ func Run(ctx context.Context, m *Model, opt Options) (*Result, error) {
 		}
 		todo = append(todo, k)
 	}
+	memoryText := "" // the warning of the memory
 	log.printf("%d directions: %d from the cache, %d to calculate", len(directions), len(directions)-len(todo), len(todo))
 	if len(todo) > 0 {
 		work := opt.Work
@@ -442,46 +491,82 @@ func Run(ctx context.Context, m *Model, opt Options) (*Result, error) {
 		jobs := make(chan int)
 		var wg sync.WaitGroup
 		// the transient cases go one at a time, each with all the processes
-		atATime := threads
+		atATime := min(threads, len(todo))
 		opt.Threads = threads
 		if c.les() {
 			atATime = 1
 		}
-		for range min(atATime, len(todo)) {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				for k := range jobs {
-					d := directions[k]
-					dir := filepath.Join(work, fmt.Sprintf("dir_%05.1f", d))
-					cd, err := runCase(ctx, dir, c, d, opt, log)
-					if err != nil {
+		warn := func(text string) {
+			log.printf("%s", text)
+			if opt.Warn != nil {
+				opt.Warn(text)
+			}
+		}
+		var worker func()
+		// with a limit of memory a single case starts, and the others when its mesh tells how many fit
+		var first, fullOnce sync.Once
+		meshed := func(d float64) func(cells int, full bool) {
+			return func(cells int, full bool) {
+				if full {
+					fullOnce.Do(func() { warn(fullText([]float64{d}, c)) })
+				}
+				if opt.MemoryMB > 0 {
+					first.Do(func() {
+						// the mesh of another direction may have some more
+						n := max(1, min(atATime, opt.MemoryMB/CaseMB(cells*11/10)))
+						if n < atATime {
+							memoryText = fmt.Sprintf("the memory of the cases, %d MB, only allows %d directions at a time (some %d MB each); the CPUs would do %d: with more memory it ends sooner",
+								opt.MemoryMB, n, CaseMB(cells), atATime)
+							warn(memoryText)
+						}
+						for range n - 1 {
+							wg.Add(1)
+							go worker()
+						}
+					})
+				}
+			}
+		}
+		worker = func() {
+			defer wg.Done()
+			for k := range jobs {
+				d := directions[k]
+				dir := filepath.Join(work, fmt.Sprintf("dir_%05.1f", d))
+				cd, err := runCase(ctx, dir, c, d, opt, log, meshed(d))
+				if err != nil {
+					cancel(err)
+					continue
+				}
+				cd.Hash = hash
+				if !opt.Keep {
+					os.RemoveAll(dir)
+				}
+				mu.Lock()
+				cases[k] = cd
+				done++
+				n := done
+				mu.Unlock()
+				log.printf("direction %g°: %d cells, %d iterations%s, %.0f s", d, cd.Info.Cells, cd.Info.Iterations,
+					map[bool]string{true: " (converged)", false: ""}[cd.Info.Converged], cd.Info.Seconds)
+				if opt.Cache != "" {
+					file := filepath.Join(opt.Cache, CaseFile(d))
+					if err := cd.write(file); err != nil {
 						cancel(err)
 						continue
 					}
-					cd.Hash = hash
-					if !opt.Keep {
-						os.RemoveAll(dir)
-					}
-					mu.Lock()
-					cases[k] = cd
-					done++
-					n := done
-					mu.Unlock()
-					log.printf("direction %g°: %d cells, %d iterations%s, %.0f s", d, cd.Info.Cells, cd.Info.Iterations,
-						map[bool]string{true: " (converged)", false: ""}[cd.Info.Converged], cd.Info.Seconds)
-					if opt.Cache != "" {
-						file := filepath.Join(opt.Cache, CaseFile(d))
-						if err := cd.write(file); err != nil {
-							cancel(err)
-							continue
-						}
-						if opt.OnCase != nil {
-							opt.OnCase(file, n, len(directions))
-						}
+					if opt.OnCase != nil {
+						opt.OnCase(file, n, len(directions))
 					}
 				}
-			}()
+			}
+		}
+		begin := atATime
+		if opt.MemoryMB > 0 {
+			begin = 1
+		}
+		for range begin {
+			wg.Add(1)
+			go worker()
 		}
 	send:
 		for _, k := range todo {
@@ -498,6 +583,9 @@ func Run(ctx context.Context, m *Model, opt Options) (*Result, error) {
 		}
 	}
 	r := compose(m, directions, cases)
+	if memoryText != "" {
+		r.Warnings = append(r.Warnings, memoryText)
+	}
 	if m.Comfort != nil {
 		var warnings []string
 		r.Comfort, warnings = comfort(m, directions, cases)

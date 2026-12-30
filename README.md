@@ -106,7 +106,10 @@ wind of the probes at each time and height, the greatest speed and speed-up) and
 `{"kind": "cfd_wind", "cfd": {…cfd.Model…}, "geo": {…}}`: OpenFOAM (its tool `openfoam`, as in the images of OpenCFD)
 calculates the cases of the directions that are not in the folder `cache/` of the job, each new one written there
 and told by `{"event": "case", "file": "cache/case_090.0.bin", "done": …, "total": …}`; it writes `result.json` (the
-cases, the wind of the probes, the greatest speed) and the geo set `geo/<name>/` as a wind. With
+cases, the wind of the probes, the greatest speed) and the geo set `geo/<name>/` as a wind. `maxCells` (10 M) is only a
+limit: the mesh is that of `cellSize`, and its first direction tells how many fit at a time in `-max-memory`. When a mesh
+reaches the limit, or the memory allows fewer than the CPUs, `{"event": "warning", "text": …}` tells it at once, and the
+result at the end; a direction that does not fit in the memory stops the job before it is calculated. With
 `cfd.mesh = {"direction": 270}` it only makes the mesh of that direction, the same as that of its calculation, and
 writes `mesh.bin` (its faces on each building, the ground and the box, and those of a section: `cfd.ReadMesh`) and
 `result.json` (its cells and measures); of `geo` only the name is needed. SIGTERM stops it. In Go the same is

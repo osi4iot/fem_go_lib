@@ -62,7 +62,8 @@ type Cases struct {
 	GroundRoughness float64 `json:"groundRoughness,omitempty"`
 	// the heights above the ground where the wind is sampled, m (none: 1.75 and 10)
 	Heights []float64 `json:"heights,omitempty"`
-	// the size of the cells on the buildings, m (0: 1), and the most cells of a case (0: 3 M)
+	// the size of the cells on the buildings, m (0: 1), and the most cells of a case (0: 10 M): only a limit, which
+	// does not choose the mesh (a small one, under 3 M, also makes the cells far away larger)
 	CellSize float64 `json:"cellSize,omitempty"`
 	MaxCells int     `json:"maxCells,omitempty"`
 	// the most iterations of simpleFoam (0: 1500)
@@ -142,7 +143,7 @@ func (c *Cases) Defaults() {
 		c.CellSize = 1
 	}
 	if c.MaxCells == 0 {
-		c.MaxCells = 3_000_000
+		c.MaxCells = MaxCases
 	}
 	if c.Iterations == 0 {
 		c.Iterations = 1500

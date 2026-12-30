@@ -67,8 +67,10 @@ type MeshInfo struct {
 	// the buildings and surfaces drawn on which the mesh has no face: smaller than its cells
 	Lost []string `json:"lost"`
 	// the mesher stopped refining at the most cells (MaxCells)
-	Full    bool    `json:"full"`
-	Seconds float64 `json:"seconds"`
+	Full bool `json:"full"`
+	// about the memory of the calculation of the direction (CaseMB)
+	MemoryMB int     `json:"memoryMB"`
+	Seconds  float64 `json:"seconds"`
 }
 
 // Mesh is the mesh of a case as OpenFOAM calculates it: its faces on the buildings, the ground and the box, and a section
@@ -121,7 +123,7 @@ func MakeMesh(ctx context.Context, m *Model, opt Options) (*Mesh, error) {
 			return nil, ctx.Err()
 		}
 		if err != nil && step[0] != "checkMesh" {
-			return nil, fmt.Errorf("direction %g°: %s failed: %v%s", direction, step[0], err, tail(name))
+			return nil, toolError(direction, step[0], name, err, opt.MemoryMB)
 		}
 	}
 	p, err := readPolyMesh(filepath.Join(dir, "constant", "polyMesh"))
@@ -133,6 +135,7 @@ func MakeMesh(ctx context.Context, m *Model, opt Options) (*Mesh, error) {
 		return nil, err
 	}
 	out.Direction = direction
+	out.Full = meshFull(dir, out.Cells, c.MaxCells)
 	out.Seconds = time.Since(begin).Seconds()
 	log.printf("direction %g°: %d cells, %d hexahedra, %d faces drawn, %.0f s", direction, out.Cells, out.Hexahedra, out.Faces, out.Seconds)
 	return out, nil
@@ -335,7 +338,7 @@ func (b *partBuilder) add(p *polyMesh, f frame, k int, turn bool) {
 // parts shares the faces of the mesh among the parts of the case
 func (p *polyMesh) parts(c *Cases, d domain, f frame) (*Mesh, error) {
 	out := &Mesh{MeshInfo: MeshInfo{Length: d.max[0] - d.min[0], Width: d.max[1] - d.min[1], Height: d.max[2], Cell: d.h0, CellSize: c.CellSize,
-		Cells: p.cells, Lost: []string{}, Full: p.cells > c.MaxCells*95/100}}
+		Cells: p.cells, Lost: []string{}, MemoryMB: CaseMB(p.cells)}}
 	perCell := make([]uint8, p.cells)
 	for _, cells := range [2][]int32{p.owner, p.neighbour} {
 		for _, k := range cells {

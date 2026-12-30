@@ -81,9 +81,10 @@ func newDomain(c *Cases, f frame, s *solid) domain {
 	}
 	d.min[2] = zlo
 	d.max[2] = math.Max(math.Max(s.max[2]+5*H, zhi+6*H), zhi+2*c.Heights[len(c.Heights)-1]+20)
-	// the background: a quarter of the cells, the rest for the refinements
+	// the background: a quarter of the cells of an ordinary case, the rest for the refinements. Not of a higher limit: it
+	// would only make the air far away finer
 	volume := (d.max[0] - d.min[0]) * (d.max[1] - d.min[1]) * (d.max[2] - d.min[2])
-	h0 := math.Cbrt(volume / (0.25 * float64(c.MaxCells)))
+	h0 := math.Cbrt(volume / (0.25 * float64(min(c.MaxCells, backgroundCells))))
 	d.levels = 0
 	for c.CellSize*math.Pow(2, float64(d.levels)) < h0 && d.levels < 7 {
 		d.levels++
@@ -111,6 +112,9 @@ func newDomain(c *Cases, f frame, s *solid) domain {
 	d.inside = vec{d.min[0] + 0.37*d.h0, d.min[1] + 0.41*d.h0, d.max[2] - 0.43*d.h0}
 	return d
 }
+
+// the cells of the case that sizes the background
+const backgroundCells = 3_000_000
 
 func (d domain) cells() int { return d.n[0] * d.n[1] * d.n[2] }
 
