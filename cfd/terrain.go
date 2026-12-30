@@ -128,7 +128,7 @@ func (g *ground) at(x, y float64) float64 {
 
 // surface is the ground as triangles over a box of the frame, cells about h apart
 func (g *ground) surface(lo, hi [2]float64, h float64) *solid {
-	s := &solid{min: vec{math.Inf(1), math.Inf(1), math.Inf(1)}, max: vec{math.Inf(-1), math.Inf(-1), math.Inf(-1)}}
+	s := newSolid()
 	nx, ny := max(1, int(math.Ceil((hi[0]-lo[0])/h))), max(1, int(math.Ceil((hi[1]-lo[1])/h)))
 	hx, hy := (hi[0]-lo[0])/float64(nx), (hi[1]-lo[1])/float64(ny)
 	z := make([]float64, (nx+1)*(ny+1))

@@ -140,53 +140,67 @@ const below = 1.0
 
 // buildingsIn is the buildings and surfaces of the cases in a frame, z from the datum of the cases (terrain.go)
 func buildingsIn(c *Cases, f frame) *solid {
-	s := &solid{min: vec{math.Inf(1), math.Inf(1), math.Inf(1)}, max: vec{math.Inf(-1), math.Inf(-1), math.Inf(-1)}}
+	s := newSolid()
 	datum := c.datum()
-	for _, b := range c.Buildings {
-		p := footprint(b.Footprint)
-		if len(p) < 3 {
-			continue
-		}
-		q := make([][2]float64, len(p))
-		for k, x := range p {
-			q[k][0], q[k][1] = f.to(x[0], x[1])
-		}
-		// a rotation keeps the order
-		at := func(k int, z float64) vec { return vec{q[k][0], q[k][1], z} }
-		base := 0.0
-		if c.Terrain != nil {
-			base = b.Base - datum
-		}
-		top, bottom := base+b.Height, base-below
-		s.tall = math.Max(s.tall, b.Height)
-		if b.sloped() {
-			slopedBuilding(s, &b, p, f, base+b.eaves(), bottom, math.Max(2*c.CellSize, 1))
-			continue
-		}
-		for k := range q {
-			l := (k + 1) % len(q)
-			s.add(at(k, bottom), at(l, bottom), at(l, top))
-			s.add(at(k, bottom), at(l, top), at(k, top))
-		}
-		for _, t := range earClip(q) {
-			s.add(at(t[0], top), at(t[1], top), at(t[2], top))
-			s.add(at(t[0], bottom), at(t[2], bottom), at(t[1], bottom))
-		}
+	for k := range c.Buildings {
+		addBuilding(s, c, &c.Buildings[k], f, datum)
 	}
-	for _, m := range c.Surfaces {
-		pts := make([]vec, len(m.Points))
-		lo, hi := math.Inf(1), math.Inf(-1)
-		for k, p := range m.Points {
-			x, y := f.to(p[0], p[1])
-			pts[k] = vec{x, y, p[2] - datum}
-			lo, hi = math.Min(lo, p[2]), math.Max(hi, p[2])
-		}
-		s.tall = math.Max(s.tall, hi-lo)
-		for _, t := range m.Triangles {
-			s.add(pts[t[0]], pts[t[1]], pts[t[2]])
-		}
+	for k := range c.Surfaces {
+		addSurface(s, &c.Surfaces[k], f, datum)
 	}
 	return s
+}
+
+func newSolid() *solid {
+	return &solid{min: vec{math.Inf(1), math.Inf(1), math.Inf(1)}, max: vec{math.Inf(-1), math.Inf(-1), math.Inf(-1)}}
+}
+
+// addBuilding adds a building of the cases (nothing of a footprint without area)
+func addBuilding(s *solid, c *Cases, b *Building, f frame, datum float64) {
+	p := footprint(b.Footprint)
+	if len(p) < 3 {
+		return
+	}
+	q := make([][2]float64, len(p))
+	for k, x := range p {
+		q[k][0], q[k][1] = f.to(x[0], x[1])
+	}
+	// a rotation keeps the order
+	at := func(k int, z float64) vec { return vec{q[k][0], q[k][1], z} }
+	base := 0.0
+	if c.Terrain != nil {
+		base = b.Base - datum
+	}
+	top, bottom := base+b.Height, base-below
+	s.tall = math.Max(s.tall, b.Height)
+	if b.sloped() {
+		slopedBuilding(s, b, p, f, base+b.eaves(), bottom, math.Max(2*c.CellSize, 1))
+		return
+	}
+	for k := range q {
+		l := (k + 1) % len(q)
+		s.add(at(k, bottom), at(l, bottom), at(l, top))
+		s.add(at(k, bottom), at(l, top), at(k, top))
+	}
+	for _, t := range earClip(q) {
+		s.add(at(t[0], top), at(t[1], top), at(t[2], top))
+		s.add(at(t[0], bottom), at(t[2], bottom), at(t[1], bottom))
+	}
+}
+
+// addSurface adds a surface of the cases
+func addSurface(s *solid, m *Surface, f frame, datum float64) {
+	pts := make([]vec, len(m.Points))
+	lo, hi := math.Inf(1), math.Inf(-1)
+	for k, p := range m.Points {
+		x, y := f.to(p[0], p[1])
+		pts[k] = vec{x, y, p[2] - datum}
+		lo, hi = math.Min(lo, p[2]), math.Max(hi, p[2])
+	}
+	s.tall = math.Max(s.tall, hi-lo)
+	for _, t := range m.Triangles {
+		s.add(pts[t[0]], pts[t[1]], pts[t[2]])
+	}
 }
 
 // slopedBuilding adds a building with a roof that is not flat: the triangles of its footprint cut in pieces about
