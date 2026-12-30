@@ -44,6 +44,15 @@ type Options struct {
 	Warn func(text string)
 }
 
+// CasesAtATime is how many directions fit in a memory, by the cells of the mesh of one of them; 0: not even that one.
+func CasesAtATime(memoryMB, cells int) int {
+	if CaseMB(cells) > memoryMB {
+		return 0
+	}
+	// (the mesh of another direction may have some more)
+	return max(1, memoryMB/CaseMB(cells*11/10))
+}
+
 // CaseMB is about the memory of a case of so many cells: some 2 kB a cell (measured with
 // 1.58 M cells: 2.9 GB simpleFoam and 2.4 GB snappyHexMesh, one after the other)
 func CaseMB(cells int) int { return cells*2/1000 + 200 }
@@ -512,8 +521,7 @@ func Run(ctx context.Context, m *Model, opt Options) (*Result, error) {
 				}
 				if opt.MemoryMB > 0 {
 					first.Do(func() {
-						// the mesh of another direction may have some more
-						n := max(1, min(atATime, opt.MemoryMB/CaseMB(cells*11/10)))
+						n := max(1, min(atATime, CasesAtATime(opt.MemoryMB, cells)))
 						if n < atATime {
 							memoryText = fmt.Sprintf("the memory of the cases, %d MB, only allows %d directions at a time (some %d MB each); the CPUs would do %d: with more memory it ends sooner",
 								opt.MemoryMB, n, CaseMB(cells), atATime)

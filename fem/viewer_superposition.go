@@ -903,8 +903,15 @@ func (x *viewerExporter) caseArrows(size float64, centre vec3) {
 		name := x.content.byGiven[given]
 		s := symbolMesh{x: x, v: x.mesh("_loads_" + name)}
 		s.v.symbols, s.v.of = "loads", []string{name}
-		x.loadArrows(s, size)
+		suctions := x.suctionMesh("_suctions_" + name)
+		if suctions.v != nil {
+			suctions.v.of = s.v.of
+		}
+		x.loadArrows(s, suctions, size)
 		s.filled(centre)
+		if suctions.v != nil {
+			suctions.filled(centre)
+		}
 		restore()
 	}
 }

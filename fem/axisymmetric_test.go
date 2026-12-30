@@ -319,7 +319,7 @@ func TestSpinSymbol(t *testing.T) {
 	}
 	if err := buildViewer(t.Context(), m, Options{}, map[string]any{"revolve": 360, "symbols": true}, func(x *viewerExporter, _ *Result) error {
 		for _, v := range x.meshes {
-			if v.symbols == "loads" && (len(v.labels) != 1 || v.labels[0] != "Spin: 3000 rpm (314.2 rad/s)") {
+			if v.symbols == "loads" && !v.suction && (len(v.labels) != 1 || v.labels[0] != "Spin: 3000 rpm (314.2 rad/s)") {
 				t.Errorf("labels %q", v.labels)
 			}
 		}

@@ -202,14 +202,22 @@ func UpdateViewer(ctx context.Context, m *Model, opt Options, options any) (_ *V
 
 // update writes the message of the meshes built.
 func (x *viewerExporter) update() (*ViewerUpdate, error) {
+	asked := x.p.only != nil
+	if !asked && len(x.states) > 1 {
+		x.dropped = map[string]bool{loadPressure: true} // (of every instant: the arrows tell it)
+	}
 	out, err := x.updateOnce()
 	var large *tooLargeError
-	if errors.As(err, &large) && x.p.only == nil && x.dropped == nil {
+	if errors.As(err, &large) && !asked && x.pressures != nil && !x.dropped[loadPressure] {
+		x.dropped = map[string]bool{loadPressure: true}
+		out, err = x.updateOnce()
+	}
+	if errors.As(err, &large) && !asked {
 		// without the second face of the shells, which nobody asked for, it may fit
 		second := map[string]string{"top": "Shell_Bottom_Von_Mises", "mid": "Shell_Bottom_Von_Mises", "bottom": "Shell_Top_Von_Mises"}[x.p.surface]
 		for _, v := range x.meshes {
 			if v.onVertex[second] != nil {
-				x.dropped = map[string]bool{second: true}
+				x.dropped = map[string]bool{second: true, loadPressure: true}
 				return x.updateOnce()
 			}
 		}

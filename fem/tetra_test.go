@@ -317,7 +317,8 @@ func TestFaceLoadArrows(t *testing.T) {
 		labels []string
 	}{
 		"plane": {plane, 4 + 2, []string{"p = 0 … 4.91 kPa", "p = 14.7 … 19.6 kPa", "qy = −500 N/m"}},
-		"solid": {solid, 16 + 8, []string{"p = 0 … 4.91 kPa", "p = 14.7 … 19.6 kPa", "p = 1.00 kPa"}},
+		// zones of about 0.22 m (viewer_pressures.go): each with the pressure of the liquid at its middle
+		"solid": {solid, 9*9 + 4*9, []string{"p = 1.09 kPa", "p = 18.5 kPa", "p = 1.00 kPa"}},
 	} {
 		m, err := ParseJSON([]byte(c.model))
 		if err != nil {
@@ -329,7 +330,7 @@ func TestFaceLoadArrows(t *testing.T) {
 		}
 		var loads *ViewerMesh
 		for i, v := range x.Results.MeshResults {
-			if v.Symbols == "loads" {
+			if v.Symbols == "loads" && strings.HasSuffix(v.Name, "_loads") {
 				loads = &x.Results.MeshResults[i]
 			}
 		}

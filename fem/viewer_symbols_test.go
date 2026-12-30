@@ -371,7 +371,9 @@ func TestViewerSymbolsOutsideTheContinuum(t *testing.T) {
 	err := buildViewer(context.Background(), m, Options{}, map[string]any{"symbols": true, "diagrams": []any{}}, func(x *viewerExporter, _ *Result) error {
 		meshes := map[string]*viewerMesh{}
 		for _, v := range x.meshes {
-			meshes[v.symbols] = v
+			if !v.suction {
+				meshes[v.symbols] = v
+			}
 		}
 		// the extent of the points of each label
 		boxes := func(v *viewerMesh) map[string][2]vec3 {

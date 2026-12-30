@@ -113,6 +113,8 @@ type ViewerField struct {
 	Hidden bool `json:"hidden,omitempty"`
 	// the viewer draws it with arrows too
 	Vector *ViewerVector `json:"vector,omitempty"`
+	// its sign matters: the viewer colours it from blue (negative) through white (zero) to red
+	Diverging bool `json:"diverging,omitempty"`
 }
 
 // ViewerVector is how the viewer draws a result with arrows, and the results that give their components: the principal
@@ -410,6 +412,7 @@ type viewerMesh struct {
 	offsets  []vec3 // of each point of a strip: its direction
 	scale    float64
 	symbols  string    // "loads" or "supports" (viewer_symbols.go)
+	suction  bool      // loads that leave the surface: with a colour of their own
 	of       []string  // as ViewerMesh.Of
 	labels   []string  // what each symbol is, for the pointer
 	labelOf  []int     // of each point: 1 + its label (0 none)
@@ -708,6 +711,10 @@ type viewerExporter struct {
 	animation *ViewerAnimation
 	pathLoads []float64 // of a static path: the load factor of each state
 	shotTimes []float64 // of the snapshots: the time of each state
+	// the side of each shell element that is outside, 2 when the other one is inside (viewer_pressures.go)
+	outsides      map[int]int8
+	pressures     []casePressures
+	pressuresDone bool
 	// the bars on each node, for the symbols (viewer_symbols.go)
 	barsAt map[int][]int
 	// the box around the support symbols of each node, where the arrows of its reactions end
@@ -1043,10 +1050,23 @@ func (x *viewerExporter) solids(v *viewerMesh) {
 		return index[k]
 	}
 	if m.Dim == 3 {
+		pressures := x.statePressures()
 		for _, f := range m.freeFaces() {
 			at := func(i int) int { return point([]int{f.nodes[i]}, []float64{1}, 0, f.nodes[i], 0) }
+			corners := faceCorners(f)
 			for _, t := range faceTriangles(len(f.nodes)) {
 				v.part(at(t[0]), at(t[1]), at(t[2]), edgesOfPart(len(f.nodes), t))
+				for s, p := range pressures {
+					loads := p.faces[pressedKey(f.nodes[:corners])]
+					for _, i := range t {
+						if i < corners {
+							v.push(v.onVertex, loadPressure, s, loads[f.nodes[i]])
+						} else { // the middle of a side
+							a, b := i-corners, (i-corners+1)%corners
+							v.push(v.onVertex, loadPressure, s, (loads[f.nodes[a]]+loads[f.nodes[b]])/2)
+						}
+					}
+				}
 			}
 		}
 		return
@@ -1162,6 +1182,12 @@ func (x *viewerExporter) shells(v *viewerMesh) {
 		v.triangle(at[0], at[1], at[2])
 		if el.shell != nil {
 			v.localX = append(v.localX, x.place(el.shell.axes[0]))
+		}
+		for s, p := range x.statePressures() {
+			loads := p.shells[k]
+			for i := range 3 {
+				v.push(v.onVertex, loadPressure, s, loads[i])
+			}
 		}
 		for s := range x.states {
 			sh := x.states[s].r.Shells
@@ -1737,6 +1763,7 @@ var fieldOrder = []ViewerField{
 	{ResultName: "Contact_Pressure", Units: "Pa", Description: "the pressure of contact on the slave surfaces (positive pushing)"},
 	{ResultName: "Contact_Wear", Units: "m", Description: "the depth worn, on the slave surfaces"},
 	{ResultName: "Ground_Pressure", Units: "Pa", Description: "the pressure of the ground supports on surfaces (positive pushing)"},
+	{ResultName: loadPressure, Units: "Pa", Diverging: true, Description: "the load on the surfaces, normal to them: positive pushing on the outside, negative sucking (on a slab or a canopy, the outside is its upper side)"},
 	{ResultName: "Heat_Flux_X", Units: "W/m²"}, {ResultName: "Heat_Flux_Y", Units: "W/m²"}, {ResultName: "Heat_Flux_Z", Units: "W/m²"},
 	// those of the shells with ' are in the local axes of each element
 	{ResultName: "Shell_Nx'", Units: "N/m"}, {ResultName: "Shell_Ny'", Units: "N/m"}, {ResultName: "Shell_Nxy'", Units: "N/m"},
@@ -2065,6 +2092,10 @@ func (x *viewerExporter) write() (*ViewerResults, error) {
 			top := math.Max(math.Abs(lo[i]), math.Abs(hi[i]))
 			f.MinValue, f.MaxValue = -top, top
 		}
+		if f.Diverging { // zero in the middle
+			top := math.Max(math.Abs(f.MinValue), math.Abs(f.MaxValue))
+			f.MinValue, f.MaxValue = -top, top
+		}
 		if r := x.p.ranges[f.ResultName]; r != nil {
 			f.MinValue, f.MaxValue = r[0], r[1]
 		}
@@ -2113,6 +2144,9 @@ func (x *viewerExporter) glb() ([]byte, error) {
 		}
 		p, n := write(pos, true), write(v.normals, false)
 		material := map[string]int{"": 0, "loads": 1, "supports": 2, "reactions": 3, "reaction_moments": 4}[v.symbols]
+		if v.suction {
+			material = 5
+		}
 		meshes = append(meshes, object{"name": v.name, "primitives": []object{{"attributes": object{"POSITION": p, "NORMAL": n}, "material": material}}})
 		nodes = append(nodes, object{"name": v.name, "mesh": i, "extras": object{"type": "femObject"}})
 		order = append(order, i)
@@ -2129,6 +2163,8 @@ func (x *viewerExporter) glb() ([]byte, error) {
 			{"name": "fem_reactions", "doubleSided": true, "pbrMetallicRoughness": object{"baseColorFactor": []float64{0.15, 0.7, 0.3, 1}, "metallicFactor": 0.0, "roughnessFactor": 0.6}},
 			// the moments of the reactions, purple
 			{"name": "fem_reaction_moments", "doubleSided": true, "pbrMetallicRoughness": object{"baseColorFactor": []float64{0.62, 0.3, 0.85, 1}, "metallicFactor": 0.0, "roughnessFactor": 0.6}},
+			// the loads that suck, blue (viewer_pressures.go)
+			{"name": "fem_suctions", "doubleSided": true, "pbrMetallicRoughness": object{"baseColorFactor": []float64{0.05, 0.3, 0.95, 1}, "metallicFactor": 0.0, "roughnessFactor": 0.6}},
 		},
 	})
 	if err != nil {

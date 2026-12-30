@@ -291,7 +291,7 @@ func TestSuperposedContinuum(t *testing.T) {
 	for _, mesh := range u.Meshes {
 		of += len(mesh.Of)
 	}
-	if of != 2 {
+	if of != 4 { // those that push and those that suck, of each case
 		t.Errorf("%d meshes of loads", of)
 	}
 }

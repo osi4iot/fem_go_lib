@@ -19,7 +19,7 @@ import (
 // (lifts).
 
 // maxSymbols bounds the arrows of the distributed loads and the springs of the ground, which are spread over the
-// elements: the live updates must fit in a message. The pressures on the shells are fewer: they are many elements.
+// elements: the live updates must fit in a message. Those on surfaces are fewer: lines join them (viewer_pressures.go).
 const (
 	maxSymbols      = 200
 	maxShellSymbols = 120
@@ -334,6 +334,7 @@ func (x *viewerExporter) symbols() {
 	}
 	loads := symbolMesh{x: x, v: x.mesh("_loads")}
 	loads.v.symbols = "loads"
+	suctions := x.suctionMesh("_suctions")
 	supports := symbolMesh{x: x, v: x.mesh("_supports")}
 	supports.v.symbols = "supports"
 	reactions := symbolMesh{x: x, v: x.mesh("_reactions")}
@@ -341,7 +342,7 @@ func (x *viewerExporter) symbols() {
 	moments := symbolMesh{x: x, v: x.mesh("_reaction_moments")}
 	moments.v.symbols = "reaction_moments"
 	if !x.parametric { // (the loads of each point are its own)
-		x.loadArrows(loads, size)
+		x.loadArrows(loads, suctions, size)
 		x.spinArrow(loads, size)
 	}
 	x.supportSymbols(supports, size)
@@ -349,9 +350,23 @@ func (x *viewerExporter) symbols() {
 	x.plasticSymbols(supports, size)
 	x.lineHingeSymbols(supports, size)
 	x.reactionArrows(reactions, moments, size)
-	for _, s := range []symbolMesh{loads, supports, reactions, moments} {
-		s.filled(centre)
+	for _, s := range []symbolMesh{loads, suctions, supports, reactions, moments} {
+		if s.v != nil {
+			s.filled(centre)
+		}
 	}
+}
+
+// suctionMesh is the mesh of the loads that suck, only in the models with surfaces (or sides, in 2D) that may have them.
+func (x *viewerExporter) suctionMesh(name string) symbolMesh {
+	for _, el := range x.m.elems {
+		if el.shell != nil || el.typ.kind == kindSolid {
+			s := symbolMesh{x: x, v: x.mesh(name)}
+			s.v.symbols, s.v.suction = "loads", true
+			return s
+		}
+	}
+	return symbolMesh{x: x}
 }
 
 // boundaryNormals finds the outward normal of the boundary of the continuum at its nodes (not those of bars): the
@@ -690,6 +705,9 @@ type arrowAt struct {
 	side float64
 }
 
+// sucks tells whether a load on a side of the continuum leaves it.
+func (a *arrowAt) sucks() bool { return a.out != (vec3{}) && a.f.dot(a.out) > 0.7*a.f.norm() }
+
 // siValue writes a value with three significant digits, in k, M or G of its unit when it is large.
 func siValue(v float64, unit string) string {
 	shown, prefix := v, ""
@@ -742,17 +760,20 @@ func (x *viewerExporter) spinArrow(s symbolMesh, size float64) {
 	s.arc(vec3{0, top + 0.08*size, 0}, vec3{0, 0, 1}, vec3{1, 0, 0}, rad, math.Copysign(1.5*math.Pi, w), 0.012*size, nil)
 }
 
-func (x *viewerExporter) loadArrows(s symbolMesh, size float64) {
+// loadArrows draws the loads: those that suck on a surface in suctions.
+func (x *viewerExporter) loadArrows(s, suctions symbolMesh, size float64) {
 	m := x.m
 	var list []arrowAt
 	current := m.current
 	defer m.loadCase(current)
-	var shells, bars, faces []arrowAt
+	var bars, faces []arrowAt
+	var surfaces [][]surfaceArrow
 	var lines [][2]arrowAt // the first and the last arrow of each distributed load on a bar: a line joins their tails
 	for c := range m.cases {
 		m.loadCase(c)
+		surfaces = append(surfaces, x.surfaceArrows(size))
 		for _, e := range m.edges {
-			if a, ok := m.edgeArrow(e); ok {
+			if a, ok := m.edgeArrow(e); ok && !e.face {
 				faces = append(faces, a)
 			}
 		}
@@ -791,27 +812,24 @@ func (x *viewerExporter) loadArrows(s symbolMesh, size float64) {
 					}
 				}
 			}
-			if el.shell != nil {
-				pc := el.loads.corners
-				local := el.loads.surface.add(vec3{0, 0, (pc[0] + pc[1] + pc[2]) / 3})
-				if g := el.shell.toGlobal(local); g.norm() > 0 {
-					c := m.Nodes[el.nodes[0]].add(m.Nodes[el.nodes[1]]).add(m.Nodes[el.nodes[2]]).scale(1.0 / 3)
-					text := "p = " + siValue(math.Abs(local[2]), "Pa")
-					if local[0] != 0 || local[1] != 0 {
-						text = components("q", g, "Pa", m.Dim)
-					}
-					shells = append(shells, arrowAt{c, g, el.nodes[:3], 2, text, nil, 0, vec3{}, 0})
-				}
-			}
 		}
 	}
 	var top [3]float64
-	for _, a := range append(append(append(list, bars...), shells...), faces...) {
+	for _, a := range append(append(slices.Clone(list), bars...), faces...) {
 		top[a.kind] = math.Max(top[a.kind], a.f.norm())
 	}
+	for _, zones := range surfaces {
+		for _, a := range zones {
+			top[2] = math.Max(top[2], a.f.norm())
+		}
+	}
+	for _, zones := range surfaces {
+		x.drawSurfaceArrows(s, suctions, zones, size, top[2])
+	}
 	list = append(list, thin(bars, maxSymbols)...)
-	list = append(list, thin(shells, maxShellSymbols)...)
-	list = append(list, thin(faces, maxShellSymbols)...)
+	faces = thin(faces, maxShellSymbols)
+	sides := len(list)
+	list = append(list, faces...)
 	// the tip on the face where the load comes in, and the tail
 	ends := func(a arrowAt) (tip, tail vec3, l float64) {
 		l = 0.08 * size
@@ -828,15 +846,46 @@ func (x *viewerExporter) loadArrows(s symbolMesh, size float64) {
 			tip = centre.add(dir.scale(0.5 * l))
 			return tip, tip.sub(dir.scale(l)), l
 		}
+		if a.out != (vec3{}) { // (as those on surfaces: viewer_pressures.go)
+			l = 0.07 * size * math.Max(0.12, a.f.norm()/top[a.kind])
+		}
+		if a.sucks() {
+			return a.tip.add(dir.scale(l)), a.tip, l
+		}
 		tip = x.onSurface(a.tip, a.f.scale(-1), a.bars)
 		return tip, tip.sub(dir.scale(l)), l
 	}
-	for _, a := range list {
-		tip, _, l := ends(a)
+	tags := make([]int, len(list))
+	for i, a := range list {
+		tip, tail, l := ends(a)
+		if a.out != (vec3{}) {
+			mesh := s
+			if a.sucks() {
+				mesh = suctions
+			}
+			mesh.label(a.label)
+			tags[i] = mesh.v.tag
+			mesh.thickArrow(tail, tip, 0.07*size, a.nodes)
+			continue
+		}
 		s.label(a.label)
+		tags[i] = s.v.tag
 		s.v.lift = tip.sub(a.tip)
 		s.v.onBar = a.bar
 		s.arrow(tip, a.f, l, a.nodes)
+		s.v.lift = vec3{}
+	}
+	s.v.onBar = 0
+	// along a side of the 2D continuum, a line joins their outer ends
+	for _, ab := range edgeLines(faces) {
+		i, j := sides+ab[0], sides+ab[1]
+		mesh := s
+		tipA, endA, _ := ends(list[i])
+		tipB, endB, _ := ends(list[j])
+		if list[i].sucks() {
+			mesh, endA, endB = suctions, tipA, tipB
+		}
+		mesh.link(endA, endB, 0.0018*size, [2]int{tags[i], tags[j]}, [2][]int{list[i].nodes, list[j].nodes})
 	}
 	// the line along the tails of the arrows of each distributed load, whole even when some arrows are left out:
 	// those of the pieces of a beam meet
@@ -1193,8 +1242,8 @@ func (s symbolMesh) spring(top, dir, across vec3, l, w float64, nodes []int) {
 	s.prism(foot.sub(across.scale(0.7*w)), foot.add(across.scale(0.7*w)), 1.5*r, nodes)
 }
 
-// edgeArrow is the arrow of a load on a face of the 3D continuum or an edge of the 2D continuum, at its centre: per unit
-// area (per unit length on an edge with qx, qy).
+// edgeArrow is the arrow of a load on an edge of the 2D continuum, at its centre: per unit area (per unit length on an
+// edge with qx, qy). Those on the faces of the 3D one: viewer_pressures.go.
 func (m *Model) edgeArrow(e edgeLoad) (arrowAt, bool) {
 	if e.flux != 0 || e.conv != nil {
 		return arrowAt{}, false

@@ -56,7 +56,7 @@ func runCfdMesh(ctx context.Context, dir, out string, m *cfd.Model, maxMemoryMB 
 	if err != nil {
 		return nil, stopped(ctx, err)
 	}
-	res := cfdMeshResult{Mesh: mesh.MeshInfo, JobMemoryMB: maxMemoryMB, AtATime: min(runtime.GOMAXPROCS(0), maxMemoryMB/mesh.MemoryMB), Warnings: []string{}}
+	res := cfdMeshResult{Mesh: mesh.MeshInfo, JobMemoryMB: maxMemoryMB, AtATime: min(runtime.GOMAXPROCS(0), cfd.CasesAtATime(maxMemoryMB, mesh.Cells)), Warnings: []string{}}
 	if m.Cases.Method == cfd.MethodLES {
 		res.AtATime = min(1, res.AtATime)
 	}
