@@ -60,3 +60,62 @@ func TestShapes(t *testing.T) {
 		t.Fatal("a flat ground has no triangles")
 	}
 }
+
+// the domain drawn is the box of the case of the nearest direction, turned with its wind, and its faces look inwards
+func TestShapesDomain(t *testing.T) {
+	c := Cases{Grid: Grid{X0: 1000, Y0: 2000, Dx: 5, Nx: 20, Ny: 20}, CellSize: 1,
+		Buildings: []Building{{Name: "a", Footprint: [][2]float64{{1040, 2040}, {1060, 2040}, {1060, 2050}, {1040, 2050}}, Height: 10}}}
+	z := make([]float64, 30*30)
+	for k := range z {
+		z[k] = 20 + 0.1*float64(k%30)
+	}
+	for name, terrain := range map[string]*Terrain{"flat": nil, "terrain": {X0: 975, Y0: 1975, Dx: 5, Nx: 30, Ny: 30, Z: z}} {
+		c.Terrain = terrain
+		c.Defaults()
+		d := c.Domain(263, 0) // of the 12 directions, 270: the wind goes to the east
+		f := newFrame(c.Grid, 270)
+		box := newDomain(&c, f, buildingsIn(&c, f))
+		if d.Direction != 270 || math.Abs(d.Length-(box.max[0]-box.min[0])) > 1e-9 || math.Abs(d.Width-(box.max[1]-box.min[1])) > 1e-9 || d.Height != box.max[2] {
+			t.Fatalf("%s: %g°, %g x %g x %g", name, d.Direction, d.Length, d.Width, d.Height)
+		}
+		middle := [3]float64{(box.min[0] + box.max[0]) / 2, (box.min[1] + box.max[1]) / 2, d.Height / 2}
+		for _, s := range []Shape{d.Inlet, d.Outlet, d.Sides, d.Top} {
+			for _, tri := range s.Triangles {
+				a, b, e := vec(tri[0]), vec(tri[1]), vec(tri[2])
+				n, in := b.sub(a).cross(e.sub(a)), vec(middle).sub(a)
+				if n[0]*in[0]+n[1]*in[1]+n[2]*in[2] <= 0 {
+					t.Fatalf("%s: a triangle of %s looks outwards", name, s.Name)
+				}
+			}
+		}
+		for _, p := range d.Inlet.Triangles[0] {
+			if math.Abs(p[0]-box.min[0]) > 1e-9 {
+				t.Fatalf("%s: the inlet at %g, the west side at %g", name, p[0], box.min[0])
+			}
+		}
+		if len(d.Ground.Triangles) == 0 {
+			t.Fatalf("%s: no ground", name)
+		}
+		for _, tri := range d.Ground.Triangles {
+			for _, p := range tri {
+				if edge := math.Abs(p[0]-box.min[0]) < 1e-9 || math.Abs(p[1]-box.max[1]) < 1e-9; edge && p[2] != 0 {
+					t.Fatalf("%s: the ground of the edge at %g", name, p[2])
+				}
+			}
+		}
+	}
+	// the whole ground of a flat case
+	c.Terrain = nil
+	d, area := c.Domain(270, -1), 0.0
+	for _, tri := range d.Ground.Triangles {
+		n := vec(tri[1]).sub(vec(tri[0])).cross(vec(tri[2]).sub(vec(tri[0])))
+		area += n[2] / 2
+	}
+	if math.Abs(area-d.Length*d.Width) > 1e-6*area {
+		t.Fatalf("the ground has %g m2 of %g", area, d.Length*d.Width)
+	}
+	// a wind from the north enters by the north; 350 is nearer to 0 than to 330
+	if d := c.Domain(350, 0); d.Direction != 0 || d.Inlet.Triangles[0][0][1] < 50 {
+		t.Fatalf("%g°, the inlet at %v", d.Direction, d.Inlet.Triangles[0][0])
+	}
+}
