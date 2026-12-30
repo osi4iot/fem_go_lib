@@ -168,3 +168,46 @@ func TestCfdThreads(t *testing.T) {
 		t.Errorf("transient: %d", n)
 	}
 }
+
+// A job of the mesh of a direction runs the mesher and nothing else, and does not need the grid of a geo set.
+// CFD_DOCKER=1 makes it with OpenFOAM in docker.
+func TestJobCfdMesh(t *testing.T) {
+	job := strings.Replace(cfdJob[:strings.Index(cfdJob, `"geo":`)], `"times"`, `"mesh": {"direction": 100}, "times"`, 1) + `"geo": {"name": "mesh"}}`
+	// the building in the grid
+	job = strings.Replace(job, "[[0, 0], [30, 0], [30, 20], [0, 20]]", "[[725010, 4372010], [725040, 4372010], [725040, 4372030], [725010, 4372030]]", 1)
+	bin := t.TempDir()
+	script := "#!/bin/sh\necho $1 >>" + bin + "/tools\n[ $1 = snappyHexMesh ] && { echo no mesher; exit 1; }\nexit 0\n"
+	docker := os.Getenv("CFD_DOCKER") != ""
+	if docker {
+		script = "#!/bin/sh\necho $1 >>" + bin + "/tools\nexec docker run --rm --cpus=1 --memory=2g --memory-swap=2g -e HOME=/tmp -u $(id -u):$(id -g) -v $PWD:$PWD -w $PWD --entrypoint openfoam opencfd/openfoam-run:2606 \"$@\"\n"
+	}
+	if err := os.WriteFile(filepath.Join(bin, "openfoam"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	dir := jobFolder(t, job, false)
+	code, out, _ := femgo(t, "job", "-max-memory", "4096", dir)
+	list := jobEvents(t, out)
+	last := list[len(list)-1]
+	tools, _ := os.ReadFile(filepath.Join(bin, "tools"))
+	if !docker {
+		if code != 1 || !strings.Contains(fmt.Sprint(last["error"]), "no mesher") || string(tools) != "blockMesh\nsurfaceFeatureExtract\nsnappyHexMesh\n" {
+			t.Fatalf("%d %v %s", code, last, tools)
+		}
+		return
+	}
+	if code != 0 || fmt.Sprint(last["files"]) != "[mesh.bin result.json]" || strings.Contains(string(tools), "simpleFoam") {
+		t.Fatalf("%d %v %s", code, last, tools)
+	}
+	f, err := os.Open(filepath.Join(dir, "out", meshFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	mesh, err := cfd.ReadMesh(f)
+	if err != nil || mesh.Direction != 90 || len(mesh.Parts) < 7 {
+		t.Fatalf("%v %+v", err, mesh)
+	}
+	data, _ := os.ReadFile(filepath.Join(dir, "out", resultFile))
+	t.Logf("%s", data)
+}

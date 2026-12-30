@@ -107,6 +107,8 @@ type Model struct {
 	Times   []Time   `json:"times"`
 	Probes  []Probe  `json:"probes,omitempty"`
 	Comfort *Comfort `json:"comfort,omitempty"`
+	// only the mesh of a direction, without calculating (MakeMesh)
+	Mesh *MeshRequest `json:"mesh,omitempty"`
 }
 
 // the limits
@@ -276,6 +278,9 @@ func (m *Model) Check() error {
 	}
 	if len(m.Probes) > MaxProbes {
 		return fmt.Errorf("at most %d probes", MaxProbes)
+	}
+	if m.Mesh != nil && (!finite(m.Mesh.Direction) || math.Abs(m.Mesh.Direction) > 360 || m.Comfort != nil) {
+		return errors.New("the mesh is that of a direction, in degrees from the north, and calculates nothing else")
 	}
 	if m.Comfort != nil {
 		if len(m.Times) > 0 {

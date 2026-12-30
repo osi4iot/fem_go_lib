@@ -33,6 +33,51 @@ type cfdResult struct {
 	Comfort *cfd.ComfortResult `json:"comfort,omitempty"`
 }
 
+// meshFile is the mesh of a job cfd_wind with cfd.mesh (cfd.ReadMesh), whose result.json is a cfdMeshResult: it has no
+// geo set and calculates nothing
+const meshFile = "mesh.bin"
+
+type cfdMeshResult struct {
+	Mesh     cfd.MeshInfo `json:"mesh"`
+	Warnings []string     `json:"warnings"`
+}
+
+// runCfdMesh makes the mesh of a direction of the cases, to draw it
+func runCfdMesh(ctx context.Context, dir, out string, m *cfd.Model, maxMemoryMB int, log io.Writer) ([]string, error) {
+	if err := m.Check(); err != nil {
+		return nil, errModel{fmt.Errorf("the wind around the buildings: %w", err)}
+	}
+	if need := cfdCaseMB(&m.Cases); need > maxMemoryMB {
+		return nil, errModel{fmt.Errorf("a mesh of %d cells needs about %d MB, and the job may take %d MB: fewer cells", m.Cases.MaxCells, need, maxMemoryMB)}
+	}
+	work := filepath.Join(dir, "cases")
+	mesh, err := cfd.MakeMesh(ctx, m, cfd.Options{Log: log, Work: work})
+	os.RemoveAll(work)
+	if err != nil {
+		return nil, stopped(ctx, err)
+	}
+	res := cfdMeshResult{Mesh: mesh.MeshInfo, Warnings: []string{}}
+	if mesh.Full {
+		res.Warnings = append(res.Warnings, fmt.Sprintf("the mesh has %d cells and the most asked for are %d: the mesher may have stopped before reaching cells of %g m on all the buildings", mesh.Cells, m.Cases.MaxCells, m.Cases.CellSize))
+	}
+	f, err := os.Create(filepath.Join(out, meshFile))
+	if err != nil {
+		return nil, err
+	}
+	if err := mesh.Write(f); err != nil {
+		f.Close()
+		return nil, err
+	}
+	if err := f.Close(); err != nil {
+		return nil, err
+	}
+	data, err := json.Marshal(res)
+	if err != nil {
+		return nil, err
+	}
+	return res.Warnings, os.WriteFile(filepath.Join(out, resultFile), data, 0o644)
+}
+
 // cfdKey is the key of the cases of a job cfd_wind: their hash
 func cfdKey(dir string) (string, error) {
 	spec, err := readJob(dir)
@@ -68,6 +113,10 @@ func runCfd(ctx context.Context, dir, out string, spec *jobSpec, maxMemoryMB int
 	var m cfd.Model
 	if err := json.Unmarshal(spec.Cfd, &m); err != nil {
 		return nil, errModel{fmt.Errorf("the wind around the buildings: %w", err)}
+	}
+	if m.Mesh != nil {
+		m.Cases.Defaults()
+		return runCfdMesh(ctx, dir, out, &m, maxMemoryMB, log)
 	}
 	var g geoset.Geo
 	if err := json.Unmarshal(spec.Geo, &g); err != nil {

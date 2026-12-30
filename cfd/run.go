@@ -161,6 +161,12 @@ func (l *logf) printf(format string, a ...any) {
 	fmt.Fprintf(l.w, format+"\n", a...)
 }
 
+// meshSteps is the tools that make the mesh of a case: those of a calculation and those of MakeMesh are the same, one
+// process each, so that they give the same mesh
+func meshSteps() [][]string {
+	return [][]string{{"blockMesh"}, {"surfaceFeatureExtract"}, {"snappyHexMesh", "-overwrite"}, {"checkMesh", "-constant"}}
+}
+
 // runCase calculates the case of a direction in its folder
 func runCase(ctx context.Context, dir string, c *Cases, direction float64, opt Options, log *logf) (*caseData, error) {
 	begin := time.Now()
@@ -174,7 +180,7 @@ func runCase(ctx context.Context, dir string, c *Cases, direction float64, opt O
 		command = openfoam
 	}
 	var plan lesPlan
-	steps := [][]string{{"blockMesh"}, {"surfaceFeatureExtract"}, {"snappyHexMesh", "-overwrite"}, {"checkMesh", "-constant"}, {"simpleFoam"}}
+	steps := append(meshSteps(), []string{"simpleFoam"})
 	processes := max(1, opt.Threads)
 	if c.les() {
 		s := buildingsIn(c, newFrame(c.Grid, direction))

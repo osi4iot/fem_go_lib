@@ -64,16 +64,22 @@ type Domain struct {
 	Corners [8][3]float64
 }
 
-// Domain is that of the case whose direction is the nearest to direction (degrees from the north, where the wind comes
-// from): each direction has its own, turned with the wind. margin is that of Shapes, whose ground it goes round (negative:
-// the whole ground, for a flat one, which Shapes does not give).
-func (c *Cases) Domain(direction, margin float64) Domain {
+// nearest is the direction of the cases nearest to another
+func (c *Cases) nearest(direction float64) float64 {
 	nearest, least := 0.0, math.Inf(1)
 	for _, d := range c.DirectionsList() {
 		if away := math.Abs(math.Remainder(direction-d, 360)); away < least-1e-9 {
 			nearest, least = d, away
 		}
 	}
+	return nearest
+}
+
+// Domain is that of the case whose direction is the nearest to direction (degrees from the north, where the wind comes
+// from): each direction has its own, turned with the wind. margin is that of Shapes, whose ground it goes round (negative:
+// the whole ground, for a flat one, which Shapes does not give).
+func (c *Cases) Domain(direction, margin float64) Domain {
+	nearest := c.nearest(direction)
 	f := newFrame(c.Grid, nearest)
 	d := newDomain(c, f, buildingsIn(c, f))
 	// over a terrain the box starts under the lowest ground, but the ground of its edges is at 0

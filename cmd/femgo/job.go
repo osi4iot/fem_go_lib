@@ -45,7 +45,9 @@ import (
 //     set geo/<name>/, a vector wind_<h>m at each height (wind.WriteGeoSet);
 //   - cfd_wind: result.json (the cases of the directions, the wind of the probes: job_cfd.go) and the geo set
 //     geo/<name>/ as wind. Its cases are calculated with OpenFOAM (the tool openfoam must be there), but for those
-//     already in the folder cache/ of the job; each new one is written there and told by an event "case".
+//     already in the folder cache/ of the job; each new one is written there and told by an event "case". With
+//     cfd.mesh, {"direction": 270}, it only makes the mesh of that direction, the same as that of its calculation:
+//     mesh.bin (cfd.ReadMesh) and result.json (what it is), without a geo set: of geo only the name is needed.
 //
 // The models of a study (parametric, reduced) are solved one by one, and each leaves its checkpoint in points/ (a file
 // a model, points/000017.ckpt): a job that starts again with the checkpoints of an earlier attempt in that folder does
