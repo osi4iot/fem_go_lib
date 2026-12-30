@@ -113,7 +113,7 @@ func TestPressuresOfABuilding(t *testing.T) {
 		}
 		for _, f := range res.Metadata.ResultFields {
 			if f.ResultName == loadPressure {
-				if !f.Diverging || math.Abs(f.MaxValue-800) > 1e-6 || f.MinValue != -f.MaxValue {
+				if math.Abs(f.MaxValue-800) > 1e-6 || math.Abs(f.MinValue+400) > 1e-6 {
 					t.Errorf("%+v", f)
 				}
 				return nil

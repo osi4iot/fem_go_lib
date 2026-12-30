@@ -682,7 +682,7 @@ func (x *viewerExporter) drawSurfaceArrows(s, out symbolMesh, list []surfaceArro
 		tail, tip := a.at.sub(dir.scale(l)), a.at
 		ends[i] = tail
 		switch {
-		case math.Abs(dir.dot(a.normal)) < 0.7:
+		case beside(a):
 			// along the surface: beside it, and not longer than its zone
 			l = math.Min(l, 0.9*a.side)
 			centre := a.at.add(a.normal.scale(0.15*l + 0.005*size))
@@ -700,19 +700,45 @@ func (x *viewerExporter) drawSurfaceArrows(s, out symbolMesh, list []surfaceArro
 		labels[i] = mesh.v.tag
 		mesh.thickArrow(tail, tip, most, a.nodes)
 	}
-	// each end of a line is of the arrow it touches: it moves as it does
+	// each end of a line is of the arrow it touches: it moves as it does. Where the load changes its sense, or there is
+	// none, the lines come down to the surface, at the point where it is zero
+	line := func(i int, p, q vec3, k int) {
+		mesh := s
+		if list[i].pressure() < 0 {
+			mesh = out
+		}
+		if k < 0 {
+			mesh.link(p, q, 0.0018*size, [2]int{labels[i], labels[i]}, [2][]int{list[i].nodes, list[i].nodes})
+			return
+		}
+		mesh.link(p, q, 0.0018*size, [2]int{labels[i], labels[k]}, [2][]int{list[i].nodes, list[k].nodes})
+	}
 	for i := range list {
 		for _, k := range list[i].next {
-			if joined[i] == 0 || joined[i] != joined[k] || list[i].within != list[k].within {
+			a, b := &list[i], &list[k]
+			if a.within != b.within || joined[i] == 0 && joined[k] == 0 || beside(a) || beside(b) {
 				continue
 			}
-			mesh := s
-			if list[i].pressure() < 0 {
-				mesh = out
+			if joined[i] != 0 && joined[i] == joined[k] {
+				line(i, ends[i], ends[k], k)
+				continue
 			}
-			mesh.link(ends[i], ends[k], 0.0018*size, [2]int{labels[i], labels[k]}, [2][]int{list[i].nodes, list[k].nodes})
+			t := math.Abs(a.pressure()) / (math.Abs(a.pressure()) + math.Abs(b.pressure()))
+			zero := a.at.add(b.at.sub(a.at).scale(t))
+			// (just off the surface, on the side of each arrow)
+			for _, e := range [2]int{i, k} {
+				if joined[e] != 0 {
+					off := ends[e].sub(list[e].at)
+					line(e, ends[e], zero.add(off.scale(0.002*size/off.norm())), -1)
+				}
+			}
 		}
 	}
+}
+
+// beside tells whether a load goes along its surface, more than across it: its arrow is beside it, without lines.
+func beside(a *surfaceArrow) bool {
+	return math.Abs(a.f.dot(a.normal)) < 0.7*a.f.norm()
 }
 
 // thickArrow adds an arrow as thick as one of length most: only its length tells how large the load is.

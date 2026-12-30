@@ -113,8 +113,6 @@ type ViewerField struct {
 	Hidden bool `json:"hidden,omitempty"`
 	// the viewer draws it with arrows too
 	Vector *ViewerVector `json:"vector,omitempty"`
-	// its sign matters: the viewer colours it from blue (negative) through white (zero) to red
-	Diverging bool `json:"diverging,omitempty"`
 }
 
 // ViewerVector is how the viewer draws a result with arrows, and the results that give their components: the principal
@@ -1763,7 +1761,7 @@ var fieldOrder = []ViewerField{
 	{ResultName: "Contact_Pressure", Units: "Pa", Description: "the pressure of contact on the slave surfaces (positive pushing)"},
 	{ResultName: "Contact_Wear", Units: "m", Description: "the depth worn, on the slave surfaces"},
 	{ResultName: "Ground_Pressure", Units: "Pa", Description: "the pressure of the ground supports on surfaces (positive pushing)"},
-	{ResultName: loadPressure, Units: "Pa", Diverging: true, Description: "the load on the surfaces, normal to them: positive pushing on the outside, negative sucking (on a slab or a canopy, the outside is its upper side)"},
+	{ResultName: loadPressure, Units: "Pa", Description: "the load on the surfaces, normal to them: positive pushing on the outside, negative sucking (on a slab or a canopy, the outside is its upper side)"},
 	{ResultName: "Heat_Flux_X", Units: "W/m²"}, {ResultName: "Heat_Flux_Y", Units: "W/m²"}, {ResultName: "Heat_Flux_Z", Units: "W/m²"},
 	// those of the shells with ' are in the local axes of each element
 	{ResultName: "Shell_Nx'", Units: "N/m"}, {ResultName: "Shell_Ny'", Units: "N/m"}, {ResultName: "Shell_Nxy'", Units: "N/m"},
@@ -2090,10 +2088,6 @@ func (x *viewerExporter) write() (*ViewerResults, error) {
 		f.Linear = x.reduced && f.Derived == nil
 		if !x.plain && x.content == nil && len(x.combos) == 1 { // a mode moves both ways
 			top := math.Max(math.Abs(lo[i]), math.Abs(hi[i]))
-			f.MinValue, f.MaxValue = -top, top
-		}
-		if f.Diverging { // zero in the middle
-			top := math.Max(math.Abs(f.MinValue), math.Abs(f.MaxValue))
 			f.MinValue, f.MaxValue = -top, top
 		}
 		if r := x.p.ranges[f.ResultName]; r != nil {
