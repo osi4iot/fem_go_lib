@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -179,13 +180,18 @@ func TestRunWithCache(t *testing.T) {
 	cache := t.TempDir()
 	calls, cased := 0, 0
 	m := testModel()
+	shares := []float64{}
 	r, err := Run(context.Background(), m, Options{Command: fakeFoam(&calls), Cache: cache, Threads: 2,
-		OnCase: func(file string, done, total int) { cased++ }})
+		OnProgress: func(share float64) { shares = append(shares, share) },
+		OnCase:     func(file string, done, total int) { cased++ }})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if calls != 4*5 || cased != 4 || len(r.Cases) != 4 || r.Cases[0].Cells != 1234 || !r.Cases[0].Converged || r.Cases[0].Iterations != 99 {
 		t.Fatalf("calls %d, cases %d, %+v", calls, cased, r.Cases)
+	}
+	if len(shares) == 0 || !slices.IsSorted(shares) || shares[len(shares)-1] != 1 {
+		t.Fatalf("the progress %v", shares)
 	}
 	if r.Cases[0].Missing != 2*30 {
 		t.Fatalf("missing %d", r.Cases[0].Missing)

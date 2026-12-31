@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -130,7 +131,8 @@ func runCfd(ctx context.Context, dir, out string, spec *jobSpec, maxMemoryMB int
 		OnCase: func(file string, done, total int) {
 			e.send(map[string]any{"event": "case", "file": jobCache + "/" + filepath.Base(file), "done": done, "total": total})
 		},
-		Warn: func(text string) { e.send(map[string]any{"event": "warning", "text": text}) },
+		OnProgress: func(share float64) { e.send(map[string]any{"event": "progress", "percent": math.Round(100 * share)}) },
+		Warn:       func(text string) { e.send(map[string]any{"event": "warning", "text": text}) },
 	})
 	os.RemoveAll(filepath.Join(dir, "cases"))
 	if err != nil {

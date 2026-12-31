@@ -84,7 +84,7 @@ func TestLESCase(t *testing.T) {
 	}
 	// k is half the trace
 	c := &m.Cases
-	_, _, k, missing, err := readSamples(dir, c, newFrame(c.Grid, 0), nil)
+	_, _, k, missing, err := readSamples(dir, c, newFrame(c.Grid, 0), nil, false)
 	if err != nil || missing != 0 || !near(float64(k[0][0]), 0.04, 1e-6) {
 		t.Fatalf("k %v, %d missing, %v", k[0][0], missing, err)
 	}
@@ -228,7 +228,7 @@ func TestOpenFOAMLES(t *testing.T) {
 func TestLESProgress(t *testing.T) {
 	var out strings.Builder
 	var told []int
-	p := &lesProgress{w: &out, steps: 40, begin: time.Now(), tell: func(done int, left time.Duration) {
+	p := &solverProgress{w: &out, steps: 40, begin: time.Now(), tell: func(done int, left time.Duration) {
 		if left < 0 {
 			t.Errorf("%s left", left)
 		}

@@ -184,18 +184,19 @@ func lesSteps(processes int) [][]string {
 		{"mpirun", "--bind-to", "none", "--oversubscribe", "-np", fmt.Sprint(processes), "pimpleFoam", "-parallel"}}
 }
 
-// lesProgress passes the output of pimpleFoam on, and tells each tenth of its steps and the time left: a direction takes
-// about an hour
-type lesProgress struct {
+// solverProgress passes the output of simpleFoam or pimpleFoam on, and tells each iteration or step, and each tenth of them
+// with the time left: a direction takes about an hour
+type solverProgress struct {
 	w     io.Writer
 	tell  func(done int, left time.Duration)
+	each  func(n int)
 	steps int
 	begin time.Time
 	n     int
 	line  []byte // the line not ended yet
 }
 
-func (p *lesProgress) Write(data []byte) (int, error) {
+func (p *solverProgress) Write(data []byte) (int, error) {
 	for _, b := range data {
 		if b != '\n' {
 			if len(p.line) < 8 {
@@ -205,6 +206,9 @@ func (p *lesProgress) Write(data []byte) (int, error) {
 		}
 		if strings.HasPrefix(string(p.line), "Time = ") {
 			p.n++
+			if p.each != nil {
+				p.each(p.n)
+			}
 			if tenth := p.n * 10 / p.steps; tenth > (p.n-1)*10/p.steps && tenth < 10 {
 				p.tell(tenth*10, time.Duration(float64(time.Since(p.begin))*float64(p.steps-p.n)/float64(p.n)))
 			}

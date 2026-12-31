@@ -227,10 +227,11 @@ func writeCase(dir string, c *Cases, direction float64) (domain, error) {
 		if err := os.WriteFile(filepath.Join(dir, "system", "facetPoints"), []byte(w.String()), 0o644); err != nil {
 			return d, err
 		}
-		facets = facetSample + fmt.Sprintf(facetHistory, historyEvery(c.Iterations))
+		a := newAveraging(c.Iterations)
+		facets = facetSample + fmt.Sprintf(facetHistory, historyEvery(c.Iterations)) + fmt.Sprintf(facetMean, a.half(), a.every)
 	}
 	files := []struct{ name, class, body string }{
-		{"system/controlDict", "dictionary", fmt.Sprintf(controlDict, c.Iterations, c.Iterations, facets)},
+		{"system/controlDict", "dictionary", fmt.Sprintf(controlDict, c.Iterations, c.Iterations, newAveraging(c.Iterations).functions(), facets)},
 		{"system/blockMeshDict", "dictionary", blockMesh(d)},
 		{"system/surfaceFeatureExtractDict", "dictionary", "buildings.stl { extractionMethod extractFromSurface; includedAngle 150; writeObj no; }\n"},
 		{"system/snappyHexMeshDict", "dictionary", snappy(c, d)},
@@ -331,7 +332,7 @@ writeControl timeStep; writeInterval %d; purgeWrite 1; writeFormat binary; write
 runTimeModifiable false;
 functions
 {
-    gridSample
+%s    gridSample
     {
         type sets; libs (sampling); writeControl writeTime; interpolationScheme cellPoint; setFormat raw; fields (U k);
         sets { grid { type cloud; axis xyz; points #include "points"; } }
@@ -347,12 +348,20 @@ const facetSample = `    facetSample
     }
 `
 
-// facetHistory samples the same pressures along the iterations: how much they still change at the end tells whether they
-// were enough (steady.go). It is another function because facetSample has to write at the last iteration, which is any
+// facetHistory samples the same pressures along the iterations: how much they swing around their mean (steady.go). It is another function because facetSample has to write at the last iteration, which is any
 // one when the case converges
 const facetHistory = `    facetHistory
     {
         type sets; libs (sampling); writeControl timeStep; writeInterval %d; interpolationScheme cellPoint; setFormat raw; fields (p);
+        sets { facets { type cloud; axis xyz; points #include "facetPoints"; } }
+    }
+`
+
+// facetMean samples the mean of the pressures (steady.go): halfway and at the end of the average, which tells how much it
+// still moves
+const facetMean = `    facetMean
+    {
+        type sets; libs (sampling); timeStart %d; writeControl timeStep; writeInterval %d; interpolationScheme cellPoint; setFormat raw; fields (pMean);
         sets { facets { type cloud; axis xyz; points #include "facetPoints"; } }
     }
 `

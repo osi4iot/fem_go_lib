@@ -42,7 +42,14 @@ type Options struct {
 	MemoryMB int
 	// told at once of what the result will warn of the mesh and the memory: a case takes hours
 	Warn func(text string)
+	// told the share of the calculation that is done (0 to 1, of the directions not in the cache), as it advances
+	OnProgress func(share float64)
+	// that of a direction, set by Run
+	onCaseShare func(share float64)
 }
+
+// meshShare is the part of the time of a direction that its mesh takes, about
+const meshShare = 0.1
 
 // CasesAtATime is how many directions fit in a memory, by the cells of the mesh of one of them; 0: not even that one.
 func CasesAtATime(memoryMB, cells int) int {
@@ -68,10 +75,12 @@ type CaseInfo struct {
 	Converged  bool `json:"converged"`
 	// the initial residual of p at the last iteration
 	Residual float64 `json:"residual"`
-	// how much the Cp still changes: 95 % of the points of the pressures move less than CpChange in the last CpOver
-	// iterations. nil when it is not known: no pressures, few iterations, a transient case or a case of before
+	// of a steady case that did not converge, the iterations whose mean it gives (0: it gives the last one)
+	Averaged int `json:"averaged,omitempty"`
+	// how much the mean Cp still moves, between the two halves of the average, and how much the Cp of the single iterations
+	// swings in it: 95 % of the points less than that. nil when it is not known
 	CpChange *float64 `json:"cpChange,omitempty"`
-	CpOver   int      `json:"cpOver,omitempty"`
+	CpSwing  *float64 `json:"cpSwing,omitempty"`
 	Seconds  float64  `json:"seconds"`
 	// from the cache
 	Cached bool `json:"cached"`
@@ -251,9 +260,17 @@ func runCase(ctx context.Context, dir string, c *Cases, direction float64, opt O
 			return nil, err
 		}
 		var out io.Writer = f
-		if c.les() && (step[0] == "mpirun" || step[0] == "pimpleFoam") {
-			out = &lesProgress{w: f, steps: plan.end, begin: time.Now(), tell: func(done int, left time.Duration) {
-				log.printf("direction %g°: %d %% of the steps, about %.0f min left", direction, done, math.Ceil(left.Minutes()))
+		if step[0] == "simpleFoam" || step[0] == "mpirun" || step[0] == "pimpleFoam" {
+			total, what := c.Iterations, "iterations"
+			if c.les() {
+				total, what = plan.end, "steps"
+			}
+			out = &solverProgress{w: f, steps: total, begin: time.Now(), tell: func(done int, left time.Duration) {
+				log.printf("direction %g°: %d %% of the %s, about %.0f min left", direction, done, what, math.Ceil(left.Minutes()))
+			}, each: func(n int) {
+				if opt.onCaseShare != nil {
+					opt.onCaseShare(meshShare + (1-meshShare)*float64(n)/float64(total))
+				}
 			}}
 		}
 		err = command(ctx, dir, out, step[0], step[1:]...)
@@ -291,19 +308,28 @@ func runCase(ctx context.Context, dir string, c *Cases, direction float64, opt O
 			return nil, fmt.Errorf("direction %g°: the transient case stopped at the step %d of %d", direction, info.Iterations, plan.end)
 		}
 	}
-	u, v, k, missing, err := readSamples(dir, c, newFrame(c.Grid, direction), d.ground)
+	mean := newAveraging(c.Iterations)
+	if !c.les() && !info.Converged && info.Iterations >= mean.end() {
+		info.Averaged = 2 * mean.every
+	}
+	u, v, k, missing, err := readSamples(dir, c, newFrame(c.Grid, direction), d.ground, info.Averaged > 0)
 	if err != nil {
 		return nil, fmt.Errorf("direction %g°: %w", direction, err)
 	}
 	cd := &caseData{Info: info, Nx: c.Grid.Nx, Ny: c.Grid.Ny, H: len(c.Heights), u: u, v: v, k: k}
 	if points, spacing := pressurePoints(c); len(points) > 0 {
 		f := newFrame(c.Grid, direction)
-		cp, lost, err := readPressures(dir, facetSamplePoints(c, f, d, points))
+		at := facetSamplePoints(c, f, d, points)
+		var cp []float32
+		var lost int
+		if info.Averaged > 0 {
+			cp, lost, info.CpChange, err = meanPressures(dir, at, mean)
+			info.CpSwing = cpSwing(dir, at, mean)
+		} else {
+			cp, lost, err = readPressures(dir, at)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("direction %g°: %w", direction, err)
-		}
-		if !c.les() {
-			info.CpChange, info.CpOver = cpChange(dir, facetSamplePoints(c, f, d, points), c.Iterations, info.Iterations)
 		}
 		cd.cp, cd.points = cp, pointBlock(points, c.Grid.X0, c.Grid.Y0)
 		cd.Pressure = &pressureHead{Points: len(points), Buildings: c.Pressures.Buildings, CRS: c.Pressures.CRS, X0: c.Grid.X0,
@@ -359,10 +385,17 @@ func solverRun(path string) (iterations int, converged bool, residual float64) {
 }
 
 // readSamples reads the wind and k at the points of the grid (the last time of postProcessing/gridSample: grid_k_U.xy,
-// x y z k Ux Uy Uz; of a transient case grid_UMean_UPrime2Mean.xy, x y z, the mean wind and xx xy xz yy yz zz of its
+// x y z k Ux Uy Uz; with mean, of gridMean: grid_kMean_UMean.xy; of a transient case grid_UMean_UPrime2Mean.xy, x y z, the mean wind and xx xy xz yy yz zz of its
 // fluctuation, whose k is half their trace), the wind turned back to the east and the north; NaN where there is none
-func readSamples(dir string, c *Cases, f frame, gr *ground) (u, v, k [][]float32, missing int, err error) {
-	base := filepath.Join(dir, "postProcessing", "gridSample")
+func readSamples(dir string, c *Cases, f frame, gr *ground, mean bool) (u, v, k [][]float32, missing int, err error) {
+	function, name, columns := "gridSample", "grid_k_U.xy", 7
+	switch {
+	case c.les():
+		name, columns = "grid_UMean_UPrime2Mean.xy", 12
+	case mean:
+		function, name = "gridMean", "grid_kMean_UMean.xy"
+	}
+	base := filepath.Join(dir, "postProcessing", function)
 	entries, err := os.ReadDir(base)
 	if err != nil {
 		return nil, nil, nil, 0, errors.New("simpleFoam wrote no samples")
@@ -377,10 +410,6 @@ func readSamples(dir string, c *Cases, f frame, gr *ground) (u, v, k [][]float32
 		return nil, nil, nil, 0, errors.New("simpleFoam wrote no samples")
 	}
 	sort.Float64s(times)
-	name, columns := "grid_k_U.xy", 7
-	if c.les() {
-		name, columns = "grid_UMean_UPrime2Mean.xy", 12
-	}
 	last := filepath.Join(base, strconv.FormatFloat(times[len(times)-1], 'f', -1, 64), name)
 	file, err := os.Open(last)
 	if err != nil {
@@ -518,6 +547,24 @@ func Run(ctx context.Context, m *Model, opt Options) (*Result, error) {
 				opt.Warn(text)
 			}
 		}
+		// the share done of each direction, and that of all of them told each time it is one hundredth more
+		shares, told := map[int]float64{}, 0
+		advance := func(k int, share float64) {
+			if opt.OnProgress == nil {
+				return
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			shares[k] = max(shares[k], min(share, 1))
+			sum := 0.0
+			for _, s := range shares {
+				sum += s
+			}
+			if n := int(100 * sum / float64(len(todo))); n > told {
+				told = n
+				opt.OnProgress(float64(n) / 100)
+			}
+		}
 		var worker func()
 		// with a limit of memory a single case starts, and the others when its mesh tells how many fit
 		var first, fullOnce sync.Once
@@ -547,6 +594,8 @@ func Run(ctx context.Context, m *Model, opt Options) (*Result, error) {
 			for k := range jobs {
 				d := directions[k]
 				dir := filepath.Join(work, fmt.Sprintf("dir_%05.1f", d))
+				opt := opt
+				opt.onCaseShare = func(share float64) { advance(k, share) }
 				cd, err := runCase(ctx, dir, c, d, opt, log, meshed(d))
 				if err != nil {
 					cancel(err)
@@ -563,8 +612,9 @@ func Run(ctx context.Context, m *Model, opt Options) (*Result, error) {
 				mu.Unlock()
 				change := ""
 				if cd.Info.CpChange != nil {
-					change = fmt.Sprintf(", the Cp changes %.3f in the last %d", *cd.Info.CpChange, cd.Info.CpOver)
+					change = fmt.Sprintf(", the mean Cp of the last %d moves %.3f", cd.Info.Averaged, *cd.Info.CpChange)
 				}
+				advance(k, 1)
 				log.printf("direction %g°: %d cells, %d iterations%s%s, %.0f s", d, cd.Info.Cells, cd.Info.Iterations,
 					map[bool]string{true: " (converged)", false: ""}[cd.Info.Converged], change, cd.Info.Seconds)
 				if opt.Cache != "" {

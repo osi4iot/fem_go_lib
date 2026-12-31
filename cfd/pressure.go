@@ -326,9 +326,13 @@ func sampleTimes(base string) ([]float64, error) {
 }
 
 // readPressuresAt reads the pressures a function of a case sampled at a time (postProcessing/<function>/<time>:
-// facets_p.xy, x y z p) as Cp; NaN where there was none
+// facets_p.xy, or facets_pMean.xy of facetMean: x y z p) as Cp; NaN where there was none
 func readPressuresAt(dir, function string, time float64, want []vec) ([]float32, int, error) {
-	file, err := os.Open(filepath.Join(dir, "postProcessing", function, strconv.FormatFloat(time, 'f', -1, 64), "facets_p.xy"))
+	name := "facets_p.xy"
+	if function == "facetMean" {
+		name = "facets_pMean.xy"
+	}
+	file, err := os.Open(filepath.Join(dir, "postProcessing", function, strconv.FormatFloat(time, 'f', -1, 64), name))
 	if err != nil {
 		return nil, 0, errors.New("simpleFoam wrote no samples of p")
 	}

@@ -60,6 +60,7 @@ import (
 //	{"event": "restored", "done": 12, "total": 40, "refused": 0}           checkpoints of an earlier attempt
 //	{"event": "point", "index": 12, "file": "points/000012.ckpt", "done": 13, "total": 40, "problem": "…"}
 //	{"event": "case", "file": "cache/case_090.0.bin", "done": 4, "total": 12}   a case of cfd_wind done
+//	{"event": "progress", "percent": 37}   the share done of a cfd_wind, each hundredth
 //	{"event": "partial", "folder": "partial/000016", "files": [...], "set": "…", "done": 16, "total": 40}  done: those in it
 //	{"event": "done", "files": [...], "set": "…", "warnings": [...], "seconds": 1.2}
 //	{"event": "failed", "error": "…", "model": true}      model: the model is wrong or has no solution

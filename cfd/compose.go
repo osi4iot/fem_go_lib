@@ -67,7 +67,7 @@ func compose(m *Model, directions []float64, cases []*caseData) *Result {
 	for _, cd := range cases {
 		r.Cases = append(r.Cases, cd.Info)
 	}
-	r.Warnings = append(r.Warnings, convergenceTexts(r.Cases, c.Pressures != nil)...)
+	r.Warnings = append(r.Warnings, convergenceTexts(r.Cases)...)
 	var full []float64
 	for _, cd := range cases {
 		if cd.Info.Full || cd.Info.Cells > c.MaxCells*95/100 { // the cases of before did not say it
