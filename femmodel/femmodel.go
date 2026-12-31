@@ -1,0 +1,294 @@
+// Package femmodel prepares the FEM models that OSI4IOT keeps in a digital twin (docs/modelos_fem.md there): it reads the
+// file they come from (the JSON of fem, or what the problemtype of GiD writes), parts it into the mesh and the data, which
+// is the small part that people see and change, and gives the drawing, the summary and the problems of the model.
+package femmodel
+
+import (
+	"archive/zip"
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"slices"
+	"strings"
+
+	"github.com/osi4iot/fem_go_lib/fem"
+	"github.com/osi4iot/fem_go_lib/gidmodel"
+)
+
+// The programs a model may come from.
+const (
+	JSON = "json"
+	GiD  = "gid"
+)
+
+// Limits of what is read.
+type Limits struct {
+	MaxBytes    int64 // of the file, and of each one inside a .zip once decompressed
+	MaxElements int
+	MaxMemoryMB int // to compare the estimate of the model with
+}
+
+// SourceError is a file that has no model that can be read.
+type SourceError struct{ Message string }
+
+func (e *SourceError) Error() string { return e.Message }
+
+func refuse(format string, a ...any) error { return &SourceError{fmt.Sprintf(format, a...)} }
+
+// Problem is something wrong (level error: the model cannot be calculated) or doubtful (warning) in a model.
+type Problem struct {
+	Level   string `json:"level"`
+	Path    string `json:"path,omitempty"`
+	Message string `json:"message"`
+}
+
+// Summary is that of the model with where it comes from.
+type Summary struct {
+	*fem.ModelSummary
+	Origin string `json:"origin"`
+}
+
+// Prepared is a model ready to be kept.
+type Prepared struct {
+	Origin   string
+	Mesh     []byte // the keys of its mesh, as JSON
+	Data     []byte // the other ones
+	View     []byte // fem.ModelView
+	Summary  Summary
+	Problems []Problem
+	Valid    bool
+}
+
+// Hash names a content.
+func Hash(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:16])
+}
+
+// Read reads the model of a file: a .json, or a .zip with one or with <project>.dat and <project>-tree.xml of GiD.
+func Read(file string, limits Limits) (model map[string]any, origin string, warnings []string, err error) {
+	f, err := os.Open(file)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, "", nil, err
+	}
+	if info.Size() > limits.MaxBytes {
+		return nil, "", nil, refuse("the file has %d MB: at most %d MB", info.Size()>>20, limits.MaxBytes>>20)
+	}
+	head := make([]byte, 4)
+	n, _ := io.ReadFull(f, head)
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return nil, "", nil, err
+	}
+	if !bytes.Equal(head[:n], []byte("PK\x03\x04")) {
+		model, err = readJSON(f, limits)
+		return model, JSON, nil, err
+	}
+	z, err := zip.NewReader(f, info.Size())
+	if err != nil {
+		return nil, "", nil, refuse("the file is not a valid zip: %v", err)
+	}
+	return readZip(z, limits)
+}
+
+func readZip(z *zip.Reader, limits Limits) (map[string]any, string, []string, error) {
+	trees, meshes, models := map[string]*zip.File{}, map[string]*zip.File{}, []*zip.File{}
+	for _, f := range z.File {
+		name := strings.ReplaceAll(f.Name, "\\", "/")
+		if f.FileInfo().IsDir() || strings.HasPrefix(name, "__MACOSX/") || strings.HasPrefix(path.Base(name), ".") {
+			continue
+		}
+		switch {
+		case strings.HasSuffix(name, "-tree.xml"):
+			trees[strings.TrimSuffix(name, "-tree.xml")] = f
+		case strings.HasSuffix(name, ".dat"):
+			meshes[strings.TrimSuffix(name, ".dat")] = f
+		case strings.HasSuffix(strings.ToLower(name), ".json"):
+			models = append(models, f)
+		}
+	}
+	var projects []string
+	for base := range trees {
+		if meshes[base] != nil {
+			projects = append(projects, base)
+		}
+	}
+	slices.Sort(projects)
+	switch {
+	case len(projects) > 1:
+		return nil, "", nil, refuse("the zip has several projects of GiD (%s): it must have one", strings.Join(projects, ", "))
+	case len(projects) == 1:
+		return readGiD(meshes[projects[0]], trees[projects[0]], limits)
+	case len(models) == 1:
+		r, err := open(models[0], limits)
+		if err != nil {
+			return nil, "", nil, err
+		}
+		defer r.Close()
+		model, err := readJSON(r, limits)
+		return model, JSON, nil, err
+	case len(meshes) > 0 || len(trees) > 0:
+		return nil, "", nil, refuse("a project of GiD needs its two files, <project>.dat and <project>-tree.xml, which the problemtype femgo writes when it calculates (Calculate, or Calculation > Write files)")
+	}
+	return nil, "", nil, refuse("the zip has neither a project of GiD (<project>.dat and <project>-tree.xml) nor one .json with a model")
+}
+
+type limited struct {
+	io.Reader
+	io.Closer
+}
+
+func open(f *zip.File, limits Limits) (io.ReadCloser, error) {
+	tooLong := refuse("%s has more than %d MB once decompressed", f.Name, limits.MaxBytes>>20)
+	if f.UncompressedSize64 > uint64(limits.MaxBytes) {
+		return nil, tooLong
+	}
+	r, err := f.Open()
+	if err != nil {
+		return nil, refuse("%s: %v", f.Name, err)
+	}
+	return limited{io.LimitReader(r, limits.MaxBytes+1), r}, nil // (its directory may lie about its size)
+}
+
+func readGiD(mesh, tree *zip.File, limits Limits) (map[string]any, string, []string, error) {
+	r, err := open(mesh, limits)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	defer r.Close()
+	m, err := gidmodel.ReadMesh(r)
+	if err != nil {
+		return nil, "", nil, refuse("%s: %v", path.Base(mesh.Name), err)
+	}
+	if err := limits.elements(len(m.Elements)); err != nil {
+		return nil, "", nil, err
+	}
+	t, err := open(tree, limits)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	defer t.Close()
+	data, err := gidmodel.ReadTree(t)
+	if err != nil {
+		return nil, "", nil, refuse("%s: %v", path.Base(tree.Name), err)
+	}
+	model, _, warnings, err := gidmodel.Model(m, data)
+	if err != nil {
+		return nil, "", nil, refuse("the project of GiD: %v", err)
+	}
+	// (with the types of what is read from JSON)
+	text, err := json.Marshal(model)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	model, err = readJSON(bytes.NewReader(text), limits)
+	return model, GiD, warnings, err
+}
+
+func (l Limits) elements(n int) error {
+	if n > l.MaxElements {
+		return refuse("the model has %d elements: at most %d", n, l.MaxElements)
+	}
+	return nil
+}
+
+func readJSON(r io.Reader, limits Limits) (map[string]any, error) {
+	d := json.NewDecoder(r)
+	var model map[string]any
+	if err := d.Decode(&model); err != nil {
+		return nil, refuse("the file is not a FEM model: %v", err)
+	}
+	if d.More() {
+		return nil, refuse("the file is not a FEM model: there are data after it")
+	}
+	// the input of a job of fem_runner has the model inside
+	if inside, ok := model["model"].(map[string]any); ok && model["nodes"] == nil && model["mesh"] == nil {
+		model = inside
+	}
+	if model["study"] != nil || model["points"] != nil || model["cases"] != nil && model["nodes"] == nil {
+		return nil, refuse("the file is a study, with a model for each point: only a single model can be kept")
+	}
+	elements, _ := model["elements"].([]any)
+	if err := limits.elements(len(elements)); err != nil {
+		return nil, err
+	}
+	return model, nil
+}
+
+// Split parts a model into the keys of its mesh and the other ones.
+func Split(model map[string]any) (mesh, data map[string]any) {
+	mesh, data = map[string]any{}, map[string]any{}
+	for key, v := range model {
+		if fem.IsMesh(key) {
+			mesh[key] = v
+		} else {
+			data[key] = v
+		}
+	}
+	return mesh, data
+}
+
+// Join makes the model of a mesh and some data.
+func Join(mesh, data []byte) ([]byte, error) {
+	model := map[string]json.RawMessage{}
+	for _, part := range [][]byte{mesh, data} {
+		if err := json.Unmarshal(part, &model); err != nil {
+			return nil, err
+		}
+	}
+	return json.Marshal(model)
+}
+
+// Prepare makes what is kept of a model. The error is that of one whose mesh cannot be read.
+func Prepare(model map[string]any, origin string, warnings []string, limits Limits) (*Prepared, error) {
+	model, err := fem.PlainModel(model)
+	if err != nil {
+		return nil, meshProblem(err)
+	}
+	elements, _ := model["elements"].([]any)
+	if err := limits.elements(len(elements)); err != nil {
+		return nil, err
+	}
+	p := &Prepared{Origin: origin, Problems: []Problem{}}
+	mesh, data := Split(model)
+	if p.Mesh, err = json.Marshal(mesh); err != nil {
+		return nil, err
+	}
+	if p.Data, err = json.Marshal(data); err != nil {
+		return nil, err
+	}
+	view, summary, problems, doubts, err := fem.ViewModel(model, fem.Options{MaxMemoryMB: limits.MaxMemoryMB})
+	if err != nil {
+		return nil, meshProblem(err)
+	}
+	for _, e := range problems {
+		p.Problems = append(p.Problems, Problem{"error", e.Path, e.Message})
+	}
+	p.Valid = len(problems) == 0
+	for _, w := range append(slices.Clone(warnings), doubts...) {
+		p.Problems = append(p.Problems, Problem{"warning", "", w})
+	}
+	if summary.Quality != nil && summary.Quality.Poor > 0 {
+		p.Problems = append(p.Problems, Problem{"warning", "elements", fmt.Sprintf("%d elements have a poor shape (the worst, %.2g of 1): see them by quality", summary.Quality.Poor, summary.Quality.Min)})
+	}
+	p.Summary = Summary{summary, origin}
+	p.View, err = json.Marshal(view)
+	return p, err
+}
+
+func meshProblem(err error) error {
+	if invalid, ok := errors.AsType[*fem.ValidationError](err); ok {
+		return refuse("the mesh of the model cannot be read: %v", invalid)
+	}
+	return err
+}
