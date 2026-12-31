@@ -219,6 +219,7 @@ const minVertices = 258
 const maxViewerVertices = 1_500_000
 
 type viewerOptions struct {
+	message     bool // for a message, not a file (Options.message)
 	name        string
 	plane       string
 	thickness   bool
@@ -575,6 +576,7 @@ func buildViewer(ctx context.Context, m *Model, opt Options, options any, done f
 	if err != nil {
 		return err
 	}
+	p.message = opt.message
 	if err := m.drawAs(p); err != nil {
 		return err
 	}

@@ -170,6 +170,7 @@ func perLabel(mesh *ViewerMesh, fields []ViewerField, modes int) map[string][]fl
 // viewer, with the options of ExportViewer.
 func UpdateViewer(ctx context.Context, m *Model, opt Options, options any) (_ *ViewerUpdate, err error) {
 	opt.Budget = opt.Budget.scoped()
+	opt.message = true
 	defer caught(&err, opt.Budget)
 	var out *ViewerUpdate
 	if m.mem != nil { // the membrane analysis has its own meshes (membrane_viewer.go)

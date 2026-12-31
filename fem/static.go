@@ -31,6 +31,8 @@ type Options struct {
 	Log io.Writer
 	// estimate: number only fills it, and stops before taking any memory (EstimateModel)
 	estimate *Estimate
+	// message: the export is for a message of the viewer, which must be small (UpdateViewer)
+	message bool
 }
 
 // SolveError is a model that is valid but has no solution, or needs too much.

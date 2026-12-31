@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -95,7 +96,7 @@ func TestPressuresOfABuilding(t *testing.T) {
 				}
 			}
 		}
-		if seen[false] < 3 || seen[true] < 30 || seen[false]+seen[true] > maxShellSymbols {
+		if seen[false] < 60 || seen[true] < 500 || seen[false]+seen[true] > maxSurfaceArrows {
 			t.Errorf("%d arrows that push and %d that suck", seen[false], seen[true])
 		}
 		shells := x.meshes[0]
@@ -192,6 +193,79 @@ func TestPressuresOfATank(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The arrows go in rows and columns over the whole surface: level and evenly around a tank and over its dome, and on its
+// flat roof; whatever the mesh, with fewer in a message.
+func TestZonesOfSurfaces(t *testing.T) {
+	const sides = 36
+	nodes, index := [][3]float64{}, map[[3]float64]int{}
+	var elements [][3]int
+	at := func(r, z float64, i int) int {
+		sin, cos := math.Sincos(2 * math.Pi * float64(i%sides) / sides)
+		p := [3]float64{math.Round(1e6*(3+r*cos)) / 1e6, math.Round(1e6*(r*sin-2)) / 1e6, z}
+		if _, ok := index[p]; !ok {
+			index[p] = len(nodes)
+			nodes = append(nodes, p)
+		}
+		return index[p]
+	}
+	// a wall of radius 4 up to 6 m and a dome, or a cone, over it
+	profile := [][2]float64{{4, 0}, {4, 1.5}, {4, 3}, {4, 4.5}, {4, 6}}
+	for k := 1; k <= 9; k++ {
+		sin, cos := math.Sincos(float64(k) * math.Pi / 18)
+		profile = append(profile, [2]float64{4 * cos, 6 + 4*sin})
+	}
+	profile[len(profile)-1][0] = 0
+	for k := range len(profile) - 1 {
+		a, b := profile[k], profile[k+1]
+		for i := range sides {
+			elements = append(elements, [3]int{at(a[0], a[1], i), at(a[0], a[1], i+1), at(b[0], b[1], i+1)})
+			if b[0] > 0 {
+				elements = append(elements, [3]int{at(a[0], a[1], i), at(b[0], b[1], i+1), at(b[0], b[1], i)})
+			}
+		}
+	}
+	data, err := json.Marshal(map[string]any{"problem": "structural", "elemType": "SHELL3D", "nodes": nodes, "elements": elements,
+		"materials": map[string]any{"m": map[string]any{"E": 3e10, "nu": 0.2}}, "sections": map[string]any{"s": map[string]any{"t": 0.2}},
+		"supports": []any{map[string]any{"nodes": map[string]any{"z": 0}, "fix": "fixed"}}, "loads": []any{map[string]any{"elements": "all", "p": 500}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := parsed(t, string(data))
+	x := &viewerExporter{m: m, p: &viewerOptions{}, states: make([]viewerState, 1)}
+	faces := x.pressedFaces()
+	pieces := smoothPieces(faces)
+	if len(pieces) != 1 || !pieces[0].whole {
+		t.Fatalf("%d pieces", len(pieces))
+	}
+	list, _ := x.surfaceArrows(13)
+	rows := map[int][]float64{}
+	for _, a := range list {
+		if math.Abs(a.f.norm()-500) > 1 {
+			t.Fatalf("a load of %g", a.f.norm())
+		}
+		d := math.Hypot(a.at[0]-3, a.at[1]+2)
+		if d > 4.001 || a.at[2] < 5.9 && d < 3.98 {
+			t.Fatalf("an arrow at %v, off the surface", a.at)
+		}
+		rows[int(math.Round(a.at[2]*100))] = append(rows[int(math.Round(a.at[2]*100))], math.Atan2(a.at[1]+2, a.at[0]-3))
+	}
+	if len(rows) < 10 || len(list) < 300 || len(list) > maxSurfaceArrows {
+		t.Fatalf("%d arrows in %d rows", len(list), len(rows))
+	}
+	for z, angles := range rows {
+		slices.Sort(angles)
+		for i := range angles[1:] {
+			if step := angles[i+1] - angles[i]; z < 590 && math.Abs(step-2*math.Pi/float64(len(angles))) > 0.02 {
+				t.Fatalf("at z = %g m, %d arrows, two %g rad apart", float64(z)/100, len(angles), step)
+			}
+		}
+	}
+	x.p.message = true
+	if few, _ := x.surfaceArrows(13); len(few) > maxLiveSurfaceArrows || len(few) < 100 {
+		t.Fatalf("%d arrows in a message", len(few))
 	}
 }
 

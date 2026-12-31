@@ -8,10 +8,11 @@ import (
 )
 
 // The loads on surfaces in the viewer: those of the shells and of the faces of the 3D continuum. The surface is divided
-// into flat pieces and these into zones of about the same size, whatever the mesh; each zone has an arrow with its mean
-// load, outside the structure: towards the surface (red, <name>_loads) where it pushes, leaving it (blue,
-// <name>_suctions) where it sucks. What pushes from inside a tank, a liquid, leaves it too, in red. A line joins the outer ends of those of neighbouring zones. The result Load_Pressure
-// is the same load, element by element, as a colour.
+// into smooth pieces and these into zones of about the same size, whatever the mesh, in rows and columns: straight on a
+// flat piece, and along the generatrices and around the axis on a cylinder, a cone or a dome (viewer_zones.go). Each zone
+// has an arrow with its mean load, outside the structure: towards the surface (red, <name>_loads) where it pushes,
+// leaving it (blue, <name>_suctions) where it sucks. What pushes from inside a tank, a liquid, leaves it too, in red. The
+// result Load_Pressure is the same load, element by element, as a colour.
 
 const (
 	loadPressure = "Load_Pressure"
@@ -378,274 +379,48 @@ func (e *enclosure) meets(p, d vec3) bool {
 	return false
 }
 
-// surfaceArrow is the load of a zone.
-type surfaceArrow struct {
-	at      vec3 // on the surface
-	f       vec3
-	normal  vec3
-	closed  bool
-	within  bool
-	sheared bool // it has a part along the surface
-	nodes   []int
-	label   string
-	side    float64 // of its zone
-	next    []int   // the arrows of the zones beside it
+// mostSurfaceArrows is how many arrows a load case may have on the surfaces: fewer in a message, which must be small, and
+// in a file with many cases or states (each arrow has its displacements in each of them).
+func (x *viewerExporter) mostSurfaceArrows() int {
+	if x.p.message {
+		return maxLiveSurfaceArrows
+	}
+	return max(maxLiveSurfaceArrows, min(maxSurfaceArrows, 12*maxSurfaceArrows/(max(1, len(x.m.cases))*max(1, len(x.states)))))
 }
 
-func (a *surfaceArrow) pressure() float64 { return pressureOf(a.f, a.normal, a.within) }
-
-// flatPieces divides the faces into pieces of surface that are almost flat, by the edges they share.
-func flatPieces(faces []pressedFace) [][]int {
-	edges := map[[2]int][]int{}
-	edge := func(f *pressedFace, i int) [2]int {
-		a, b := f.nodes[i], f.nodes[(i+1)%len(f.nodes)]
-		return [2]int{min(a, b), max(a, b)}
-	}
-	for k := range faces {
-		for i := range faces[k].nodes {
-			e := edge(&faces[k], i)
-			edges[e] = append(edges[e], k)
-		}
-	}
-	var out [][]int
-	taken := make([]bool, len(faces))
-	least := math.Cos(pieceAngle)
-	for first := range faces {
-		if taken[first] {
-			continue
-		}
-		taken[first] = true
-		list := []int{first}
-		for i := 0; i < len(list); i++ {
-			f := &faces[list[i]]
-			for j := range f.nodes {
-				for _, o := range edges[edge(f, j)] {
-					if !taken[o] && faces[o].closed == faces[first].closed && faces[o].within == faces[first].within && faces[o].normal.dot(faces[first].normal) > least {
-						taken[o] = true
-						list = append(list, o)
-					}
-				}
-			}
-		}
-		out = append(out, list)
-	}
-	return out
-}
-
-// zones are the arrows of a piece of surface, one for each zone of a grid of cells of about the size h.
-func zones(faces []pressedFace, piece []int, h float64) []surfaceArrow {
-	var n vec3
-	for _, k := range piece {
-		n = n.add(faces[k].normal.scale(faces[k].area))
-	}
-	n = n.scale(1 / n.norm())
-	// the grid is level
-	u := vec3{0, 0, 1}.cross(n)
-	if u.norm() < 0.1 {
-		u = vec3{1, 0, 0}
-		u = u.sub(n.scale(u.dot(n)))
-	}
-	u = u.scale(1 / u.norm())
-	v := n.cross(u)
-	flat := func(p vec3) [2]float64 { return [2]float64{p.dot(u), p.dot(v)} }
-	lo, hi := [2]float64{math.Inf(1), math.Inf(1)}, [2]float64{math.Inf(-1), math.Inf(-1)}
-	for _, k := range piece {
-		for _, p := range faces[k].points {
-			for c, q := range flat(p) {
-				lo[c], hi[c] = math.Min(lo[c], q), math.Max(hi[c], q)
-			}
-		}
-	}
-	var count [2]int
-	var step [2]float64
-	for c := range 2 {
-		count[c] = max(1, int(math.Round((hi[c]-lo[c])/h)))
-		step[c] = math.Max((hi[c]-lo[c])/float64(count[c]), 1e-12)
-	}
-	cell := func(q [2]float64) (c [2]int) {
-		for a := range 2 {
-			c[a] = max(0, min(count[a]-1, int((q[a]-lo[a])/step[a])))
-		}
-		return
-	}
-	type zone struct {
-		area   float64
-		sum    vec3
-		centre vec3
-		faces  []int // the faces whose centre is in it
-		over   int   // 1 + the face over its middle
-		at     vec3
-	}
-	grid := map[[2]int]*zone{}
-	at := func(c [2]int) *zone {
-		if grid[c] == nil {
-			grid[c] = &zone{}
-		}
-		return grid[c]
-	}
-	for _, k := range piece {
-		f := &faces[k]
-		z := at(cell(flat(f.centre)))
-		z.area += f.area
-		z.sum, z.centre = z.sum.add(f.mean().scale(f.area)), z.centre.add(f.centre.scale(f.area))
-		z.faces = append(z.faces, k)
-		// the zones whose middle it covers
-		a, b := [2]float64{math.Inf(1), math.Inf(1)}, [2]float64{math.Inf(-1), math.Inf(-1)}
-		for _, p := range f.points {
-			for c, q := range flat(p) {
-				a[c], b[c] = math.Min(a[c], q), math.Max(b[c], q)
-			}
-		}
-		from, to := cell(a), cell(b)
-		for i := from[0]; i <= to[0]; i++ {
-			for j := from[1]; j <= to[1]; j++ {
-				q := [2]float64{lo[0] + (float64(i)+0.5)*step[0], lo[1] + (float64(j)+0.5)*step[1]}
-				if t := f.normal.dot(n); t > 1e-6 && f.covers(q, flat) {
-					p := u.scale(q[0]).add(v.scale(q[1]))
-					p = p.add(n.scale(f.centre.sub(p).dot(f.normal) / t))
-					z := at([2]int{i, j})
-					z.over, z.at = k+1, p
-				}
-			}
-		}
-	}
-	index := map[[2]int]int{}
-	var out []surfaceArrow
-	put := func(c [2]int, z *zone) {
-		a := surfaceArrow{side: math.Min(step[0], step[1])}
-		var f *pressedFace
-		if z.over > 0 {
-			f, a.at = &faces[z.over-1], z.at
-		} else {
-			// (a corner of the piece, or a hole: the middle of what there is, on the nearest face)
-			middle := z.centre.scale(1 / z.area)
-			f = &faces[z.faces[0]]
-			for _, k := range z.faces {
-				if faces[k].centre.sub(middle).norm() < f.centre.sub(middle).norm() {
-					f = &faces[k]
-				}
-			}
-			a.at = f.centre
-		}
-		a.normal, a.closed, a.within, a.nodes = f.normal, f.closed, f.within, f.nodes
-		if len(z.faces) > 1 {
-			a.f = z.sum.scale(1 / z.area)
-			a.normal = vec3{}
-			for _, k := range z.faces {
-				a.normal = a.normal.add(faces[k].normal.scale(faces[k].area))
-			}
-			a.normal = a.normal.scale(1 / a.normal.norm())
-			along := 0.0
-			for _, k := range z.faces {
-				a.sheared = a.sheared || faces[k].sheared()
-				along += faces[k].mean().dot(faces[k].normal) * faces[k].area / z.area
-			}
-			if !a.sheared { // (a pressure, also where the surface is curved)
-				a.f = a.normal.scale(along)
-			}
-		} else {
-			a.f, a.sheared = f.at(a.at), f.sheared()
-		}
-		index[c] = len(out) + 1
-		out = append(out, a)
-	}
-	whole := step[0] * step[1]
-	for i := range count[0] {
-		for j := range count[1] {
-			c := [2]int{i, j}
-			if z := grid[c]; z != nil && (z.over > 0 || z.area > 0.3*whole) {
-				put(c, z)
-			}
-		}
-	}
-	if len(out) == 0 { // thin or ragged: one
-		var best *zone
-		var where [2]int
-		for i := range count[0] {
-			for j := range count[1] {
-				if z := grid[[2]int{i, j}]; z != nil && (best == nil || z.area > best.area) {
-					best, where = z, [2]int{i, j}
-				}
-			}
-		}
-		put(where, best)
-	}
-	for c, i := range index {
-		for _, o := range [][2]int{{c[0] + 1, c[1]}, {c[0], c[1] + 1}} {
-			if k := index[o]; k > 0 {
-				out[i-1].next = append(out[i-1].next, k-1)
-			}
-		}
-	}
-	return out
-}
-
-// covers tells whether a point is on a (convex) face, both flattened.
-func (f *pressedFace) covers(q [2]float64, flat func(vec3) [2]float64) bool {
-	var plus, minus bool
-	for i := range f.points {
-		a, b := flat(f.points[i]), flat(f.points[(i+1)%len(f.points)])
-		d := (b[0]-a[0])*(q[1]-a[1]) - (b[1]-a[1])*(q[0]-a[0])
-		tiny := 1e-9 * f.area
-		plus, minus = plus || d > tiny, minus || d < -tiny
-	}
-	return !(plus && minus)
-}
-
-// at is the load at a point of the face, linear between its corners.
-func (f *pressedFace) at(p vec3) vec3 {
-	for i := 1; i+1 < len(f.points); i++ {
-		a, b, c := f.points[0], f.points[i], f.points[i+1]
-		n := b.sub(a).cross(c.sub(a))
-		d := n.dot(n)
-		if d == 0 {
-			continue
-		}
-		l1, l2 := p.sub(a).cross(c.sub(a)).dot(n)/d, b.sub(a).cross(p.sub(a)).dot(n)/d
-		if l1 >= -1e-6 && l2 >= -1e-6 && l1+l2 <= 1+1e-6 {
-			return f.f[0].scale(1 - l1 - l2).add(f.f[i].scale(l1)).add(f.f[i+1].scale(l2))
-		}
-	}
-	return f.mean()
-}
-
-// surfaceArrows are the arrows of the faces of a load case: at most maxShellSymbols, of zones as large as that needs.
-func (x *viewerExporter) surfaceArrows(size float64) []surfaceArrow {
+// surfaceArrows are the arrows of the faces of a load case, of zones as large as their number needs, and the size of the
+// zones.
+func (x *viewerExporter) surfaceArrows(size float64) ([]surfaceArrow, float64) {
 	faces := x.pressedFaces()
 	if len(faces) == 0 {
-		return nil
+		return nil, 0
 	}
-	pieces := flatPieces(faces)
+	most := x.mostSurfaceArrows()
+	pieces := smoothPieces(faces)
 	total := 0.0
 	for _, f := range faces {
 		total += f.area
 	}
-	h := math.Max(math.Sqrt(total/maxShellSymbols), 0.06*size)
+	h := math.Max(math.Sqrt(total/float64(most)), 0.032*size)
 	areas := make([]float64, len(pieces))
 	order := make([]int, len(pieces))
 	for i, piece := range pieces {
 		order[i] = i
-		for _, k := range piece {
+		for _, k := range piece.faces {
 			areas[i] += faces[k].area
 		}
 	}
-	if len(pieces) > maxShellSymbols { // (as many surfaces as arrows: the largest)
+	if len(pieces) > most { // (as many surfaces as arrows: the largest)
 		slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(areas[b], areas[a]) })
-		order = order[:maxShellSymbols]
+		order = order[:most]
 	}
 	var out []surfaceArrow
 	for {
 		out = out[:0]
 		for _, i := range order {
-			first := len(out)
-			out = append(out, zones(faces, pieces[i], h)...)
-			for k := first; k < len(out); k++ {
-				for j := range out[k].next {
-					out[k].next[j] += first
-				}
-			}
+			out = append(out, pieces[i].zones(faces, h)...)
 		}
-		if len(out) <= maxShellSymbols {
+		if len(out) <= most {
 			break
 		}
 		h *= 1.05
@@ -658,15 +433,14 @@ func (x *viewerExporter) surfaceArrows(size float64) []surfaceArrow {
 			a.label = "p = " + siValue(a.pressure(), "Pa")
 		}
 	}
-	return out
+	return out, h
 }
 
-// drawSurfaceArrows draws them: s those that push, and out those that suck. top is the largest load.
-func (x *viewerExporter) drawSurfaceArrows(s, out symbolMesh, list []surfaceArrow, size, top float64) {
+// drawSurfaceArrows draws them: s those that push, and out those that suck. h is the size of their zones and top the
+// largest load.
+func (x *viewerExporter) drawSurfaceArrows(s, out symbolMesh, list []surfaceArrow, h, size, top float64) {
 	most := 0.07 * size
-	ends := make([]vec3, len(list)) // the outer end of each
-	joined := make([]int, len(list))
-	labels := make([]int, len(list))
+	thick := math.Min(most, 1.5*h) // (so that they do not touch each other)
 	for i := range list {
 		a := &list[i]
 		load := a.f.norm()
@@ -680,7 +454,6 @@ func (x *viewerExporter) drawSurfaceArrows(s, out symbolMesh, list []surfaceArro
 		l := most * math.Max(0.12, load/top)
 		dir := a.f.scale(1 / load)
 		tail, tip := a.at.sub(dir.scale(l)), a.at
-		ends[i] = tail
 		switch {
 		case beside(a):
 			// along the surface: beside it, and not longer than its zone
@@ -689,54 +462,13 @@ func (x *viewerExporter) drawSurfaceArrows(s, out symbolMesh, list []surfaceArro
 			tail, tip = centre.sub(dir.scale(0.5*l)), centre.add(dir.scale(0.5*l))
 		case leaves && a.closed:
 			tail, tip = a.at, a.at.add(dir.scale(l))
-			ends[i] = tip
-			joined[i] = 2
-		case leaves:
-			joined[i] = 3
-		default:
-			joined[i] = 1
 		}
 		mesh.label(a.label)
-		labels[i] = mesh.v.tag
-		mesh.thickArrow(tail, tip, most, a.nodes)
-	}
-	// each end of a line is of the arrow it touches: it moves as it does. Where the load changes its sense, or there is
-	// none, the lines come down to the surface, at the point where it is zero
-	line := func(i int, p, q vec3, k int) {
-		mesh := s
-		if list[i].pressure() < 0 {
-			mesh = out
-		}
-		if k < 0 {
-			mesh.link(p, q, 0.0018*size, [2]int{labels[i], labels[i]}, [2][]int{list[i].nodes, list[i].nodes})
-			return
-		}
-		mesh.link(p, q, 0.0018*size, [2]int{labels[i], labels[k]}, [2][]int{list[i].nodes, list[k].nodes})
-	}
-	for i := range list {
-		for _, k := range list[i].next {
-			a, b := &list[i], &list[k]
-			if a.within != b.within || joined[i] == 0 && joined[k] == 0 || beside(a) || beside(b) {
-				continue
-			}
-			if joined[i] != 0 && joined[i] == joined[k] {
-				line(i, ends[i], ends[k], k)
-				continue
-			}
-			t := math.Abs(a.pressure()) / (math.Abs(a.pressure()) + math.Abs(b.pressure()))
-			zero := a.at.add(b.at.sub(a.at).scale(t))
-			// (just off the surface, on the side of each arrow)
-			for _, e := range [2]int{i, k} {
-				if joined[e] != 0 {
-					off := ends[e].sub(list[e].at)
-					line(e, ends[e], zero.add(off.scale(0.002*size/off.norm())), -1)
-				}
-			}
-		}
+		mesh.thickArrow(tail, tip, thick, a.nodes)
 	}
 }
 
-// beside tells whether a load goes along its surface, more than across it: its arrow is beside it, without lines.
+// beside tells whether a load goes along its surface, more than across it: its arrow is beside it.
 func beside(a *surfaceArrow) bool {
 	return math.Abs(a.f.dot(a.normal)) < 0.7*a.f.norm()
 }

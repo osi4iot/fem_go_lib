@@ -19,10 +19,13 @@ import (
 // (lifts).
 
 // maxSymbols bounds the arrows of the distributed loads and the springs of the ground, which are spread over the
-// elements: the live updates must fit in a message. Those on surfaces are fewer: lines join them (viewer_pressures.go).
+// elements: the live updates must fit in a message. Those on the sides of the 2D continuum are fewer: lines join them. Those on
+// surfaces cover them, and are more in a file than in a message (viewer_pressures.go).
 const (
-	maxSymbols      = 200
-	maxShellSymbols = 120
+	maxSymbols           = 200
+	maxShellSymbols      = 120
+	maxSurfaceArrows     = 900
+	maxLiveSurfaceArrows = 200
 )
 
 // The pieces and the sides of the arcs of the moments, by how many are drawn: many are small, and smooth arcs would take
@@ -768,10 +771,12 @@ func (x *viewerExporter) loadArrows(s, suctions symbolMesh, size float64) {
 	defer m.loadCase(current)
 	var bars, faces []arrowAt
 	var surfaces [][]surfaceArrow
+	var wide []float64
 	var lines [][2]arrowAt // the first and the last arrow of each distributed load on a bar: a line joins their tails
 	for c := range m.cases {
 		m.loadCase(c)
-		surfaces = append(surfaces, x.surfaceArrows(size))
+		zones, h := x.surfaceArrows(size)
+		surfaces, wide = append(surfaces, zones), append(wide, h)
 		for _, e := range m.edges {
 			if a, ok := m.edgeArrow(e); ok && !e.face {
 				faces = append(faces, a)
@@ -823,8 +828,8 @@ func (x *viewerExporter) loadArrows(s, suctions symbolMesh, size float64) {
 			top[2] = math.Max(top[2], a.f.norm())
 		}
 	}
-	for _, zones := range surfaces {
-		x.drawSurfaceArrows(s, suctions, zones, size, top[2])
+	for i, zones := range surfaces {
+		x.drawSurfaceArrows(s, suctions, zones, wide[i], size, top[2])
 	}
 	list = append(list, thin(bars, maxSymbols)...)
 	faces = thin(faces, maxShellSymbols)
