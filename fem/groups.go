@@ -375,3 +375,47 @@ func (m *Model) readSpreadMass(c *object, s *selector) {
 		}
 	}
 }
+
+// readSpreadLoad reads a force over a group ({"on": …}): qx, qy and qz per unit length of its lines or per unit area of its
+// surfaces, in global axes, each node the share of its pieces.
+func (m *Model) readSpreadLoad(c *object, s *selector, has [][6]bool) {
+	if m.axisymmetric() {
+		c.fail("on", "is per unit length or area, which a body of revolution does not take: give the load to its boundary, or to nodes for the whole turn")
+	}
+	var q [3]float64
+	for k, name := range []string{"qx", "qy", "qz"} {
+		q[k] = c.numOr(name, 0)
+	}
+	if q == [3]float64{} {
+		c.e.add(c.path, "has no force (qx, qy, qz)")
+	}
+	at := map[int]float64{}
+	for _, p := range s.parts(c, "on", readPer(c)) {
+		if p.elem >= 0 && m.elems[p.elem].bar != nil {
+			c.fail("on", "element %d is a bar: give its load to elements, which bends it between its nodes too", p.elem)
+			return
+		}
+		for i, v := range m.shares(p) {
+			at[p.nodes[i]] += v
+		}
+	}
+	lacks := lacking{}
+	nodes := make([]int, 0, len(at))
+	for n := range at {
+		nodes = append(nodes, n)
+	}
+	slices.Sort(nodes)
+	for _, n := range nodes {
+		var f [6]float64
+		for k, v := range q {
+			if v != 0 && !has[n][k] {
+				lacks.add(n, k)
+				continue
+			}
+			f[k] = v * at[n]
+			m.nodal[n][k] += f[k]
+		}
+		m.notePoint(m.Nodes[n], "node", f)
+	}
+	lacks.fail(c, func(k int) string { return []string{"qx", "qy", "qz", "", "", ""}[k] })
+}

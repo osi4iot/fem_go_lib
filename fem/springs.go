@@ -84,10 +84,12 @@ func (m *Model) readSprings(o *object, s *selector) {
 			if turned {
 				ax = &r
 			}
+			lacks := lacking{}
+			defer lacks.fail(c, func(int) string { return "k" })
 			for _, n := range s.nodes(c, "nodes") {
 				for d, v := range values {
 					if !has[n][d] {
-						c.fail("k", "node %d has no %s", n, dofNames[d])
+						lacks.add(n, d)
 						continue
 					}
 					if v > 0 {

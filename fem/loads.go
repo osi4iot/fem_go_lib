@@ -170,6 +170,7 @@ func (m *Model) readSupports(o *object, s *selector) {
 				}
 			}
 		}
+		lacks := lacking{}
 		for _, n := range sel {
 			for d, v := range fix {
 				if has[n][d] {
@@ -183,10 +184,11 @@ func (m *Model) readSupports(o *object, s *selector) {
 						m.bilateral[[2]int{n, d}] = true
 					}
 				} else if strict {
-					c.fail("fix", "node %d has no %s", n, dofNames[d])
+					lacks.add(n, d)
 				}
 			}
 		}
+		lacks.fail(c, func(int) string { return "fix" })
 	})
 }
 
@@ -401,10 +403,12 @@ func (m *Model) readStructuralLoad(c *object, s *selector, has [][6]bool) {
 		if !any {
 			c.e.add(c.path, "has no force (%s)", strings.Join(forceKeys, ", "))
 		}
+		lacks := lacking{}
+		defer lacks.fail(c, func(k int) string { return forceKeys[k] })
 		for _, n := range s.nodes(c, "nodes") {
 			for k, v := range f {
 				if v != 0 && !has[n][k] {
-					c.fail(forceKeys[k], "node %d has no %s", n, dofNames[k])
+					lacks.add(n, k)
 					continue
 				}
 				m.nodal[n][k] += v
@@ -414,10 +418,29 @@ func (m *Model) readStructuralLoad(c *object, s *selector, has [][6]bool) {
 				m.followNode(c, has, n, f)
 			}
 		}
+	case c.has("on"):
+		dead("a load on the lines or the surfaces of a group")
+		m.readSpreadLoad(c, s, has)
 	case c.has("elements"):
 		m.readElementLoad(c, s.elements(c, "elements"), follow)
 	default:
-		c.e.add(c.path, "needs point, nodes, elements, boundary or gravity")
+		c.e.add(c.path, "needs point, nodes, on, elements, boundary or gravity")
+	}
+}
+
+// lacking are the nodes that lack each degree of freedom that something needs, to say it once for all of them.
+type lacking map[int][]int
+
+func (l lacking) add(node, dof int) { l[dof] = append(l[dof], node) }
+
+func (l lacking) fail(c *object, key func(dof int) string) {
+	for d, name := range dofNames {
+		switch n := len(l[d]); {
+		case n == 1:
+			c.fail(key(d), "node %d has no %s", l[d][0], name)
+		case n > 1:
+			c.fail(key(d), "%d nodes have no %s (node %d and others)", n, name, l[d][0])
+		}
 	}
 }
 

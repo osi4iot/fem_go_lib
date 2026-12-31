@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"maps"
 	"math"
 	"os"
 	"os/exec"
@@ -271,6 +272,62 @@ func TestMeshCAD(t *testing.T) {
 	found, moved, lost := find([]GeometryRef{{Tag: 99, At: &ref.At, Measure: ref.Measure * 1.2}}, g.Faces)
 	if len(found) != 1 || found[0].Tag != ref.Tag || moved != 1 || lost != 0 {
 		t.Errorf("%v %d %d", found, moved, lost)
+	}
+}
+
+// The edges and the points of a plate are groups too: held by two edges, and loaded along another one and at a corner.
+func TestMeshEdgesAndPoints(t *testing.T) {
+	gmsh := gmshHere(t)
+	first := source(t, &Source{File: "testdata/plate.xao", Gmsh: gmsh, Meshing: &Meshing{CAD: &CADMeshing{Size: 0.02}}})
+	g, _ := geometryOf(t, first)
+	if len(g.Edges) != 15 || len(g.Points) != 10 {
+		t.Fatalf("%d edges, %d points", len(g.Edges), len(g.Points))
+	}
+	ref := func(list []GeometryEntity, x, y, z float64) []GeometryRef {
+		t.Helper()
+		for _, e := range list {
+			if math.Abs(e.Centre[0]-x)+math.Abs(e.Centre[1]-y)+math.Abs(e.Centre[2]-z) < 1e-9 {
+				return []GeometryRef{{e.Tag, &e.At, e.Measure}}
+			}
+		}
+		t.Fatalf("nothing at %g %g %g", x, y, z)
+		return nil
+	}
+	parts := map[string]GeometryGroup{"Left": {Edges: ref(g.Edges, 0, 0.05, 0)}, "Right": {Edges: ref(g.Edges, 0.2, 0.05, 0)},
+		"Rim": {Edges: ref(g.Edges, 0.1, 0.05, 0.05)}, "Corner": {Points: ref(g.Points, 0, 0, 0.05)}}
+	mesh, data := saved(t, first, func(d map[string]any) {
+		d["materials"].(map[string]any)["S275"] = map[string]any{"E": 2.1e11, "nu": 0.3}
+		d["supports"] = []any{map[string]any{"nodes": "Left", "fix": "fixed"}, map[string]any{"nodes": "Right", "fix": []any{"uy", "uz"}}}
+		d["loads"] = []any{map[string]any{"on": "Rim", "per": "length", "qz": -1e5}, map[string]any{"nodes": "Corner", "fz": -500.0}}
+	})
+	for _, c := range []*CADMeshing{{Size: 0.02}, {Size: 0.02, Element: "TETRA4"}, {Size: 0.02, Sizes: map[string]LocalSize{"Rim": {Size: 0.006}, "Corner": {Size: 0.004}}}} {
+		c.Groups = maps.Clone(parts)
+		p := source(t, &Source{File: "testdata/plate.xao", Gmsh: gmsh, Mesh: mesh, Data: data, Meshing: &Meshing{CAD: c}})
+		if len(p.Meshing.CAD.Groups) != 4 || len(p.Summary.Kept.Missing) > 0 {
+			t.Fatalf("%+v %+v", p.Meshing.CAD.Groups, p.Summary.Kept)
+		}
+		has := p.Summary.ModelGroups
+		// (a circle of chords is a little shorter)
+		if l := has["Rim"].Length; has["Corner"].Nodes != 1 || has["Left"].Lines == 0 || math.Abs(has["Left"].Length-0.1) > 1e-9 || math.Abs(l/(2*math.Pi*0.02)-1) > 0.06 {
+			t.Errorf("%+v", has)
+		}
+		r := solved(t, p)
+		if fz, want := r.Summary.Reactions["fz"], 500+1e5*has["Rim"].Length; math.Abs(fz/want-1) > 1e-6 {
+			t.Errorf("a reaction of %g N, not %g", fz, want)
+		}
+		var v fem.ModelView
+		json.Unmarshal(p.View, &v)
+		if v.GeometryLines == "" || v.GeometryPoints == "" || len(v.Selections["groups.Rim"].Lines) == 0 {
+			t.Error("the edges and the points are not in the view")
+		}
+		t.Logf("%+v: %d elements, %d of the rim", c.Sizes, p.Summary.Elements, has["Rim"].Lines)
+	}
+	shell := source(t, &Source{File: "testdata/plate.xao", Gmsh: gmsh, Meshing: &Meshing{CAD: &CADMeshing{Size: 0.02, Element: "SHELL3D", Groups: maps.Clone(parts)}}})
+	if has := shell.Summary.ModelGroups; has["Rim"].Lines == 0 || has["Corner"].Nodes != 1 || !slices.Contains(has["Rim"].DOFs, "rx") {
+		t.Errorf("as shells: %+v", has)
+	}
+	if err := (&CADMeshing{Groups: map[string]GeometryGroup{"both": {Edges: parts["Rim"].Edges, Points: parts["Corner"].Points}}}).check(); err == nil {
+		t.Error("a group of two kinds is taken")
 	}
 }
 

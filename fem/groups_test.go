@@ -2,8 +2,11 @@ package fem
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -37,6 +40,12 @@ func TestGroups(t *testing.T) {
 			t.Errorf("a pressure on %s: %g, not %g", boundary, r, want)
 		}
 	}
+	// a load on a line and on a surface, by its length and its area
+	for load, want := range map[string]float64{`"on": "edge", "qz": -100`: 200, `"on": "edge", "per": "length", "qz": -100, "qx": 7`: 200, `"on": ["deck", "half"], "qz": -100`: 200} {
+		if r := reaction(supports + `, "loads": [{` + load + `}]`); math.Abs(r-want) > 1e-6 {
+			t.Errorf("a load %s: %g, not %g", load, r, want)
+		}
+	}
 	// the masses of a surface and of a line, with the weight of everything
 	weight := reaction(supports + `, "loads": [{"gravity": [0, 0, -10]}]`)
 	masses := reaction(supports + `, "loads": [{"gravity": [0, 0, -10]}], "masses": [{"on": "deck", "mPerArea": 30}, {"on": "edge", "mPerLength": 5}, {"on": "top", "mPerArea": 1}]`)
@@ -62,15 +71,39 @@ func TestGroups(t *testing.T) {
 	}
 	// what is wrong
 	for rest, want := range map[string]string{
-		`"loads": [{"boundary": "nobody", "p": 1}]`:          `no set or group "nobody"`,
-		`"loads": [{"elements": "top", "gravity": [0,0,1]}]`: `the group "top" has no elements`,
-		`"masses": [{"on": "deck", "mPerLength": 1}]`:        "has no lines",
-		`"masses": [{"on": "deck"}]`:                         "mPerLength",
-		`"springs": [{"on": "nobody", "k": {"uz": 1}}]`:      `no set or group "nobody"`,
+		`"loads": [{"boundary": "nobody", "p": 1}]`:           `no set or group "nobody"`,
+		`"loads": [{"elements": "top", "gravity": [0,0,1]}]`:  `the group "top" has no elements`,
+		`"masses": [{"on": "deck", "mPerLength": 1}]`:         "has no lines",
+		`"masses": [{"on": "deck"}]`:                          "mPerLength",
+		`"springs": [{"on": "nobody", "k": {"uz": 1}}]`:       `no set or group "nobody"`,
+		`"loads": [{"on": "deck", "per": "length", "qz": 1}]`: "has no lines",
+		`"loads": [{"on": "edge"}]`:                           "has no force",
 	} {
 		if _, err := ParseJSON([]byte(groupModel(supports + ", " + rest))); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v", rest, err)
 		}
+	}
+}
+
+// What many nodes lack is said once, and the summary tells what they have.
+func TestNoRotations(t *testing.T) {
+	model := groupModel(`"supports": [{"nodes": "held", "fix": ["uy", "uz", "rx", "ry"]}], "loads": [{"nodes": "top", "mz": 1}]`)
+	_, err := ParseJSON([]byte(model))
+	invalid, ok := errors.AsType[*ValidationError](err)
+	if !ok || len(invalid.Errors) != 3 || invalid.Errors[0] != (FieldError{"supports[0].fix", "6 nodes have no rx (node 0 and others)"}) {
+		t.Fatalf("%v", err)
+	}
+	var v any
+	json.Unmarshal([]byte(model), &v)
+	view, sum, _, _, err := ViewModel(v, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"ux", "uy", "uz"}; !slices.Equal(sum.DOFs, want) || !slices.Equal(sum.ModelGroups["edge"].DOFs, want) {
+		t.Errorf("%v %v", sum.DOFs, sum.ModelGroups["edge"])
+	}
+	if s := view.Selections["groups.edge"]; !slices.Equal(s.Lines, []int{6, 7, 7, 8}) || s.Boundary != nil || s.Nodes != nil {
+		t.Errorf("%+v", s)
 	}
 }
 
@@ -137,8 +170,8 @@ func TestGroupsView(t *testing.T) {
 	if g := sum.ModelGroups["body"]; g.Elements != 2 || g.Nodes != 12 || math.Abs(g.Volume-2) > 1e-12 {
 		t.Errorf("body %+v", g)
 	}
-	for path, want := range map[string]string{"groups.body": "{[] [0 2] []}", "groups.held": "{[0 6] [] []}", "groups.deck": "{[] [] [6 6]}",
-		"supports[0]": "{[0 6] [] []}", "masses[0]": "{[] [] [6 6]}", "masses[1]": "{[] [] [6 6]}"} {
+	for path, want := range map[string]string{"groups.body": "{[] [0 2] [] []}", "groups.held": "{[0 6] [] [] []}", "groups.deck": "{[] [] [6 6] []}",
+		"supports[0]": "{[0 6] [] [] []}", "masses[0]": "{[] [] [6 6] []}", "masses[1]": "{[] [] [6 6] []}"} {
 		if got := fmt.Sprint(view.Selections[path]); got != want {
 			t.Errorf("%s: %s, not %s", path, got, want)
 		}

@@ -149,12 +149,24 @@ For i In {0:#s()-1}
   Printf("geometry face %.0f %.17g %.17g %.17g %.17g", s(i), m, c(0), c(1), c(2));
   Printf("geometry box %.17g %.17g %.17g %.17g %.17g %.17g", b(0), b(1), b(2), b(3), b(4), b(5));
 EndFor
+l() = Curve{:};
+For i In {0:#l()-1}
+  c() = CenterOfMass Curve{l(i)}; m = Mass Curve{l(i)};
+  Printf("geometry edge %.0f %.17g %.17g %.17g %.17g", l(i), m, c(0), c(1), c(2));
+EndFor
+p() = Point{:};
+For i In {0:#p()-1}
+  c() = Point{p(i)};
+  Printf("geometry point %.0f 0 %.17g %.17g %.17g", p(i), c(0), c(1), c(2));
+EndFor
 `
 
-var probeLine = regexp.MustCompile(`geometry (solid|of|face|box)((?: \S+)+)$`)
+var probeLine = regexp.MustCompile(`geometry (solid|of|face|box|edge|point)((?: \S+)+)$`)
 
 // xaoNames are the names in what Gmsh writes of a geometry.
 type xaoNames struct {
+	Points []xaoEntity `xml:"geometry>topology>vertices>vertex"`
+	Edges  []xaoEntity `xml:"geometry>topology>edges>edge"`
 	Faces  []xaoEntity `xml:"geometry>topology>faces>face"`
 	Solids []xaoEntity `xml:"geometry>topology>solids>solid"`
 	Groups []struct {
@@ -224,14 +236,20 @@ func probeCAD(ctx context.Context, program, dir, file string, c *CADMeshing, log
 			}
 		case len(v) == 5:
 			e := GeometryEntity{Tag: int(v[0]), Centre: [3]float64{v[2] * unit, v[3] * unit, v[4] * unit}}
-			if m[1] == "solid" {
+			switch m[1] {
+			case "solid":
 				e.Measure = v[1] * unit * unit * unit
 				g.volume += e.Measure
 				g.Solids = append(g.Solids, e)
-			} else {
+			case "face":
 				e.Measure = v[1] * unit * unit
 				g.area += e.Measure
 				g.Faces = append(g.Faces, e)
+			case "edge":
+				e.Measure = v[1] * unit
+				g.Edges = append(g.Edges, e)
+			case "point":
+				g.Points = append(g.Points, e)
 			}
 		}
 	}
@@ -242,7 +260,8 @@ func probeCAD(ctx context.Context, program, dir, file string, c *CADMeshing, log
 	if !(diagonal > 0) || math.IsInf(diagonal, 0) {
 		return nil, refuse("the geometry has no size")
 	}
-	for _, list := range [][]GeometryEntity{g.Solids, g.Faces} {
+	for _, l := range g.lists() {
+		list := *l
 		for i := range list {
 			for k := range 3 {
 				// (0.5 across a flat geometry)
@@ -271,7 +290,7 @@ func (g *probed) names(file string) error {
 		return refuse("the names of the geometry cannot be read: %v", err)
 	}
 	// (they are in the order in which the script told them)
-	if len(x.Faces) != len(g.Faces) || len(x.Solids) != len(g.Solids) {
+	if len(x.Faces) != len(g.Faces) || len(x.Solids) != len(g.Solids) || len(x.Edges) != len(g.Edges) || len(x.Points) != len(g.Points) {
 		g.warnings = append(g.warnings, "the names of the parts of the geometry could not be read")
 		return nil
 	}
@@ -288,22 +307,24 @@ func (g *probed) names(file string) error {
 	other := 0
 	for _, group := range x.Groups {
 		var out GeometryGroup
-		for _, e := range group.Elements {
-			switch {
-			case group.Dimension == "face" && e.Index >= 0 && e.Index < len(g.Faces):
-				out.Faces = append(out.Faces, GeometryRef{Tag: g.Faces[e.Index].Tag})
-			case group.Dimension == "solid" && e.Index >= 0 && e.Index < len(g.Solids):
-				out.Solids = append(out.Solids, GeometryRef{Tag: g.Solids[e.Index].Tag})
+		named := 0
+		if kind, ok := xaoKinds[group.Dimension]; ok {
+			list, all := out.lists()[kind], *g.lists()[kind]
+			for _, e := range group.Elements {
+				if e.Index >= 0 && e.Index < len(all) {
+					*list = append(*list, GeometryRef{Tag: all[e.Index].Tag})
+				}
 			}
+			named = len(*list)
 		}
-		if len(out.Faces)+len(out.Solids) == 0 {
+		if named == 0 {
 			other++
 		} else if name := strings.TrimSpace(group.Name); name != "" {
 			g.groups[name] = out
 		}
 	}
 	if other > 0 {
-		g.warnings = append(g.warnings, fmt.Sprintf("%d groups of the file have neither faces nor solids: they are not used", other))
+		g.warnings = append(g.warnings, fmt.Sprintf("%d groups of the file have nothing of the geometry: they are not used", other))
 	}
 	return nil
 }
@@ -311,6 +332,8 @@ func (g *probed) names(file string) error {
 // cadGroup is a group of the mesh, by the numbers of the geometry.
 type cadGroup struct {
 	name   string
+	points []int
+	edges  []int
 	solids []int
 	faces  []int
 	own    bool // of the solids: each one is in one of these
@@ -366,49 +389,58 @@ func (g *probed) group(c *CADMeshing) []cadGroup {
 	}
 	named(g.Solids, false)
 	named(g.Faces, true)
-	tags := func(list []*GeometryEntity) (out []int) {
-		for _, e := range list {
-			out = append(out, e.Tag)
-		}
-		return out
+	// (by their kinds, as lists gives them)
+	of := func(name string, tags [4][]int) cadGroup {
+		return cadGroup{name: name, points: tags[0], edges: tags[1], faces: tags[2], solids: tags[3]}
 	}
 	for _, name := range slices.Sorted(maps.Keys(g.groups)) {
-		faces, _, _ := find(g.groups[name].Faces, g.Faces)
-		solids, _, _ := find(g.groups[name].Solids, g.Solids)
-		if !taken[name] {
-			out = append(out, cadGroup{name: free(name, taken), faces: tags(faces), solids: tags(solids)})
+		if taken[name] {
+			continue
 		}
+		refs := g.groups[name]
+		var tags [4][]int
+		for kind, list := range refs.lists() {
+			for _, r := range *list {
+				tags[kind] = append(tags[kind], r.Tag)
+			}
+		}
+		given := of(free(name, taken), tags)
+		// (the parts tell the group they are in, if they have no other)
+		for kind, list := range g.lists() {
+			for i := range *list {
+				if e := &(*list)[i]; e.Group == "" && slices.Contains(tags[kind], e.Tag) {
+					e.Group = given.name
+				}
+			}
+		}
+		out = append(out, given)
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Groups)) {
-		refs := c.Groups[name]
-		faces, movedFaces, lostFaces := find(refs.Faces, g.Faces)
-		solids, movedSolids, lostSolids := find(refs.Solids, g.Solids)
-		what := "faces"
-		if len(refs.Solids) > 0 {
-			what = "solids"
+		refs, now := c.Groups[name], GeometryGroup{}
+		var tags [4][]int
+		n := 0
+		for kind, list := range refs.lists() {
+			found, moved, lost := find(*list, *g.lists()[kind])
+			if lost > 0 {
+				g.warnings = append(g.warnings, fmt.Sprintf("%s: %d of its %s are not in the geometry any more: name them again", name, lost, kinds[kind]))
+			}
+			if moved > 0 {
+				g.warnings = append(g.warnings, fmt.Sprintf("%s: %d of its %s have moved or changed, and the nearest ones were taken: check them", name, moved, kinds[kind]))
+			}
+			for _, e := range found {
+				at := e.At
+				*now.lists()[kind] = append(*now.lists()[kind], GeometryRef{e.Tag, &at, e.Measure})
+				tags[kind] = append(tags[kind], e.Tag)
+				n++
+			}
 		}
-		if n := lostFaces + lostSolids; n > 0 {
-			g.warnings = append(g.warnings, fmt.Sprintf("%s: %d of its %s are not in the geometry any more: name them again", name, n, what))
-		}
-		if n := movedFaces + movedSolids; n > 0 {
-			g.warnings = append(g.warnings, fmt.Sprintf("%s: %d of its %s have moved or changed, and the nearest ones were taken: check them", name, n, what))
-		}
-		if len(faces)+len(solids) == 0 {
+		if n == 0 {
 			delete(c.Groups, name)
 			delete(c.Sizes, name)
 			continue
 		}
-		now := GeometryGroup{}
-		for _, e := range faces {
-			at := e.At
-			now.Faces = append(now.Faces, GeometryRef{e.Tag, &at, e.Measure})
-		}
-		for _, e := range solids {
-			at := e.At
-			now.Solids = append(now.Solids, GeometryRef{e.Tag, &at, e.Measure})
-		}
 		c.Groups[name] = now
-		out = append(out, cadGroup{name: name, faces: tags(faces), solids: tags(solids)})
+		out = append(out, of(name, tags))
 	}
 	return out
 }
@@ -450,6 +482,11 @@ func (g *probed) elements(size float64, shell bool, sizes map[string]LocalSize, 
 		if !ok || s.Size >= size {
 			continue
 		}
+		// (around an edge and a point, those of a cylinder and a ball as far as they are of about that size)
+		if around := s.distance() / 4; len(group.edges)+len(group.points) > 0 {
+			length, points := measure(g.Edges, group.edges), float64(len(group.points))
+			n += of(min(g.volume, math.Pi*around*around*length+4*around*around*around*points), min(g.area, 2*around*length+4*around*around*points), s.Size)
+		}
 		area := measure(g.Faces, group.faces)
 		// (a layer of a few elements of its size beside a surface; more, as they grow over the distance)
 		n += of(measure(g.Solids, group.solids)+area*min(s.distance()/4, 2*g.volume/g.area), area, s.Size)
@@ -488,9 +525,15 @@ func (c *CADMeshing) meshScript(size, unit float64, shell bool, groups []cadGrou
 			fmt.Fprintf(&s, "Field[%d] = Constant;\nField[%d].VIn = %.17g;\nField[%d].VOut = 1e22;\nField[%d].VolumesList = {%s};\nField[%d].IncludeBoundary = 1;\n", n, n, local.Size/unit, n, n, numbers(g.solids), n)
 			fields = append(fields, n)
 		}
-		if len(g.faces) > 0 {
+		for _, from := range []struct {
+			list string
+			tags []int
+		}{{"SurfacesList", g.faces}, {"CurvesList", g.edges}, {"PointsList", g.points}} {
+			if len(from.tags) == 0 {
+				continue
+			}
 			n += 2
-			fmt.Fprintf(&s, "Field[%d] = Distance;\nField[%d].SurfacesList = {%s};\nField[%d].Sampling = 60;\n", n-1, n-1, numbers(g.faces), n-1)
+			fmt.Fprintf(&s, "Field[%d] = Distance;\nField[%d].%s = {%s};\nField[%d].Sampling = 60;\n", n-1, n-1, from.list, numbers(from.tags), n-1)
 			fmt.Fprintf(&s, "Field[%d] = Threshold;\nField[%d].InField = %d;\nField[%d].SizeMin = %.17g;\nField[%d].SizeMax = %.17g;\nField[%d].DistMin = 0;\nField[%d].DistMax = %.17g;\n",
 				n, n, n-1, n, local.Size/unit, n, size/unit, n, n, local.distance()/unit)
 			fields = append(fields, n)
@@ -502,12 +545,15 @@ func (c *CADMeshing) meshScript(size, unit float64, shell bool, groups []cadGrou
 	return s.String()
 }
 
-// cadMesh is what Gmsh writes: its nodes, and the elements of its solids and faces, with the number of each one's.
+// cadMesh is what Gmsh writes: its nodes, the elements of its solids and faces, the lines of its edges and the nodes of its
+// points, with the number of each one's.
 type cadMesh struct {
 	nodes  [][3]float64
 	tetras [][]int
 	solids []int
 	faces  map[int][][]int
+	edges  map[int][][]int
+	points map[int][][]int
 }
 
 // readMsh reads a mesh of Gmsh (MSH 2.2, text), without the nodes that no solid or face has.
@@ -532,7 +578,7 @@ func readMsh(r io.Reader, unit float64) (*cadMesh, error) {
 		}
 		return n, nil
 	}
-	m := &cadMesh{faces: map[int][][]int{}}
+	m := &cadMesh{faces: map[int][][]int{}, edges: map[int][][]int{}, points: map[int][][]int{}}
 	at := map[int][3]float64{}
 	index := map[int]int{}
 	node := func(tag int) (int, bool) {
@@ -546,9 +592,10 @@ func readMsh(r io.Reader, unit float64) (*cadMesh, error) {
 	}
 	// the nodes of each type of element, and the place of each in go.fem: Gmsh gives the edges of a tetrahedron as
 	// 0-1, 1-2, 2-0, 3-0, 3-2 and 3-1
-	types := map[int][]int{2: {0, 1, 2}, 9: {0, 1, 2, 3, 4, 5}, 4: {0, 1, 2, 3}, 11: {0, 1, 2, 3, 4, 5, 6, 7, 9, 8}}
+	types := map[int][]int{15: {0}, 1: {0, 1}, 8: {0, 1, 2}, 2: {0, 1, 2}, 9: {0, 1, 2, 3, 4, 5}, 4: {0, 1, 2, 3}, 11: {0, 1, 2, 3, 4, 5, 6, 7, 9, 8}}
+	dims := map[int]int{15: 0, 1: 1, 8: 1, 2: 2, 9: 2, 4: 3, 11: 3}
 	type element struct {
-		face  bool
+		dim   int
 		of    int
 		nodes []int
 	}
@@ -601,25 +648,28 @@ func readMsh(r io.Reader, unit float64) (*cadMesh, error) {
 					}
 				}
 				// its number, its type, how many tags (of a physical group and of the geometry first), and its nodes
-				if len(v) < 5 {
+				if len(v) < 3 {
 					return nil, bad("an element is wrong")
 				}
 				order, ok := types[v[1]]
 				if !ok {
-					continue // points and lines
+					continue
 				}
-				if v[2] < 2 || len(v) != 3+v[2]+len(order) {
+				if len(v) < 4+len(order) || v[2] < 2 || len(v) != 3+v[2]+len(order) {
 					return nil, bad("an element is wrong")
 				}
 				nodes := make([]int, len(order))
 				for i, k := range order {
 					nodes[i] = v[3+v[2]+k]
 				}
-				elements = append(elements, element{v[1] == 2 || v[1] == 9, v[4], nodes})
+				elements = append(elements, element{dims[v[1]], v[4], nodes})
 			}
 		}
 	}
 	for _, e := range elements {
+		if e.dim < 2 {
+			continue
+		}
 		for i, tag := range e.nodes {
 			k, ok := node(tag)
 			if !ok {
@@ -627,10 +677,26 @@ func readMsh(r io.Reader, unit float64) (*cadMesh, error) {
 			}
 			e.nodes[i] = k
 		}
-		if e.face {
+		if e.dim == 2 {
 			m.faces[e.of] = append(m.faces[e.of], e.nodes)
 		} else {
 			m.tetras, m.solids = append(m.tetras, e.nodes), append(m.solids, e.of)
+		}
+	}
+	// (the edges and points of no solid nor face are not of the model)
+	for _, e := range elements {
+		if e.dim > 1 {
+			continue
+		}
+		there := true
+		for i, tag := range e.nodes {
+			k, ok := index[tag]
+			e.nodes[i], there = k, there && ok
+		}
+		if there && e.dim == 1 {
+			m.edges[e.of] = append(m.edges[e.of], e.nodes)
+		} else if there {
+			m.points[e.of] = append(m.points[e.of], e.nodes)
 		}
 	}
 	return m, nil
@@ -820,6 +886,16 @@ func (g *probed) model(mesh *cadMesh, shell bool, size float64, groups []cadGrou
 	for i := range g.Faces {
 		g.Faces[i].Mesh = mesh.faces[g.Faces[i].Tag]
 	}
+	// (one that has no mesh, as the pole of a sphere, cannot be chosen)
+	meshed := func(list []GeometryEntity, of map[int][][]int) (out []GeometryEntity) {
+		for _, e := range list {
+			if e.Mesh = of[e.Tag]; len(e.Mesh) > 0 {
+				out = append(out, e)
+			}
+		}
+		return out
+	}
+	g.Edges, g.Points = meshed(g.Edges, mesh.edges), meshed(g.Points, mesh.points)
 	named := map[string]any{}
 	properties := []any{}
 	for _, group := range groups {
@@ -844,6 +920,23 @@ func (g *probed) model(mesh *cadMesh, shell bool, size float64, groups []cadGrou
 		}
 		if len(faces) > 0 {
 			out["faces"] = faces
+		}
+		var lines [][]int
+		for _, e := range group.edges {
+			lines = append(lines, mesh.edges[e]...)
+		}
+		if len(lines) > 0 {
+			out["lines"] = lines
+		}
+		var nodes []int
+		for _, p := range group.points {
+			for _, n := range mesh.points[p] {
+				nodes = append(nodes, n...)
+			}
+		}
+		if len(nodes) > 0 {
+			slices.Sort(nodes)
+			out["nodes"] = slices.Compact(nodes)
 		}
 		if len(out) > 0 {
 			named[group.name] = out

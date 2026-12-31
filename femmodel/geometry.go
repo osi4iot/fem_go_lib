@@ -40,37 +40,52 @@ type CADMeshing struct {
 	Groups map[string]GeometryGroup `json:"groups,omitempty"`
 }
 
-// LocalSize is the size of the elements in a group (m). From a group of faces it grows to the general one over Distance
+// LocalSize is the size of the elements in a group (m). From a group of faces, edges or points it grows to the general one over Distance
 // (m; 0: ten times the size).
 type LocalSize struct {
 	Size     float64 `json:"size"`
 	Distance float64 `json:"distance,omitempty"`
 }
 
-// GeometryGroup are some faces or some solids of the geometry with a name.
+// GeometryGroup are some points, edges, faces or solids of the geometry with a name: of one kind only.
 type GeometryGroup struct {
+	Points []GeometryRef `json:"points,omitempty"`
+	Edges  []GeometryRef `json:"edges,omitempty"`
 	Faces  []GeometryRef `json:"faces,omitempty"`
 	Solids []GeometryRef `json:"solids,omitempty"`
 }
 
-// GeometryRef is a face or a solid: its number, and where it is and how large, by which it is found again in a corrected
+// lists are those of a group, with the name of each kind, from the points to the solids.
+func (g *GeometryGroup) lists() [4]*[]GeometryRef {
+	return [4]*[]GeometryRef{&g.Points, &g.Edges, &g.Faces, &g.Solids}
+}
+
+// the kinds of the parts of a geometry, by their dimension, and how a xao names them
+var (
+	kinds    = [4]string{"points", "edges", "faces", "solids"}
+	xaoKinds = map[string]int{"vertex": 0, "edge": 1, "face": 2, "solid": 3}
+)
+
+// GeometryRef is a point, an edge, a face or a solid: its number, and where it is and how large, by which it is found again in a corrected
 // file, where the numbers are others.
 type GeometryRef struct {
 	Tag int `json:"tag"`
 	// At is its centre in the box of the geometry, from 0 to 1 along each axis.
 	At *[3]float64 `json:"at,omitempty"`
-	// Measure is its area (m²) or volume (m³).
+	// Measure is its length (m), area (m²) or volume (m³); 0 of a point.
 	Measure float64 `json:"measure,omitempty"`
 }
 
 // Geometry is what a geometry is made of, in the key "geometry" of the mesh.
 type Geometry struct {
 	From string `json:"from"` // cad or scene
-	// of a CAD file: the general size used, its box, its solids and its faces
+	// of a CAD file: the general size used, its box, its solids, its faces, their edges and the ends of these
 	Size   float64          `json:"size,omitempty"`
 	Box    *[2][3]float64   `json:"box,omitempty"`
 	Solids []GeometryEntity `json:"solids,omitempty"`
 	Faces  []GeometryEntity `json:"faces,omitempty"`
+	Edges  []GeometryEntity `json:"edges,omitempty"`
+	Points []GeometryEntity `json:"points,omitempty"`
 	// of a scene: its objects and what is still to be given
 	Objects []fem.SceneObject `json:"objects,omitempty"`
 	Missing []string          `json:"missing,omitempty"`
@@ -78,7 +93,12 @@ type Geometry struct {
 	Made map[string]any `json:"made,omitempty"`
 }
 
-// GeometryEntity is a solid or a face.
+// lists are the parts of a geometry, from its points to its solids.
+func (g *Geometry) lists() [4]*[]GeometryEntity {
+	return [4]*[]GeometryEntity{&g.Points, &g.Edges, &g.Faces, &g.Solids}
+}
+
+// GeometryEntity is a solid, a face, an edge or a point.
 type GeometryEntity struct {
 	Tag  int    `json:"tag"`
 	Name string `json:"name,omitempty"` // that of the file
@@ -89,7 +109,7 @@ type GeometryEntity struct {
 	Measure float64    `json:"measure"`
 	// Solids are those that a face bounds: two for one inside
 	Solids []int `json:"solids,omitempty"`
-	// Mesh are the triangles of a face, the nodes of each, the corners first
+	// Mesh are the triangles of a face, the lines of an edge or the node of a point: the nodes of each, the corners first
 	Mesh [][]int `json:"mesh,omitempty"`
 }
 
@@ -143,8 +163,12 @@ func (c *CADMeshing) check() error {
 		if name == "" || name == "all" || len(name) > maxGroupName {
 			return refuse("%q is not a name for a group", name)
 		}
-		if len(g.Faces) > 0 == (len(g.Solids) > 0) {
-			return refuse("the group %s must have either faces or solids", name)
+		with := 0
+		for _, list := range g.lists() {
+			with += min(1, len(*list))
+		}
+		if with != 1 {
+			return refuse("the group %s must have points, edges, faces or solids, of one kind only", name)
 		}
 	}
 	return nil

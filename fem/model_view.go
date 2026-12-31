@@ -30,6 +30,11 @@ type ModelView struct {
 	// the geometry that was meshed, if there is one, without its mesh, and the number of its face that each triangle is on (0: none)
 	Geometry      map[string]any `json:"geometry,omitempty"`
 	TriangleFaces string         `json:"triangleFaces,omitempty"`
+	// and what its edges were meshed with, two points each, with the number of the edge of each one; and its points
+	GeometryLines    string `json:"geometryLines,omitempty"`
+	GeometryLineTags string `json:"geometryLineTags,omitempty"`
+	GeometryPoints   string `json:"geometryPoints,omitempty"`
+	GeometryTags     string `json:"geometryPointTags,omitempty"`
 	// the sides of the elements drawn, two points each
 	Edges string `json:"edges,omitempty"`
 	// the bars, two points each, and the element of each
@@ -47,6 +52,8 @@ type ViewSelection struct {
 	Nodes    []int `json:"nodes,omitempty"`
 	Elements []int `json:"elements,omitempty"`
 	Boundary []int `json:"boundary,omitempty"`
+	// the lines that are not elements, in 3D: two nodes each
+	Lines []int `json:"lines,omitempty"`
 }
 
 // ViewSymbols are the arrows of the loads of a case ("" those without cases) or the supports.
@@ -62,9 +69,11 @@ type ViewSymbols struct {
 
 // ModelSummary is what a model has, in a few numbers.
 type ModelSummary struct {
-	Problem  string         `json:"problem"`
-	Analysis string         `json:"analysis"`
-	Dim      int            `json:"dim"`
+	Problem  string `json:"problem"`
+	Analysis string `json:"analysis"`
+	Dim      int    `json:"dim"`
+	// the directions in which some node moves or turns (ux … rz); none in a thermal or electrical problem
+	DOFs     []string       `json:"dofs,omitempty"`
 	Nodes    int            `json:"nodes"`
 	Elements int            `json:"elements"`
 	Types    map[string]int `json:"types"`
@@ -98,6 +107,8 @@ type GroupSummary struct {
 	Nodes int `json:"nodes"`
 	Lines int `json:"lines,omitempty"`
 	Faces int `json:"faces,omitempty"`
+	// those of its nodes
+	DOFs []string `json:"dofs,omitempty"`
 }
 
 // MeshQuality is the shape of the surface and solid elements, from 0 (flat) to 1 (equal sides, or right corners).
@@ -136,7 +147,7 @@ func ViewModel(v any, opt Options) (view *ModelView, sum *ModelSummary, problems
 	}
 	quality := make([]float64, len(mesh.elems))
 	faces := facesOfGeometry(o)
-	view, sum = mesh.view(quality, faces), mesh.summary(o, quality)
+	view, sum = mesh.view(o, quality, faces), mesh.summary(o, quality)
 	view.Geometry = geometryAlone(o)
 	mesh.viewSelections(o, view, sum)
 	m, err := Parse(o)
@@ -299,6 +310,57 @@ func facesOfGeometry(o map[string]any) map[[4]int]uint32 {
 	return out
 }
 
+// linesOfGeometry are the pieces of the edges ("edges") or the nodes of the points ("points") of the geometry of a model, two
+// nodes or one each, and the number of the edge or the point of each.
+func (m *Model) linesOfGeometry(o map[string]any, key string) (nodes []int, tags []uint32) {
+	geometry, _ := o["geometry"].(map[string]any)
+	list, _ := geometry[key].([]any)
+	for _, x := range list {
+		x, _ := x.(map[string]any)
+		tag, _ := toIndex(x["tag"])
+		mesh, _ := x["mesh"].([]any)
+		for _, piece := range mesh {
+			piece, _ := piece.([]any)
+			at := make([]int, len(piece))
+			ok := len(at) > 0
+			for i, n := range piece {
+				var is bool
+				at[i], is = toIndex(n)
+				ok = ok && is && at[i] >= 0 && at[i] < len(m.Nodes)
+			}
+			switch {
+			case !ok:
+			case key == "points":
+				nodes, tags = append(nodes, at[0]), append(tags, uint32(tag))
+			case len(at) == 2:
+				nodes, tags = append(nodes, at...), append(tags, uint32(tag))
+			case len(at) == 3: // (its middle goes the last)
+				nodes, tags = append(nodes, at[0], at[2], at[2], at[1]), append(tags, uint32(tag), uint32(tag))
+			}
+		}
+	}
+	return nodes, tags
+}
+
+// dofsIn are the names of the degrees of freedom that some of these nodes have.
+func dofsIn(has [][6]bool, nodes []int) (out []string) {
+	var some [6]bool
+	for _, n := range nodes {
+		if n < 0 || n >= len(has) {
+			continue
+		}
+		for d, is := range has[n] {
+			some[d] = some[d] || is
+		}
+	}
+	for d, is := range some {
+		if is {
+			out = append(out, dofNames[d])
+		}
+	}
+	return out
+}
+
 // geometryAlone is the geometry of a model without its mesh and what the mesher gave, nil if there is none.
 func geometryAlone(o map[string]any) map[string]any {
 	geometry, _ := o["geometry"].(map[string]any)
@@ -311,7 +373,7 @@ func geometryAlone(o map[string]any) map[string]any {
 		if key == "made" {
 			continue
 		}
-		if key == "faces" {
+		if key == "faces" || key == "edges" || key == "points" {
 			alone := make([]any, 0, len(list))
 			for _, f := range list {
 				f, _ := f.(map[string]any)
@@ -331,7 +393,7 @@ func geometryAlone(o map[string]any) map[string]any {
 }
 
 // view draws the mesh. quality takes the shape of each element; faces are those of its geometry.
-func (m *Model) view(quality []float64, faces map[[4]int]uint32) *ModelView {
+func (m *Model) view(o map[string]any, quality []float64, faces map[[4]int]uint32) *ModelView {
 	var points []float64
 	var nodes, triangles, triangleElements, triangleFaces, edges, lines, lineElements []uint32
 	var shapes []float64
@@ -396,7 +458,18 @@ func (m *Model) view(quality []float64, faces map[[4]int]uint32) *ModelView {
 			}
 		}
 	})
-	return &ModelView{Version: 1, Dim: m.Dim, Points: packFloats(points), Nodes: packUint32(nodes), Triangles: packUint32(triangles),
+	drawn := func(nodes []int) string {
+		out := make([]uint32, len(nodes))
+		for i, n := range nodes {
+			out[i] = at(n)
+		}
+		return packUint32(out)
+	}
+	edgeNodes, edgeTags := m.linesOfGeometry(o, "edges")
+	pointNodes, pointTags := m.linesOfGeometry(o, "points")
+	geometryLines, geometryPoints := drawn(edgeNodes), drawn(pointNodes)
+	return &ModelView{GeometryLines: geometryLines, GeometryLineTags: packUint32(edgeTags), GeometryPoints: geometryPoints, GeometryTags: packUint32(pointTags),
+		Version: 1, Dim: m.Dim, Points: packFloats(points), Nodes: packUint32(nodes), Triangles: packUint32(triangles),
 		TriangleElements: packUint32(triangleElements), TriangleQuality: packFloats(shapes), Edges: packUint32(edges), Lines: packUint32(lines),
 		LineElements: packUint32(lineElements), TriangleFaces: packUint32(triangleFaces), Selections: map[string]ViewSelection{}, Symbols: []ViewSymbols{}}
 }
@@ -575,6 +648,11 @@ func runs(list []int) []int {
 func (m *Model) viewSelections(o map[string]any, view *ModelView, sum *ModelSummary) {
 	quiet := func() *errorList { return &errorList{} }
 	sorted := func(list []int) []int { return unique(slices.Clone(list)) }
+	var dofs [][6]bool
+	if m.Problem != "thermal" && m.Problem != "electrical" {
+		dofs = m.nodeDOFs()
+		sum.DOFs = dofsIn(dofs, sequence(0, len(dofs)-1, 1))
+	}
 	for _, name := range stringKeys(m.sel.sets) {
 		list := sorted(m.sel.resolve("sets", name, quiet(), true))
 		view.Selections["sets."+name] = ViewSelection{Nodes: runs(list)}
@@ -590,9 +668,10 @@ func (m *Model) viewSelections(o map[string]any, view *ModelView, sum *ModelSumm
 		if g == nil {
 			continue
 		}
-		nodes := runs(sorted(m.sel.ofGroup("groups", name, quiet(), true)))
+		itsNodes := sorted(m.sel.ofGroup("groups", name, quiet(), true))
+		nodes := runs(itsNodes)
 		var of ViewSelection
-		var has GroupSummary
+		has := GroupSummary{DOFs: dofsIn(dofs, itsNodes)}
 		for i := 1; i < len(nodes); i += 2 {
 			has.Nodes += nodes[i]
 		}
@@ -611,9 +690,9 @@ func (m *Model) viewSelections(o map[string]any, view *ModelView, sum *ModelSumm
 				has.Faces, has.Area = has.Faces+1, has.Area+size
 			}
 		}
-		if has.Lines+has.Faces > 0 {
+		if of.Lines = m.linesDrawn(m.sel.partLists[name]); has.Faces > 0 || has.Lines > 0 && of.Lines == nil {
 			of.Boundary = nodes
-		} else if len(of.Elements) == 0 {
+		} else if len(of.Elements)+len(of.Lines) == 0 {
 			of.Nodes = nodes
 		}
 		view.Selections["groups."+name] = of
@@ -640,7 +719,7 @@ func (m *Model) viewSelections(o map[string]any, view *ModelView, sum *ModelSumm
 				}
 				if key == "on" {
 					s = m.onGroups(x)
-					found = found || len(s.Nodes)+len(s.Elements)+len(s.Boundary) > 0
+					found = found || len(s.Nodes)+len(s.Elements)+len(s.Boundary)+len(s.Lines) > 0
 					continue
 				}
 				list := runs(sorted(m.sel.resolve(path, x, quiet(), key != "elements")))
@@ -674,6 +753,20 @@ func (m *Model) viewSelections(o map[string]any, view *ModelView, sum *ModelSumm
 	}
 }
 
+// linesDrawn are the pieces of the lines of a group, two nodes each: nil in 2D, where they are sides of the elements.
+func (m *Model) linesDrawn(parts []part) (out []int) {
+	for _, p := range parts {
+		if m.Dim == 3 && p.line {
+			out = append(out, p.nodes[0])
+			if len(p.nodes) == 3 {
+				out = append(out, p.nodes[2], p.nodes[2])
+			}
+			out = append(out, p.nodes[1])
+		}
+	}
+	return out
+}
+
 // onGroups is what a datum on the lines or the surfaces of some groups selects.
 func (m *Model) onGroups(v any) (out ViewSelection) {
 	var elements, boundary []int
@@ -682,8 +775,12 @@ func (m *Model) onGroups(v any) (out ViewSelection) {
 			if g["elements"] != nil {
 				elements = append(elements, m.sel.resolve("groups", g["elements"], &errorList{}, false)...)
 			}
+			lines := m.linesDrawn(m.sel.partLists[name])
+			out.Lines = append(out.Lines, lines...)
 			for _, p := range m.sel.partLists[name] {
-				boundary = append(boundary, p.nodes...)
+				if !p.line || lines == nil {
+					boundary = append(boundary, p.nodes...)
+				}
 			}
 			continue
 		}
