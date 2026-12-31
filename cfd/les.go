@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -25,8 +26,17 @@ const (
 	// its times, in the time that the wind at 10 m takes along the domain (the start, thrown away) and along the
 	// tallest building (the average)
 	lesStart, lesAverage = 1.5, 120.0
+	// the size of the eddies of the inlet, by the height of the buildings (smaller ones die on the way), and what the scale
+	// of their strength is by the root of their size (m)
+	lesEddy, lesEddyScale = 2.5, 0.72
 	// the step, in the time that the wind at the top of the buildings takes along a cell
 	lesStep = 0.4
+	// that step is tried on a few steps, and changed so that the largest Courant number is about 1: in 8 cases of the AIJ
+	// that of the steps 20 to 60 was within 25 % of the mean of the whole calculation
+	lesTrial, lesTrialFrom    = 60, 20
+	lesLeastStep, lesMostStep = 0.4, 1.25 // of the first one
+	// the pressures are sampled every so many steps, or more so as not to pass so many samples or values
+	lesSampleSteps, lesMostSamples, lesMostValues = 5, 2000, 20_000_000
 )
 
 func (c *Cases) les() bool { return c.Method == MethodLES }
@@ -40,10 +50,6 @@ func (c *Cases) checkMethod() error {
 		return nil
 	case c.Method != MethodLES:
 		return fmt.Errorf("the method is none (steady) or %q (transient), not %q", MethodLES, c.Method)
-	case c.Terrain != nil:
-		return errors.New("the transient cases (les) are on a flat ground, without a terrain")
-	case c.Pressures != nil:
-		return errors.New("the transient cases (les) do not give the pressures yet: they are not checked")
 	case len(c.InletTurbulence) != 0 && len(c.InletTurbulence) != 3:
 		return errors.New("the turbulence of the inlet is three numbers: the rms along the wind, across it and vertical, by the speed at 10 m")
 	}
@@ -73,11 +79,76 @@ type lesPlan struct {
 	start, end int // the first step of the average, and the last one
 }
 
+// scaled is the same times with another step
+func (p lesPlan) scaled(factor float64) lesPlan {
+	steps := func(n int) int { return int(math.Ceil(float64(n)/factor - 1e-9)) }
+	start := steps(p.start)
+	return lesPlan{dt: p.dt * factor, start: start, end: start + steps(p.end-p.start)}
+}
+
+// sampleEvery is how many steps apart the pressures of some points are sampled
+func (p lesPlan) sampleEvery(points int) int {
+	most := max(200, min(lesMostSamples, lesMostValues/max(1, points)))
+	return max(lesSampleSteps, (p.end-p.start+most-1)/most)
+}
+
+// control is the controlDict of the case, which samples the pressures of some points
+func (p lesPlan) control(points int) string {
+	pressures := ""
+	if points > 0 {
+		pressures = fmt.Sprintf(lesPressures, (float64(p.start)+0.5)*p.dt, p.sampleEvery(points))
+	}
+	return fmt.Sprintf(lesControl, float64(p.end)*p.dt, p.dt, p.end, (float64(p.start)-0.5)*p.dt, pressures)
+}
+
+// trial is the controlDict of the few steps that try the time step: they write nothing
+func (p lesPlan) trial() string {
+	return fmt.Sprintf(`application pimpleFoam; startFrom startTime; startTime 0; stopAt endTime; endTime %.10g; deltaT %.10g;
+writeControl timeStep; writeInterval %d; writeFormat binary; writePrecision 8; timeFormat general;
+runTimeModifiable false; libs (atmosphericModels);
+`, lesTrial*p.dt, p.dt, 1000*lesTrial)
+}
+
+var courantLine = regexp.MustCompile(`(?m)^Courant Number mean: \S+ max: (\S+)`)
+
+// courant is the largest Courant number of the steps of a log after some of them: its mean and its peak (0: not told)
+func courant(path string, from int) (mean, peak float64) {
+	data, _ := os.ReadFile(path)
+	n := 0
+	for k, m := range courantLine.FindAllSubmatch(data, -1) {
+		x, err := strconv.ParseFloat(string(m[1]), 64)
+		if k <= from || err != nil || !finite(x) { // the first one is told before the steps
+			continue
+		}
+		n, mean, peak = n+1, mean+x, math.Max(peak, x)
+	}
+	if n > 0 {
+		mean /= float64(n)
+	}
+	return mean, peak
+}
+
+// stepFactor is what the first time step is multiplied by, for the Courant number of its trial
+func stepFactor(co float64) float64 {
+	if !(co > 0) {
+		return 1
+	}
+	return math.Min(lesMostStep, math.Max(lesLeastStep, 1/co))
+}
+
+// lesHeight is the height of the tallest building: over its base on a terrain
+func lesHeight(c *Cases, s *solid) float64 {
+	if c.Terrain != nil {
+		return math.Max(s.tall, 1)
+	}
+	return s.max[2]
+}
+
 func newLESPlan(c *Cases, d domain, s *solid) lesPlan {
 	top := math.Max(s.max[2], RefHeight)
 	dt := lesStep * c.CellSize / math.Max(1, logWind(c.Roughness, top))
 	start := int(math.Ceil(lesStart * (d.max[0] - d.min[0]) / dt))
-	n := int(math.Ceil(lesAverage * s.max[2] / dt))
+	n := int(math.Ceil(lesAverage * lesHeight(c, s) / dt))
 	return lesPlan{dt: dt, start: start, end: start + n}
 }
 
@@ -88,9 +159,10 @@ func logWind(z0, z float64) float64 {
 
 // lesDomain refines what the steady case leaves coarse: the way of the eddies from the inlet to the buildings, and the
 // air between the buildings up to a little over them
-func lesDomain(d *domain, s *solid) {
+func lesDomain(c *Cases, d *domain, s *solid) {
 	d.near[0][0] = d.min[0] - 1
 	d.layer[1][2] = math.Max(d.layer[1][2], 1.15*s.max[2])
+	d.layerDist = math.Max(d.layerDist, 1.15*lesHeight(c, s))
 }
 
 // lesInlet is the mean wind and the Reynolds stresses at the inlet, a column of points at four places across
@@ -140,28 +212,35 @@ func writeLES(dir string, c *Cases, d domain, s *solid, processes int) error {
 	if c.GroundRoughness > 0 {
 		z0 = c.GroundRoughness
 	}
-	H, plan := s.max[2], newLESPlan(c, d, s)
+	H, plan := lesHeight(c, s), newLESPlan(c, d, s)
 	mapped := func(name, field string) string {
 		return fmt.Sprintf("%s { type mappedFile; mapMethod planar; fieldTable %s; }", name, field)
 	}
-	// the synthetic turbulence (a digital filter, forward in time) on a grid of its own over the inlet. Its lengths, of u,
-	// v and w along the wind, across and in height, by the height of the buildings: 1.5 H along it for u
-	inlet := fmt.Sprintf("type turbulentDigitalFilterInlet; n (%d %d); L (%g %g %g %g %g %g %g %g %g); %s %s Ubulk 1; fsm true; kernelType Gaussian; variant digitalFilter; value uniform (1 0 0);",
-		max(2, d.n[1]), max(2, 2*d.n[2]), 1.5*H, 0.75*H, 0.45*H, 0.5*H, 0.5*H, 0.3*H, 0.5*H, 0.3*H, 0.3*H, mapped("mean", "U"), mapped("R", "R"))
+	// the synthetic turbulence: eddies without divergence, and with a constant flux (DFSEM). Those of a digital filter
+	// (turbulentDigitalFilterInlet) give as good a wind, but its flux changes at each step and pushes all the air at once:
+	// the pressures swung 20 times too much. The scale is that with which the variance at the inlet is that of R,
+	// measured with eddies of 24 to 80 m (10 to 20 % below it)
+	eddy := lesEddy * H
+	inlet := fmt.Sprintf("type turbulentDFSEMInlet; delta %g; nCellPerEddy 1; d 1; scale %.6g; L uniform %g; %s %s value uniform (1 0 0);",
+		3*eddy, lesEddyScale/math.Sqrt(eddy), eddy, mapped("U", "U"), mapped("R", "R"))
+	lowest := 0.0
+	if d.ground != nil {
+		lowest = d.min[2] + d.h0
+	}
 	files := []struct{ name, class, body string }{
 		{"0/U", "volVectorField", fmt.Sprintf(`dimensions [0 1 -1 0 0 0 0]; internalField uniform (1 0 0);
-boundaryField { inlet { %s } outlet { type inletOutlet; inletValue uniform (0 0 0); value uniform (1 0 0); } ground { type noSlip; } buildings { type noSlip; } top { type slip; } sides { type slip; } }
+boundaryField { inlet { %s } outlet { type inletOutlet; inletValue uniform (0 0 0); value uniform (1 0 0); } "(ground|terrain)" { type noSlip; } buildings { type noSlip; } top { type slip; } sides { type slip; } }
 `, inlet)},
 		{"0/nut", "volScalarField", fmt.Sprintf(`dimensions [0 2 -1 0 0 0 0]; internalField uniform 0;
-boundaryField { ground { type atmNutUWallFunction; z0 uniform %g; value uniform 0; } buildings { type nutUSpaldingWallFunction; value uniform 0; } "(inlet|outlet|top|sides)" { type calculated; value uniform 0; } }
+boundaryField { "(ground|terrain)" { type atmNutUWallFunction; z0 uniform %g; value uniform 0; } buildings { type nutUSpaldingWallFunction; value uniform 0; } "(inlet|outlet|top|sides)" { type calculated; value uniform 0; } }
 `, z0)},
 		{"constant/turbulenceProperties", "dictionary", "simulationType LES; LES { LESModel WALE; turbulence on; printCoeffs off; delta cubeRootVol; cubeRootVolCoeffs { deltaCoeff 1; } }\n"},
 		{"system/fvSchemes", "dictionary", lesSchemes},
 		{"system/fvSolution", "dictionary", lesSolution},
-		// WALE divides by zero in a uniform wind: the initial one is the profile
-		{"system/setExprFieldsDict", "dictionary", fmt.Sprintf("expressions ( U { field U; dimensions [0 1 -1 0 0 0 0]; expression #{ vector(%.6g*log((pos().z()+%g)/%g), 0, 0) #}; } );\n",
-			1/math.Log((RefHeight+c.Roughness)/c.Roughness), c.Roughness, c.Roughness)},
-		{"system/controlDict", "dictionary", fmt.Sprintf(lesControl, float64(plan.end)*plan.dt, plan.dt, plan.end, (float64(plan.start)-0.5)*plan.dt)},
+		// WALE divides by zero in a uniform wind: the initial one is the profile, from the lowest ground
+		{"system/setExprFieldsDict", "dictionary", fmt.Sprintf("expressions ( U { field U; dimensions [0 1 -1 0 0 0 0]; expression #{ vector(%.6g*log((mag(pos().z()-(%g))+%g)/%g), 0, 0) #}; } );\n",
+			1/math.Log((RefHeight+c.Roughness)/c.Roughness), lowest, c.Roughness, c.Roughness)},
+		{"system/controlDict", "dictionary", plan.trial()},
 		{"system/decomposeParDict", "dictionary", fmt.Sprintf("numberOfSubdomains %d; method scotch;\n", processes)},
 	}
 	for _, x := range files {
@@ -243,7 +322,15 @@ functions
         type sets; libs (sampling); writeControl writeTime; interpolationScheme cellPoint; setFormat raw; fields (UMean UPrime2Mean);
         sets { grid { type cloud; axis xyz; points #include "points"; } }
     }
-}
+%s}
+`
+
+// lesPressures samples the pressure outside the walls and roofs along the average (lespressure.go), all in one file
+const lesPressures = `    facetSeries
+    {
+        type probes; libs (sampling); timeStart %.10g; writeControl timeStep; writeInterval %d; interpolationScheme cellPoint; fixedLocations true;
+        fields (p); probeLocations #include "facetPoints";
+    }
 `
 
 const lesSchemes = `ddtSchemes { default backward; }

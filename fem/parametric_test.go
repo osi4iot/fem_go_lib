@@ -218,3 +218,34 @@ func TestParametricErrors(t *testing.T) {
 		}
 	}
 }
+
+// Load_Pressure of each point is that of its own loads, not that of the model drawn
+func TestParametricPressures(t *testing.T) {
+	study := `{"name": "evolution", "play": "t", "parameters": [{"name": "t", "units": "s"}], "families": [{"name": "time", "grid": {"t": [0, 0.5, 1]}}]}`
+	model := func(c map[string]float64) string {
+		return fmt.Sprintf(`{"problem": "structural", "elemType": "SHELL3D", "nodes": [[0,0,3],[4,0,3],[4,4,3],[0,4,3]], "elements": [[0,1,2],[0,2,3]],
+			"materials": {"m": {"E": 3e10, "nu": 0.2}}, "sections": {"s": {"t": 0.2}}, "properties": [{"elements": "all", "material": "m", "section": "s"}],
+			"supports": [{"nodes": {"x": 0}, "fix": "fixed"}], "loads": [{"elements": [0], "p": %g}, {"elements": [1], "p": 100}]}`, -1000*(1+c["t"]))
+	}
+	points, err := Points(testStudy(t, study))
+	if err != nil {
+		t.Fatal(err)
+	}
+	x, err := exportParametric(t, study, caseList(points, model), `{}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mesh := range parametricView(t, x).Results.MeshResults {
+		f, ok := mesh.ResultFields[loadPressure]
+		if !ok {
+			continue
+		}
+		for k, want := range []float64{1000, 1500, 2000} {
+			if lo, hi := rangeOfList(f.ModalValues[fmt.Sprintf("%s__%d", loadPressure, k+1)].Array); hi != want || lo != -100 {
+				t.Errorf("point %d: from %g to %g, not %g", k, lo, hi, want)
+			}
+		}
+		return
+	}
+	t.Error("no " + loadPressure)
+}

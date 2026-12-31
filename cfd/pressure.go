@@ -44,6 +44,13 @@ type pressureHead struct {
 	Spacing    float64  `json:"spacing"`
 	Directions int      `json:"directions"`
 	Missing    int      `json:"missing"`
+	// the method of the case, whether it keeps the rms and the peaks, and the time of its average with 1 m/s at 10 m, s
+	Method      string  `json:"method,omitempty"`
+	Peaks       bool    `json:"peaks,omitempty"`
+	AverageTime float64 `json:"averageTime,omitempty"`
+	// the times of the evolution that it keeps, and how far apart with 1 m/s at 10 m, s
+	Frames    int     `json:"frames,omitempty"`
+	FrameTime float64 `json:"frameTime,omitempty"`
 }
 
 // the floats of a point in a case file: x, y, z from the grid's corner, the normal, the area, the building and the facet
@@ -293,6 +300,9 @@ func facetSamplePoints(c *Cases, f frame, d domain, points []PressurePoint) []ve
 		z := p.Z + off*p.Normal[2] + bases[p.Building]
 		out = append(out, vec{x, y, z})
 	}
+	if c.les() {
+		return append(out, lesReference(d, buildingsIn(c, f))...)
+	}
 	// far upstream, in the middle, at 10 m
 	return append(out, vec{d.min[0] + 2*d.h0, (d.min[1] + d.max[1]) / 2, RefHeight})
 }
@@ -417,15 +427,26 @@ type PressureSet struct {
 	Buildings  []string
 	Spacing    float64
 	Points     []PressurePoint
-	Directions []float64
+	Directions []float64 // those calculated, of the Of of the cases
+	Of         int
 	Cp         [][]float32
+	// of the transient cases (Method): the rms of the Cp, its largest and its least (nil in the steady ones), and the time
+	// of their average with 1 m/s at 10 m, s
+	Method         string
+	Rms, High, Low [][]float32
+	AverageTime    float64
+	// the evolution of each direction (evolution.go)
+	series []pressureSeries
 }
 
-// ReadPressureSet reads the case files of a key (case_*.bin): all its directions must be there, with their pressures
+// ReadPressureSet reads the case files of a key (case_*.bin), those of its directions that are calculated
 func ReadPressureSet(files [][]byte) (*PressureSet, error) {
 	type one struct {
 		head caseData
 		cp   []float32
+		// rms, largest and least
+		peaks  [3][]float32
+		series pressureSeries
 	}
 	var cases []one
 	var ps *pressureHead
@@ -463,22 +484,37 @@ func ReadPressureSet(files [][]byte) (*PressureSet, error) {
 		} else if c.Hash != cases[0].head.Hash || c.Pressure.Points != ps.Points {
 			return nil, errors.New("the case files are of different cases")
 		}
-		cases = append(cases, one{c, cp})
+		o := one{head: c, cp: cp}
+		if c.Pressure.Peaks {
+			// past the points
+			rest.Reset(data[12+n+12*c.H*c.Nx*c.Ny+4*len(cp)*(1+pointFloats):])
+			for k := range o.peaks {
+				o.peaks[k] = make([]float32, len(cp))
+				if err := binary.Read(rest, binary.LittleEndian, o.peaks[k]); err != nil {
+					return nil, errors.New("a case file is cut short")
+				}
+			}
+			if n := c.Pressure.Frames; n > 0 {
+				if rest.Len() < 4*n*len(cp) {
+					return nil, errors.New("a case file is cut short")
+				}
+				o.series = pressureSeries{data[len(data)-rest.Len():][:4*n*len(cp)], n, c.Pressure.FrameTime}
+			}
+		}
+		cases = append(cases, o)
 	}
 	if ps == nil {
 		return nil, errors.New("there are no cases")
 	}
-	if len(cases) != ps.Directions {
-		return nil, fmt.Errorf("%d of the %d directions are calculated", len(cases), ps.Directions)
-	}
 	sort.Slice(cases, func(a, b int) bool { return cases[a].head.Info.Direction < cases[b].head.Info.Direction })
-	s := &PressureSet{Hash: cases[0].head.Hash, CRS: ps.CRS, Buildings: ps.Buildings, Spacing: ps.Spacing}
-	for k, c := range cases {
-		if math.Abs(c.head.Info.Direction-float64(k)*360/float64(ps.Directions)) > 1e-6 {
-			return nil, fmt.Errorf("the direction %g° is missing", float64(k)*360/float64(ps.Directions))
-		}
+	s := &PressureSet{Hash: cases[0].head.Hash, CRS: ps.CRS, Buildings: ps.Buildings, Spacing: ps.Spacing, Of: ps.Directions, Method: ps.Method, AverageTime: ps.AverageTime}
+	for _, c := range cases {
 		s.Directions = append(s.Directions, c.head.Info.Direction)
 		s.Cp = append(s.Cp, c.cp)
+		s.series = append(s.series, c.series)
+		if ps.Peaks {
+			s.Rms, s.High, s.Low = append(s.Rms, c.peaks[0]), append(s.High, c.peaks[1]), append(s.Low, c.peaks[2])
+		}
 	}
 	for k := range ps.Points {
 		b := block[pointFloats*k:]
@@ -488,13 +524,27 @@ func ReadPressureSet(files [][]byte) (*PressureSet, error) {
 	return s, nil
 }
 
-// At is the Cp of a wind from a direction at each point: the mix of the two directions next to it (NaN where either
-// has none)
-func (s *PressureSet) At(direction float64) []float64 {
-	a, b, w := neighbours(s.Directions, direction)
+// Has says whether the directions of a wind from a direction are calculated
+func (s *PressureSet) Has(direction float64) error {
+	_, _, _, err := mixOf(s.Directions, s.Of, direction)
+	return err
+}
+
+// At is the mean Cp of a wind from a direction at each point: the mix of the two directions next to it (NaN where
+// either has none)
+func (s *PressureSet) At(direction float64) ([]float64, error) { return s.mix(s.Cp, direction) }
+
+// mix is that of one of the values of the points: Cp, Rms, High or Low
+func (s *PressureSet) mix(of [][]float32, direction float64) ([]float64, error) {
+	a, b, w, err := mixOf(s.Directions, s.Of, direction)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]float64, len(s.Points))
 	for k := range out {
-		out[k] = (1-w)*float64(s.Cp[a][k]) + w*float64(s.Cp[b][k])
+		if out[k] = float64(of[a][k]); w > 0 {
+			out[k] = (1-w)*out[k] + w*float64(of[b][k])
+		}
 	}
-	return out
+	return out, nil
 }

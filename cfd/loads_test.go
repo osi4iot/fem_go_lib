@@ -19,7 +19,7 @@ func TestTwoSidedShell(t *testing.T) {
 		"properties": []any{map[string]any{"elements": "all", "material": "c", "section": "s"}},
 		"supports":   []any{map[string]any{"nodes": map[string]any{"x": 0.0}, "fix": "fixed"}}}
 	set := func(below bool) *PressureSet {
-		s := &PressureSet{Spacing: 1, Directions: []float64{0}, Buildings: []string{"canopy"}}
+		s := &PressureSet{Spacing: 1, Directions: []float64{0}, Of: 1, Buildings: []string{"canopy"}}
 		var cp []float32
 		for x := 0.5; x < 4; x++ {
 			for y := 0.5; y < 4; y++ {
@@ -98,7 +98,10 @@ func TestOpenFOAMCanopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cp := s.At(270)
+	cp, err := s.At(270)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var top, bottom [2]float64
 	for k, p := range s.Points {
 		if math.IsNaN(cp[k]) {

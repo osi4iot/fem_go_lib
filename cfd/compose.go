@@ -54,6 +54,86 @@ func neighbours(directions []float64, d float64) (a, b int, w float64) {
 	return a, b, w
 }
 
+// mixOf is the two cases next to a direction and the weight of the second (neighbours), as their places among the
+// directions calculated, in order, of n of them; an error when they are not there
+func mixOf(calculated []float64, n int, d float64) (a, b int, w float64, err error) {
+	all := (&Cases{Directions: n}).DirectionsList()
+	a, b, w = neighbours(all, d)
+	switch { // a wind from a direction of the cases only needs that one
+	case w < 1e-6:
+		b, w = a, 0
+	case w > 1-1e-6:
+		a, w = b, 0
+	}
+	place := func(k int) int {
+		for i, x := range calculated {
+			if math.Abs(x-all[k]) < 1e-6 {
+				return i
+			}
+		}
+		return -1
+	}
+	i, j := place(a), place(b)
+	if i >= 0 && j >= 0 {
+		return i, j, w, nil
+	}
+	need := []float64{all[a]}
+	if a != b {
+		need = append(need, all[b])
+	}
+	return 0, 0, 0, fmt.Errorf("a wind from %g° needs the cases of %s, and those of %s are calculated", d, degrees(need), degrees(calculated))
+}
+
+// asked is the places of the directions of the model that are calculated: those of Only, or all
+func (m *Model) asked() []int {
+	var out []int
+	for k, d := range m.Cases.DirectionsList() {
+		found := len(m.Only) == 0
+		for _, x := range m.Only {
+			found = found || math.Abs(x-d) < 1e-6
+		}
+		if found {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// checkOnly checks the directions of Only: some of those of the cases, and those of the winds of the times
+func (m *Model) checkOnly() error {
+	if len(m.Only) > 0 && m.Comfort != nil {
+		return fmt.Errorf("the comfort needs all the directions, not only %s", degrees(m.Only))
+	}
+	winds := make([]float64, len(m.Times))
+	for k, t := range m.Times {
+		winds[k] = t.Direction
+	}
+	return CheckOnly(m.Cases.Directions, m.Only, winds)
+}
+
+// CheckOnly checks some directions to calculate (none: all) of the n of the cases: each is one of them, and the winds
+// blow from them or between two that are next to each other
+func CheckOnly(n int, only, winds []float64) error {
+	if len(only) == 0 {
+		return nil
+	}
+	m := &Model{Cases: Cases{Directions: n}, Only: only}
+	all := m.Cases.DirectionsList()
+	var calculated []float64
+	for _, k := range m.asked() {
+		calculated = append(calculated, all[k])
+	}
+	if len(calculated) != len(only) {
+		return fmt.Errorf("the directions to calculate (only) are some of the %d of the cases, each once: %s", n, degrees(all))
+	}
+	for _, d := range winds {
+		if _, _, _, err := mixOf(calculated, n, d); err != nil {
+			return fmt.Errorf("%w: ask for them too (only)", err)
+		}
+	}
+	return nil
+}
+
 // fullText is the warning of the directions whose mesh stopped at the most cells
 func fullText(directions []float64, c *Cases) string {
 	return fmt.Sprintf("the mesh reached the most cells of a case (%d) before it was as fine as asked for (%g m on the buildings), from %s: its wind and its pressures are less precise; raise maxCells, or cellSize",
@@ -65,13 +145,15 @@ func compose(m *Model, directions []float64, cases []*caseData) *Result {
 	cells := c.Grid.Nx * c.Grid.Ny
 	r := &Result{Heights: c.Heights, MaxSpeed: make([]float64, len(c.Heights))}
 	for _, cd := range cases {
-		r.Cases = append(r.Cases, cd.Info)
+		if cd != nil { // not asked for
+			r.Cases = append(r.Cases, cd.Info)
+		}
 	}
 	r.Warnings = append(r.Warnings, convergenceTexts(r.Cases)...)
 	var full []float64
-	for _, cd := range cases {
-		if cd.Info.Full || cd.Info.Cells > c.MaxCells*95/100 { // the cases of before did not say it
-			full = append(full, cd.Info.Direction)
+	for _, i := range r.Cases {
+		if i.Full || i.Cells > c.MaxCells*95/100 { // the cases of before did not say it
+			full = append(full, i.Direction)
 		}
 	}
 	if len(full) > 0 {
@@ -79,6 +161,12 @@ func compose(m *Model, directions []float64, cases []*caseData) *Result {
 	}
 	for _, t := range m.Times {
 		a, b, w := neighbours(directions, t.Direction)
+		if cases[a] == nil || cases[b] == nil { // on one of those asked for (checkOnly)
+			if cases[a] == nil {
+				a = b
+			}
+			b, w = a, 0
+		}
 		ca, cb := cases[a], cases[b]
 		us, vs := make([][]float32, len(c.Heights)), make([][]float32, len(c.Heights))
 		for h := range c.Heights {

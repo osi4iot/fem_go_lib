@@ -68,7 +68,8 @@ type Cases struct {
 	MaxCells int     `json:"maxCells,omitempty"`
 	// the most iterations of simpleFoam (0: 1500)
 	Iterations int `json:"iterations,omitempty"`
-	// how they are calculated: steady (none), or transient and averaged in time (MethodLES)
+	// how they are calculated: steady (none), or transient and averaged in time (MethodLES), which also gives how much the
+	// pressures swing and their peaks
 	Method string `json:"method,omitempty"`
 	// the turbulence that reaches the buildings in a transient case: the rms of the wind along, across and vertical, by its
 	// mean speed at 10 m, the same at every height (none: that of a neutral boundary layer over the roughness)
@@ -108,6 +109,9 @@ type Model struct {
 	Times   []Time   `json:"times"`
 	Probes  []Probe  `json:"probes,omitempty"`
 	Comfort *Comfort `json:"comfort,omitempty"`
+	// only these directions of the cases, degrees (none: all of them). They are not part of the cases: the others may be
+	// calculated later. The winds of the times must blow from them, or between two of them that are next to each other.
+	Only []float64 `json:"only,omitempty"`
 	// only the mesh of a direction, without calculating (MakeMesh)
 	Mesh *MeshRequest `json:"mesh,omitempty"`
 }
@@ -276,6 +280,9 @@ func (m *Model) Check() error {
 		if !finite(t.T, t.Speed, t.Direction) || t.Speed < 0 || t.Speed > 100 || (k > 0 && t.T <= m.Times[k-1].T) {
 			return errors.New("the times go forward, with speeds from 0 to 100 m/s")
 		}
+	}
+	if err := m.checkOnly(); err != nil {
+		return err
 	}
 	if len(m.Probes) > MaxProbes {
 		return fmt.Errorf("at most %d probes", MaxProbes)

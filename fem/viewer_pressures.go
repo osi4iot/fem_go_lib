@@ -818,18 +818,28 @@ func (x *viewerExporter) loadPressures(factor func(c *loadCase) float64) casePre
 }
 
 // statePressures gives the loads of the surfaces in each state of the file; nil when they are not those of the model (the
-// instants of a transient, the modes) or no surface is loaded.
+// instants of a transient, the modes) or no surface is loaded. Each point of a parametric model has its own.
 func (x *viewerExporter) statePressures() []casePressures {
 	if x.pressuresDone {
 		return x.pressures
 	}
 	x.pressuresDone = true
 	m := x.m
-	if !m.structural() || m.Dim != 3 || x.parametric || x.reduced || m.varies() || len(x.states) == 0 {
+	if !m.structural() || m.Dim != 3 || x.parametric && len(x.pointModels) != len(x.states) || x.reduced || m.varies() || len(x.states) == 0 {
 		return nil
 	}
 	var out []casePressures
 	switch {
+	case x.parametric:
+		for _, one := range x.pointModels { // of the same mesh
+			if one.varies() {
+				x.m = m
+				return nil
+			}
+			x.m = one
+			out = append(out, x.loadPressures(func(*loadCase) float64 { return 1 }))
+		}
+		x.m = m
 	case x.content != nil:
 		if len(x.content.states) != len(x.states) {
 			return nil

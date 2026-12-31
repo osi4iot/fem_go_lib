@@ -132,8 +132,11 @@ func convergenceTexts(cases []CaseInfo) []string {
 		iterations, averaged int
 		change, swing        float64
 	}
-	var moving, steady, unknown, single group
+	var moving, steady, unknown, single, short group
 	for _, i := range cases {
+		if i.Step > 0 && i.CpChange != nil && *i.CpChange > 2*SteadyCp { // the mean of both halves is off by about half of it
+			short.directions, short.change = append(short.directions, i.Direction), max(short.change, *i.CpChange)
+		}
 		if i.Converged {
 			continue
 		}
@@ -156,6 +159,9 @@ func convergenceTexts(cases []CaseInfo) []string {
 		g.iterations, g.averaged = max(g.iterations, i.Iterations), max(g.averaged, i.Averaged)
 	}
 	var out []string
+	if len(short.directions) > 0 {
+		out = append(out, fmt.Sprintf("the mean pressures of the transient directions %s still move up to %.2f of Cp between the two halves of their average: they are known to about half of that", degrees(short.directions), short.change))
+	}
 	add := func(g group, end string) {
 		if len(g.directions) > 0 {
 			out = append(out, fmt.Sprintf("%d of %d directions did not converge in %d iterations (%s)%s",

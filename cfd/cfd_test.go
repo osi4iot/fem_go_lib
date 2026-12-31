@@ -405,7 +405,10 @@ func TestPressures(t *testing.T) {
 	if len(s.Points) != 2*40+2*20+50 || s.CRS != "EPSG:25830" || s.Spacing != 2 || len(s.Directions) != 4 || s.Buildings[0] != "Nave" {
 		t.Fatalf("%d points, %+v", len(s.Points), s.Directions)
 	}
-	cp := s.At(300)
+	cp, err := s.At(300)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !math.IsNaN(cp[3]) || math.Abs(cp[0]-0.8) > 1e-6 || s.Points[0].Normal != [3]float64{0, -1, 0} || s.Points[0].Area != 4 {
 		t.Fatalf("%v %+v", cp[:5], s.Points[0])
 	}
@@ -439,8 +442,19 @@ func TestPressures(t *testing.T) {
 	if r, err := PressureLoads(boxModel(20, 10), s, Wind{Speed: 10}, Placement{}, "top"); err != nil || r.Faces != 100 {
 		t.Fatal(err, r)
 	}
-	// a case without pressures, or one missing
-	if _, err := ReadPressureSet(files[:3]); err == nil || !strings.Contains(err.Error(), "3 of the 4") {
+	// a direction that is not calculated yet: the winds of the others have their loads
+	some, err := ReadPressureSet(files[:3])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PressureLoads(boxModel(20, 10), some, Wind{Speed: 10, Direction: 200}, Placement{}, nil); err == nil || !strings.Contains(err.Error(), "needs the cases of 180°, 270°, and those of 0°, 90°, 180° are calculated") {
+		t.Fatal(err)
+	}
+	if some.Has(180) != nil || some.Has(120) != nil || some.Has(270) == nil {
+		t.Fatal("the winds of the directions calculated")
+	}
+	// the peaks are of the transient cases
+	if _, err := PressureLoads(boxModel(20, 10), s, Wind{Speed: 10, Direction: 270, Peak: PeakSuction}, Placement{}, nil); err == nil || !strings.Contains(err.Error(), "transient") {
 		t.Fatal(err)
 	}
 	m.Cases.Pressures.Buildings = []string{"nope"}
@@ -469,9 +483,12 @@ func dockerFoam(t *testing.T) func(ctx context.Context, dir string, log io.Write
 		cpus = "1"
 	}
 	return func(ctx context.Context, dir string, log io.Writer, tool string, args ...string) error {
-		cmd := exec.CommandContext(ctx, "docker", append([]string{"run", "--rm", "--cpus=" + cpus, "--shm-size=1g", "-e", "HOME=/tmp", "--memory=" + mem, "--memory-swap=" + mem, "-u", uid, "-v", dir + ":" + dir, "-w", dir,
+		// killing the client leaves the container running
+		name := fmt.Sprintf("cfd-test-%d-%d", os.Getpid(), time.Now().UnixNano())
+		cmd := exec.CommandContext(ctx, "docker", append([]string{"run", "--rm", "--name=" + name, "--cpus=" + cpus, "--shm-size=1g", "-e", "HOME=/tmp", "--memory=" + mem, "--memory-swap=" + mem, "-u", uid, "-v", dir + ":" + dir, "-w", dir,
 			"--entrypoint", "openfoam", image, tool}, args...)...)
 		cmd.Stdout, cmd.Stderr = log, log
+		cmd.Cancel = func() error { return exec.Command("docker", "kill", name).Run() }
 		return cmd.Run()
 	}
 }
@@ -533,7 +550,10 @@ func TestOpenFOAM(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cp := s.At(270)
+	cp, err := s.At(270)
+	if err != nil {
+		t.Fatal(err)
+	}
 	mean, area := make([]float64, 5), make([]float64, 5)
 	missing := 0
 	for k, p := range s.Points {

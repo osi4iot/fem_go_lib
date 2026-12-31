@@ -699,6 +699,8 @@ type viewerExporter struct {
 	// a parametric model: each state is the whole result of a point, whose loads are not those of the model drawn
 	// (parametric.go)
 	parametric bool
+	// the model of each of its states, with its loads
+	pointModels []*Model
 	// the response spectrum of what is shown (viewer_envelope.go)
 	spectral *viewerSpectral
 	live     bool // for a message, which has no envelope

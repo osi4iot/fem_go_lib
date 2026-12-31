@@ -171,7 +171,10 @@ func TestOpenFOAMRoofs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cp := s.At(180)
+	cp, err := s.At(180)
+	if err != nil {
+		t.Fatal(err)
+	}
 	mean := map[string][2]float64{}
 	add := func(key string, k int) {
 		if !math.IsNaN(cp[k]) {

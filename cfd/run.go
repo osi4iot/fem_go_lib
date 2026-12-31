@@ -81,7 +81,13 @@ type CaseInfo struct {
 	// swings in it: 95 % of the points less than that. nil when it is not known
 	CpChange *float64 `json:"cpChange,omitempty"`
 	CpSwing  *float64 `json:"cpSwing,omitempty"`
-	Seconds  float64  `json:"seconds"`
+	// of a transient case, with 1 m/s at 10 m: its time step and the time of its average (s; a wind of 20 m/s takes them
+	// 20 times faster), and the largest Courant number of a step, its mean and its peak
+	Step        float64 `json:"step,omitempty"`
+	AverageTime float64 `json:"averageTime,omitempty"`
+	Courant     float64 `json:"courant,omitempty"`
+	CourantPeak float64 `json:"courantPeak,omitempty"`
+	Seconds     float64 `json:"seconds"`
 	// from the cache
 	Cached bool `json:"cached"`
 	// the points of the grid inside the buildings, or where there was no value
@@ -100,10 +106,15 @@ type caseData struct {
 	u, v, k  [][]float32
 	// the Cp of the points of the pressures, and the points (pointBlock)
 	cp, points []float32
+	// of a transient case, the rms of the Cp of each point, its largest and its least (Pressure.Peaks)
+	rms, high, low []float32
+	// and its evolution (Pressure.Frames)
+	frames []float32
 }
 
 // the files of the cases: the first version has u and v of each height, the second u, v and k, the third u, v and k
-// and then, with pressures, the Cp of their points and the points
+// and then, with pressures, the Cp of their points and the points, and in a transient case the rms, the largest and the
+// least Cp of each, and their evolution
 var (
 	caseMagic   = []byte("OSI4CFD3")
 	caseMagicV2 = []byte("OSI4CFD2")
@@ -130,6 +141,14 @@ func (c *caseData) write(path string) error {
 	if c.Pressure != nil {
 		binary.Write(&b, binary.LittleEndian, c.cp)
 		binary.Write(&b, binary.LittleEndian, c.points)
+		if c.Pressure.Peaks {
+			binary.Write(&b, binary.LittleEndian, c.rms)
+			binary.Write(&b, binary.LittleEndian, c.high)
+			binary.Write(&b, binary.LittleEndian, c.low)
+		}
+		if c.Pressure.Frames > 0 {
+			binary.Write(&b, binary.LittleEndian, c.frames)
+		}
 	}
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, b.Bytes(), 0o644); err != nil {
@@ -250,17 +269,24 @@ func runCase(ctx context.Context, dir string, c *Cases, direction float64, opt O
 			return nil, err
 		}
 		steps = append(steps[:len(steps)-1], lesSteps(processes)...)
-		log.printf("direction %g°: transient, %d steps of %.2f s, the average from the step %d, %d processes", direction, plan.end, plan.dt, plan.start, processes)
 	}
+	points, spacing := pressurePoints(c)
 	cells, full := 0, false
 	for _, step := range steps {
+		if c.les() && isSolver(step[0]) {
+			// a few steps tell the Courant number, and so the time step
+			if plan, err = tryStep(ctx, dir, command, step, plan, len(points), direction, opt, log); err != nil {
+				return nil, err
+			}
+			log.printf("direction %g°: transient, %d steps of %.3g s, the average from the step %d, %d processes", direction, plan.end, plan.dt, plan.start, processes)
+		}
 		name := filepath.Join(dir, "log."+step[0])
 		f, err := os.Create(name)
 		if err != nil {
 			return nil, err
 		}
 		var out io.Writer = f
-		if step[0] == "simpleFoam" || step[0] == "mpirun" || step[0] == "pimpleFoam" {
+		if isSolver(step[0]) {
 			total, what := c.Iterations, "iterations"
 			if c.les() {
 				total, what = plan.end, "steps"
@@ -307,6 +333,9 @@ func runCase(ctx context.Context, dir string, c *Cases, direction float64, opt O
 		if !info.Converged {
 			return nil, fmt.Errorf("direction %g°: the transient case stopped at the step %d of %d", direction, info.Iterations, plan.end)
 		}
+		info.Step, info.AverageTime = plan.dt, float64(plan.end-plan.start)*plan.dt
+		co, peak := courant(filepath.Join(dir, solver), plan.start)
+		info.Courant, info.CourantPeak = math.Round(100*co)/100, math.Round(100*peak)/100
 	}
 	mean := newAveraging(c.Iterations)
 	if !c.les() && !info.Converged && info.Iterations >= mean.end() {
@@ -317,12 +346,19 @@ func runCase(ctx context.Context, dir string, c *Cases, direction float64, opt O
 		return nil, fmt.Errorf("direction %g°: %w", direction, err)
 	}
 	cd := &caseData{Info: info, Nx: c.Grid.Nx, Ny: c.Grid.Ny, H: len(c.Heights), u: u, v: v, k: k}
-	if points, spacing := pressurePoints(c); len(points) > 0 {
+	if len(points) > 0 {
 		f := newFrame(c.Grid, direction)
 		at := facetSamplePoints(c, f, d, points)
 		var cp []float32
 		var lost int
-		if info.Averaged > 0 {
+		var series *cpSeries
+		if c.les() {
+			if series, err = readCpSeries(dir, len(points)); err == nil {
+				cp, lost, info.CpChange, info.CpSwing = series.mean, series.missing, series.change, series.swing()
+				cd.rms, cd.high, cd.low = series.rms, series.high, series.low
+				log.printf("direction %g°: %d samples of the pressures; the reference upstream swings %.3f of Cp (rms)", direction, series.samples, series.referenceRms)
+			}
+		} else if info.Averaged > 0 {
 			cp, lost, info.CpChange, err = meanPressures(dir, at, mean)
 			info.CpSwing = cpSwing(dir, at, mean)
 		} else {
@@ -333,11 +369,42 @@ func runCase(ctx context.Context, dir string, c *Cases, direction float64, opt O
 		}
 		cd.cp, cd.points = cp, pointBlock(points, c.Grid.X0, c.Grid.Y0)
 		cd.Pressure = &pressureHead{Points: len(points), Buildings: c.Pressures.Buildings, CRS: c.Pressures.CRS, X0: c.Grid.X0,
-			Y0: c.Grid.Y0, Spacing: spacing, Directions: c.Directions, Missing: lost}
+			Y0: c.Grid.Y0, Spacing: spacing, Directions: c.Directions, Missing: lost, Method: c.Method, Peaks: series != nil, AverageTime: info.AverageTime}
+		if series != nil {
+			cd.frames = series.frames
+			cd.Pressure.Frames, cd.Pressure.FrameTime = len(series.frames)/len(points), series.frameTime
+		}
 	}
 	info.Missing, info.Seconds = missing, time.Since(begin).Seconds()
 	cd.Info = info
 	return cd, nil
+}
+
+func isSolver(tool string) bool {
+	return tool == "simpleFoam" || tool == "mpirun" || tool == "pimpleFoam"
+}
+
+// tryStep runs a few steps of a transient case, which leave nothing, and gives its times with the step for a Courant number
+// about 1, written in its controlDict
+func tryStep(ctx context.Context, dir string, command func(context.Context, string, io.Writer, string, ...string) error, step []string,
+	plan lesPlan, points int, direction float64, opt Options, log *logf) (lesPlan, error) {
+	name := filepath.Join(dir, "log.trial")
+	f, err := os.Create(name)
+	if err != nil {
+		return plan, err
+	}
+	err = command(ctx, dir, f, step[0], step[1:]...)
+	f.Close()
+	if err != nil {
+		if ctx.Err() != nil {
+			return plan, ctx.Err()
+		}
+		return plan, toolError(direction, step[0], name, err, opt.MemoryMB)
+	}
+	co, _ := courant(name, lesTrialFrom)
+	log.printf("direction %g°: with steps of %.3g s the largest Courant number is %.2f", direction, plan.dt, co)
+	plan = plan.scaled(stepFactor(co))
+	return plan, writeFile(dir, "system/controlDict", "dictionary", plan.control(points))
 }
 
 // tail is the last lines of a log, for an error
@@ -492,11 +559,12 @@ func Run(ctx context.Context, m *Model, opt Options) (*Result, error) {
 	}
 	log := &logf{w: opt.Log}
 	hash := c.Hash()
-	directions := c.DirectionsList()
+	directions, asked := c.DirectionsList(), m.asked()
 	cells := c.Grid.Nx * c.Grid.Ny
 	cases := make([]*caseData, len(directions))
 	var todo []int
-	for k, d := range directions {
+	for _, k := range asked {
+		d := directions[k]
 		if opt.Cache != "" {
 			if cd := readCase(filepath.Join(opt.Cache, CaseFile(d)), hash, cells, len(c.Heights)); cd != nil {
 				cd.Info.Cached = true
@@ -507,7 +575,7 @@ func Run(ctx context.Context, m *Model, opt Options) (*Result, error) {
 		todo = append(todo, k)
 	}
 	memoryText := "" // the warning of the memory
-	log.printf("%d directions: %d from the cache, %d to calculate", len(directions), len(directions)-len(todo), len(todo))
+	log.printf("%d directions: %d from the cache, %d to calculate", len(asked), len(asked)-len(todo), len(todo))
 	if len(todo) > 0 {
 		work := opt.Work
 		if work == "" {
@@ -532,7 +600,7 @@ func Run(ctx context.Context, m *Model, opt Options) (*Result, error) {
 		ctx, cancel := context.WithCancelCause(ctx)
 		defer cancel(nil)
 		var mu sync.Mutex
-		done := len(directions) - len(todo)
+		done := len(asked) - len(todo)
 		jobs := make(chan int)
 		var wg sync.WaitGroup
 		// the transient cases go one at a time, each with all the processes
@@ -624,7 +692,7 @@ func Run(ctx context.Context, m *Model, opt Options) (*Result, error) {
 						continue
 					}
 					if opt.OnCase != nil {
-						opt.OnCase(file, n, len(directions))
+						opt.OnCase(file, n, len(asked))
 					}
 				}
 			}

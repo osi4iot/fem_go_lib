@@ -370,6 +370,7 @@ func (r *StudyRun) Parametric() (_ *ParametricExport, err error) {
 		x = &viewerExporter{m: first, s: r.structure(first), p: r.p, parametric: true}
 		for _, i := range kept {
 			x.states = append(x.states, r.states[i].st)
+			x.pointModels = append(x.pointModels, r.models[i])
 		}
 		if err := r.sameStations(x, "points.model.loads"); err != nil {
 			return nil, err
