@@ -56,12 +56,8 @@ func neighbours(directions []float64, d float64) (a, b int, w float64) {
 
 // fullText is the warning of the directions whose mesh stopped at the most cells
 func fullText(directions []float64, c *Cases) string {
-	names := make([]string, len(directions))
-	for k, d := range directions {
-		names[k] = strconv.FormatFloat(d, 'f', -1, 64) + "°"
-	}
 	return fmt.Sprintf("the mesh reached the most cells of a case (%d) before it was as fine as asked for (%g m on the buildings), from %s: its wind and its pressures are less precise; raise maxCells, or cellSize",
-		c.MaxCells, c.CellSize, strings.Join(names, ", "))
+		c.MaxCells, c.CellSize, degrees(directions))
 }
 
 func compose(m *Model, directions []float64, cases []*caseData) *Result {
@@ -70,10 +66,8 @@ func compose(m *Model, directions []float64, cases []*caseData) *Result {
 	r := &Result{Heights: c.Heights, MaxSpeed: make([]float64, len(c.Heights))}
 	for _, cd := range cases {
 		r.Cases = append(r.Cases, cd.Info)
-		if !cd.Info.Converged && !cd.Info.Cached {
-			r.Warnings = append(r.Warnings, fmt.Sprintf("the case of %g° did not converge in %d iterations (residual of p %.1e)", cd.Info.Direction, cd.Info.Iterations, cd.Info.Residual))
-		}
 	}
+	r.Warnings = append(r.Warnings, convergenceTexts(r.Cases, c.Pressures != nil)...)
 	var full []float64
 	for _, cd := range cases {
 		if cd.Info.Full || cd.Info.Cells > c.MaxCells*95/100 { // the cases of before did not say it

@@ -68,7 +68,11 @@ type CaseInfo struct {
 	Converged  bool `json:"converged"`
 	// the initial residual of p at the last iteration
 	Residual float64 `json:"residual"`
-	Seconds  float64 `json:"seconds"`
+	// how much the Cp still changes: 95 % of the points of the pressures move less than CpChange in the last CpOver
+	// iterations. nil when it is not known: no pressures, few iterations, a transient case or a case of before
+	CpChange *float64 `json:"cpChange,omitempty"`
+	CpOver   int      `json:"cpOver,omitempty"`
+	Seconds  float64  `json:"seconds"`
 	// from the cache
 	Cached bool `json:"cached"`
 	// the points of the grid inside the buildings, or where there was no value
@@ -297,6 +301,9 @@ func runCase(ctx context.Context, dir string, c *Cases, direction float64, opt O
 		cp, lost, err := readPressures(dir, facetSamplePoints(c, f, d, points))
 		if err != nil {
 			return nil, fmt.Errorf("direction %g°: %w", direction, err)
+		}
+		if !c.les() {
+			info.CpChange, info.CpOver = cpChange(dir, facetSamplePoints(c, f, d, points), c.Iterations, info.Iterations)
 		}
 		cd.cp, cd.points = cp, pointBlock(points, c.Grid.X0, c.Grid.Y0)
 		cd.Pressure = &pressureHead{Points: len(points), Buildings: c.Pressures.Buildings, CRS: c.Pressures.CRS, X0: c.Grid.X0,
@@ -554,8 +561,12 @@ func Run(ctx context.Context, m *Model, opt Options) (*Result, error) {
 				done++
 				n := done
 				mu.Unlock()
-				log.printf("direction %g°: %d cells, %d iterations%s, %.0f s", d, cd.Info.Cells, cd.Info.Iterations,
-					map[bool]string{true: " (converged)", false: ""}[cd.Info.Converged], cd.Info.Seconds)
+				change := ""
+				if cd.Info.CpChange != nil {
+					change = fmt.Sprintf(", the Cp changes %.3f in the last %d", *cd.Info.CpChange, cd.Info.CpOver)
+				}
+				log.printf("direction %g°: %d cells, %d iterations%s%s, %.0f s", d, cd.Info.Cells, cd.Info.Iterations,
+					map[bool]string{true: " (converged)", false: ""}[cd.Info.Converged], change, cd.Info.Seconds)
 				if opt.Cache != "" {
 					file := filepath.Join(opt.Cache, CaseFile(d))
 					if err := cd.write(file); err != nil {

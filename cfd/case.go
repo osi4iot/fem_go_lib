@@ -227,7 +227,7 @@ func writeCase(dir string, c *Cases, direction float64) (domain, error) {
 		if err := os.WriteFile(filepath.Join(dir, "system", "facetPoints"), []byte(w.String()), 0o644); err != nil {
 			return d, err
 		}
-		facets = facetSample
+		facets = facetSample + fmt.Sprintf(facetHistory, historyEvery(c.Iterations))
 	}
 	files := []struct{ name, class, body string }{
 		{"system/controlDict", "dictionary", fmt.Sprintf(controlDict, c.Iterations, c.Iterations, facets)},
@@ -343,6 +343,16 @@ functions
 const facetSample = `    facetSample
     {
         type sets; libs (sampling); writeControl writeTime; interpolationScheme cellPoint; setFormat raw; fields (p);
+        sets { facets { type cloud; axis xyz; points #include "facetPoints"; } }
+    }
+`
+
+// facetHistory samples the same pressures along the iterations: how much they still change at the end tells whether they
+// were enough (steady.go). It is another function because facetSample has to write at the last iteration, which is any
+// one when the case converges
+const facetHistory = `    facetHistory
+    {
+        type sets; libs (sampling); writeControl timeStep; writeInterval %d; interpolationScheme cellPoint; setFormat raw; fields (p);
         sets { facets { type cloud; axis xyz; points #include "facetPoints"; } }
     }
 `

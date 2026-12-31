@@ -297,13 +297,20 @@ func facetSamplePoints(c *Cases, f frame, d domain, points []PressurePoint) []ve
 	return append(out, vec{d.min[0] + 2*d.h0, (d.min[1] + d.max[1]) / 2, RefHeight})
 }
 
-// readPressures reads the pressures sampled in a case (postProcessing/facetSample: facets_p.xy, x y z p) as Cp; NaN
-// where there was none
+// readPressures reads the pressures of the last iteration sampled in a case, as Cp; NaN where there was none
 func readPressures(dir string, want []vec) ([]float32, int, error) {
-	base := filepath.Join(dir, "postProcessing", "facetSample")
-	entries, err := os.ReadDir(base)
+	times, err := sampleTimes(filepath.Join(dir, "postProcessing", "facetSample"))
 	if err != nil {
 		return nil, 0, errors.New("simpleFoam wrote no pressures")
+	}
+	return readPressuresAt(dir, "facetSample", times[len(times)-1], want)
+}
+
+// sampleTimes is the times (iterations) at which a function of a case sampled, in order: one at least
+func sampleTimes(base string) ([]float64, error) {
+	entries, err := os.ReadDir(base)
+	if err != nil {
+		return nil, err
 	}
 	var times []float64
 	for _, e := range entries {
@@ -312,10 +319,16 @@ func readPressures(dir string, want []vec) ([]float32, int, error) {
 		}
 	}
 	if len(times) == 0 {
-		return nil, 0, errors.New("simpleFoam wrote no pressures")
+		return nil, errors.New("no samples")
 	}
 	sort.Float64s(times)
-	file, err := os.Open(filepath.Join(base, strconv.FormatFloat(times[len(times)-1], 'f', -1, 64), "facets_p.xy"))
+	return times, nil
+}
+
+// readPressuresAt reads the pressures a function of a case sampled at a time (postProcessing/<function>/<time>:
+// facets_p.xy, x y z p) as Cp; NaN where there was none
+func readPressuresAt(dir, function string, time float64, want []vec) ([]float32, int, error) {
+	file, err := os.Open(filepath.Join(dir, "postProcessing", function, strconv.FormatFloat(time, 'f', -1, 64), "facets_p.xy"))
 	if err != nil {
 		return nil, 0, errors.New("simpleFoam wrote no samples of p")
 	}
