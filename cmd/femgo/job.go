@@ -20,12 +20,14 @@ import (
 	"github.com/klauspost/compress/zstd"
 
 	"github.com/osi4iot/fem_go_lib/fem"
+	"github.com/osi4iot/fem_go_lib/femmodel"
 )
 
 // femgo job calculates a job of the service fem_runner of OSI4IOT (docs/fem_runner.md there): the folder has the input,
 // input.json or input.json.zst,
 //
 //	{"kind": "viewer" | "solve", "model": {…}, "viewer": {…options of the export…}, "maxMemoryMB": 4096, "maxValues": 0}
+//	{"kind": "viewer", "modelFiles": {"mesh": "mesh.json.gz", "data": "data.json.gz"}, "viewer": {…}}   a model kept in two files
 //	{"kind": "parametric", "study": {…}, "points": [{parameters, model, label}…], "viewer": {…}, "partials": true}
 //	{"kind": "reduced", "cases": [{parameters, model, label}…], "viewer": {…}}
 //	{"kind": "flood", "flood": {…hydro.Model…}, "geo": {…geoset.Geo: the name, grid and start of its geo sets…}}
@@ -84,6 +86,7 @@ var jobKinds = []string{"viewer", "solve", "parametric", "reduced", "flood", "wi
 type jobSpec struct {
 	Kind        string          `json:"kind"`
 	Model       json.RawMessage `json:"model"`
+	ModelFiles  *jobModelFiles  `json:"modelFiles,omitempty"`
 	Study       any             `json:"study,omitempty"`
 	Points      any             `json:"points,omitempty"`
 	Cases       any             `json:"cases,omitempty"`
@@ -95,6 +98,13 @@ type jobSpec struct {
 	Geo         json.RawMessage `json:"geo,omitempty"`
 	MaxMemoryMB int             `json:"maxMemoryMB,omitempty"`
 	MaxValues   int             `json:"maxValues,omitempty"`
+}
+
+// jobModelFiles are the files of a model in the folder of the job, instead of model: its mesh and its data apart, gzip of
+// JSON (package femmodel).
+type jobModelFiles struct {
+	Mesh string `json:"mesh"`
+	Data string `json:"data"`
 }
 
 func (s *jobSpec) study() bool { return s.Kind == "parametric" || s.Kind == "reduced" }
@@ -323,6 +333,22 @@ func readJob(dir string) (*jobSpec, error) {
 	}
 	if !slices.Contains(jobKinds, spec.Kind) {
 		return nil, errModel{fmt.Errorf("the input of the job: kind must be one of %s, not %q", strings.Join(jobKinds, ", "), spec.Kind)}
+	}
+	if files := spec.ModelFiles; files != nil {
+		if len(spec.Model) > 0 {
+			return nil, errModel{errors.New("the input of the job has a model and the files of another")}
+		}
+		if spec.study() || spec.geo() {
+			return nil, errModel{fmt.Errorf("the input of the job: modelFiles is for viewer and solve, not %s", spec.Kind)}
+		}
+		for _, name := range []string{files.Mesh, files.Data} {
+			if name == "" || name != filepath.Base(name) || !filepath.IsLocal(name) {
+				return nil, errModel{fmt.Errorf("the input of the job: %q is not a file of its folder", name)}
+			}
+		}
+		if spec.Model, err = femmodel.JoinFiles(filepath.Join(dir, files.Mesh), filepath.Join(dir, files.Data), maxJobInput); err != nil {
+			return nil, fmt.Errorf("the model of the job: %w", err)
+		}
 	}
 	flood, wind, cfdWind := spec.Kind == "flood", spec.Kind == "wind", spec.Kind == "cfd_wind"
 	switch {

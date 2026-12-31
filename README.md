@@ -88,7 +88,9 @@ Linux, Windows and macOS (`GOOS=windows go build ./cmd/femgo`).
 
 `job` calculates a job of the service `fem_runner` of OSI4IOT, which starts it as a process of its own. The folder has
 `input.json` or `input.json.zst`, `{"kind": "viewer" | "solve", "model": {…}, "viewer": {…}, "maxMemoryMB": …}`;
-`viewer` writes in `out/` what `run` writes (without the files of GiD), `solve` only `result.json`. A study is
+`viewer` writes in `out/` what `run` writes (without the files of GiD), `solve` only `result.json`. A model kept in two files
+of the folder, as package `femmodel` parts it, is `"modelFiles": {"mesh": "mesh.json.gz", "data": "data.json.gz"}`
+instead of `model`. A study is
 `{"kind": "parametric", "study": {…}, "points": […], "viewer": {…}, "partials": true}` (`fem.ParametricModel`; also
 `points.json` in `out/`) or `{"kind": "reduced", "cases": […]}` (`fem.ReducedModel`; also `rom.json`): its models are
 solved one by one, and each leaves a checkpoint in `points/` (`000017.ckpt`), so that `job` started again in the same

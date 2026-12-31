@@ -6,6 +6,7 @@ package femmodel
 import (
 	"archive/zip"
 	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -249,6 +250,35 @@ func Join(mesh, data []byte) ([]byte, error) {
 	return json.Marshal(model)
 }
 
+// JoinFiles makes the model of the files of its mesh and its data, gzip of JSON, as OSI4IOT keeps them.
+func JoinFiles(mesh, data string, maxBytes int64) ([]byte, error) {
+	var parts [2][]byte
+	for i, file := range []string{mesh, data} {
+		var err error
+		if parts[i], err = readGzip(file, maxBytes); err != nil {
+			return nil, fmt.Errorf("%s: %w", path.Base(file), err)
+		}
+	}
+	return Join(parts[0], parts[1])
+}
+
+func readGzip(file string, maxBytes int64) ([]byte, error) {
+	f, err := os.Open(file)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	z, err := gzip.NewReader(f)
+	if err != nil {
+		return nil, err
+	}
+	data, err := io.ReadAll(io.LimitReader(z, maxBytes+1))
+	if err == nil && int64(len(data)) > maxBytes {
+		err = fmt.Errorf("it has more than %d MB once decompressed", maxBytes>>20)
+	}
+	return data, err
+}
+
 // Prepare makes what is kept of a model. The error is that of one whose mesh cannot be read.
 func Prepare(model map[string]any, origin string, warnings []string, limits Limits) (*Prepared, error) {
 	model, err := fem.PlainModel(model)
@@ -267,7 +297,7 @@ func Prepare(model map[string]any, origin string, warnings []string, limits Limi
 	if p.Data, err = json.Marshal(data); err != nil {
 		return nil, err
 	}
-	view, summary, problems, doubts, err := fem.ViewModel(model, fem.Options{MaxMemoryMB: limits.MaxMemoryMB})
+	view, summary, problems, said, err := fem.ViewModel(model, fem.Options{MaxMemoryMB: limits.MaxMemoryMB})
 	if err != nil {
 		return nil, meshProblem(err)
 	}
@@ -275,9 +305,10 @@ func Prepare(model map[string]any, origin string, warnings []string, limits Limi
 		p.Problems = append(p.Problems, Problem{"error", e.Path, e.Message})
 	}
 	p.Valid = len(problems) == 0
-	for _, w := range append(slices.Clone(warnings), doubts...) {
+	for _, w := range append(slices.Clone(warnings), said...) {
 		p.Problems = append(p.Problems, Problem{"warning", "", w})
 	}
+	p.Problems = append(p.Problems, doubts(model, summary)...)
 	if summary.Quality != nil && summary.Quality.Poor > 0 {
 		p.Problems = append(p.Problems, Problem{"warning", "elements", fmt.Sprintf("%d elements have a poor shape (the worst, %.2g of 1): see them by quality", summary.Quality.Poor, summary.Quality.Min)})
 	}

@@ -116,3 +116,32 @@ func TestPrepareWrong(t *testing.T) {
 		t.Error("too many elements")
 	}
 }
+
+// What the validation lets pass and is most often a mistake is told; a model as it should be has nothing.
+func TestDoubts(t *testing.T) {
+	if p := prepared(t, box); len(p.Problems) != 0 {
+		t.Errorf("%+v", p.Problems)
+	}
+	wrong := strings.NewReplacer(`"E":2.1e11`, `"E":210000`, `"lx":2`, `"lx":20000`, `{"x":2}`, `{"x":20000}`).Replace(box)
+	wrong = strings.Replace(wrong, `"supports"`, `"sections":{"a":{"t":1},"b":{"t":2}},"properties":[{"elements":"all","material":"m","section":"a"}],"supports"`, 1)
+	wrong = strings.Replace(wrong, `"materials":{`, `"materials":{"other":{"E":1e10},`, 1)
+	paths := []string{}
+	for _, d := range prepared(t, wrong).Problems {
+		if d.Level == "warning" && d.Path != "" {
+			paths = append(paths, d.Path)
+		}
+	}
+	want := "materials.m.E nodes sections.b materials.other"
+	if strings.Join(paths, " ") != want {
+		t.Errorf("%v, not %v", paths, want)
+	}
+	var none map[string]any
+	_ = json.Unmarshal([]byte(box), &none)
+	delete(none, "loads")
+	delete(none, "combinations")
+	delete(none, "loadCases")
+	p, err := Prepare(none, JSON, nil, limits)
+	if err != nil || len(p.Problems) != 1 || p.Problems[0].Path != "loads" {
+		t.Errorf("%v %+v", err, p.Problems)
+	}
+}

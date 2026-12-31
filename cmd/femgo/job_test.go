@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 
+	"github.com/osi4iot/fem_go_lib/femmodel"
 	"github.com/osi4iot/fem_go_lib/results"
 )
 
@@ -85,6 +88,52 @@ func TestJobViewer(t *testing.T) {
 	for _, f := range files {
 		if _, err := os.Stat(filepath.Join(dir, jobOut, filepath.FromSlash(f))); err != nil {
 			t.Error(err)
+		}
+	}
+}
+
+// A model kept in two files, its mesh and its data, gives the same as the whole one.
+func TestJobModelFiles(t *testing.T) {
+	var model map[string]any
+	if err := json.Unmarshal([]byte(cantilever), &model); err != nil {
+		t.Fatal(err)
+	}
+	p, err := femmodel.Prepare(model, femmodel.JSON, nil, femmodel.Limits{MaxElements: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	apart := jobFolder(t, `{"kind": "viewer", "modelFiles": {"mesh": "mesh.json.gz", "data": "data.json.gz"}}`, true)
+	for name, data := range map[string][]byte{"mesh.json.gz": p.Mesh, "data.json.gz": p.Data} {
+		var b bytes.Buffer
+		w := gzip.NewWriter(&b)
+		_, _ = w.Write(data)
+		_ = w.Close()
+		if err := os.WriteFile(filepath.Join(apart, name), b.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	whole := jobFolder(t, `{"kind": "viewer", "model": `+cantilever+`}`, true)
+	var sets [2]string
+	for i, dir := range []string{whole, apart} {
+		code, out, errs := femgo(t, "job", dir)
+		if code != 0 {
+			t.Fatalf("%d %q %q", code, out, errs)
+		}
+		list := jobEvents(t, out)
+		sets[i], _ = list[len(list)-1]["set"].(string)
+	}
+	// (its name is that of the values in it)
+	if sets[0] == "" || sets[0] != sets[1] {
+		t.Errorf("the results %v", sets)
+	}
+	for _, input := range []string{
+		`{"kind": "viewer", "model": {}, "modelFiles": {"mesh": "mesh.json.gz", "data": "data.json.gz"}}`,
+		`{"kind": "viewer", "modelFiles": {"mesh": "../mesh.json.gz", "data": "data.json.gz"}}`,
+		`{"kind": "viewer", "modelFiles": {"mesh": "mesh.json.gz"}}`,
+		`{"kind": "reduced", "cases": [], "modelFiles": {"mesh": "mesh.json.gz", "data": "data.json.gz"}}`,
+	} {
+		if code, out, _ := femgo(t, "job", jobFolder(t, input, false)); code != 1 || !strings.Contains(out, `"failed"`) {
+			t.Errorf("%s: %d %q", input, code, out)
 		}
 	}
 }

@@ -32,6 +32,9 @@ func TestPrepareExamples(t *testing.T) {
 			if !p.Valid {
 				t.Errorf("%+v", p.Problems)
 			}
+			for _, d := range p.Problems {
+				t.Log("DOUBT", d.Path, d.Message)
+			}
 			whole, err := Join(p.Mesh, p.Data)
 			if err != nil {
 				t.Fatal(err)
