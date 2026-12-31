@@ -203,11 +203,8 @@ func TestPortal(t *testing.T) {
 	set(t, tree, "combination/Combination 1", map[string]string{"active": "1", "factors": "G: 1.35, W: 1.5"})
 	model, r := solve(t, mesh(t, portal), tree)
 
-	if s := fmt.Sprint(model["sets"]); s != "map[Base supports:[0 3] Top:[1]]" {
+	if s := fmt.Sprint(groupsOf(model)); s != "map[Base supports:map[nodes:[0 3]] Beam:map[elements:[1]] Columns:map[elements:[0 2]] Top:map[nodes:[1]]]" {
 		t.Errorf("sets %s", s) // node 7 is in no element
-	}
-	if s := fmt.Sprint(model["elementSets"]); s != "map[Beam:[1] Columns:[0 2]]" {
-		t.Errorf("element sets %s", s)
 	}
 	if s := fmt.Sprint(model["supports"]); s != "[map[fix:fixed nodes:Base supports]]" {
 		t.Errorf("supports %s", s)
@@ -342,7 +339,7 @@ end group
 	}
 	contacts := model["contacts"].([]any)
 	c := contacts[0].(map[string]any)
-	if c["slave"].(map[string]any)["elements"] != "contact Contact 1 slave body" || c["master"].(map[string]any)["boundary"] != "contact Contact 1 master" {
+	if c["slave"].(map[string]any)["elements"] != "Upper" || c["master"].(map[string]any)["boundary"] != "Below" {
 		t.Errorf("contacts %v", contacts)
 	}
 	// 1 MPa on 2 m (per unit thickness) goes through the contact to the base
@@ -545,10 +542,10 @@ end group
 	if c["method"] != nil || c["penalty"] != nil {
 		t.Errorf("the explicit method has its own penalty: %v", c)
 	}
-	if self := c["self"].(map[string]any); self["elements"] != "contact Contact 1 self" {
+	if self := c["self"].(map[string]any); self["elements"] != "Fold" {
 		t.Errorf("self %v", self)
 	}
-	if got := fmt.Sprint(model["elementSets"].(map[string]any)["contact Contact 1 self"]); got != "[0 1]" {
+	if got := fmt.Sprint(groupsOf(model).(map[string]any)["Fold"].(map[string]any)["elements"]); got != "[0 1]" {
 		t.Errorf("the shells of the surface %s, want the two of the nodes of Fold", got)
 	}
 	p := model["properties"].([]any)[0].(map[string]any)
@@ -612,9 +609,9 @@ end group
 	}
 	assign(t, tree, "imperfection_zone", "Upper", nil)
 	model, r := solve(t, m, tree)
-	if a := model["analysis"].(map[string]any); fmt.Sprint(a["imperfection"]) != "map[amplitude:-0.002 elements:imperfection zone mode:1]" ||
-		fmt.Sprint(model["elementSets"].(map[string]any)["imperfection zone"]) != "[1]" {
-		t.Errorf("zone: %v %v", a["imperfection"], model["elementSets"])
+	if a := model["analysis"].(map[string]any); fmt.Sprint(a["imperfection"]) != "map[amplitude:-0.002 elements:Upper mode:1]" ||
+		fmt.Sprint(groupsOf(model).(map[string]any)["Upper"]) != "map[elements:[1]]" {
+		t.Errorf("zone: %v %v", a["imperfection"], groupsOf(model))
 	}
 	if len(r.Imperfection) != 1 {
 		t.Errorf("zone: the result has %+v", r.Imperfection)

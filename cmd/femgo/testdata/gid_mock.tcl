@@ -55,7 +55,10 @@ proc GiD_Mesh { what kind args } {
         get { return [list 0 {*}[dict get $::elements [lindex $args 0]]] }
     }
 }
-proc GiD_Groups { what name } { return [dict exists $::groups $name] }
+proc GiD_Groups { what args } {
+    if { $what eq "list" } { return [dict keys $::groups] }
+    return [dict exists $::groups [lindex $args 0]]
+}
 proc GiD_EntitiesGroups { what group kind } { return [dict get $::groups $group $kind] }
 proc GiD_WriteCalculationFile { what args } {
     switch -- $what {

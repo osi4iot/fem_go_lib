@@ -41,8 +41,14 @@ func (m *Model) readSprings(o *object, s *selector) {
 		return
 	}
 	has := m.nodeDOFs()
+	held, seen := map[string]map[int]float64{"length": {}, "area": {}}, map[[4]int]bool{}
+	defer func() { m.settleGround(held) }()
 	o.objects("springs", func(c *object) {
 		onlyTransient(c)
+		if c.has("on") {
+			m.readGround(c, s, has, held, seen) // groups.go
+			return
+		}
 		if c.has("boundary") || c.has("elements") && (c.has("curve") || c.has("unilateral") || c.has("gap") || surfaceK(c)) {
 			m.readSurfaceSupport(c, s) // surface.go
 			return
@@ -52,40 +58,18 @@ func (m *Model) readSprings(o *object, s *selector) {
 			c.fail("nodes", "a spring has either nodes or elements")
 			return
 		}
-		k, ok := c.get("k").(map[string]any)
-		if !ok {
-			c.fail("k", "is required: the stiffness of each degree of freedom, {ux: 1e7, …}")
-			return
-		}
-		p := newObject(c.at("k"), k, c.e)
-		values := map[int]float64{}
-		for d, name := range dofNames {
-			v, given := p.num(name)
-			if !given {
-				continue
-			}
-			if v < 0 {
-				p.fail(name, "must not be negative")
-				continue
-			}
-			if byElems && d >= 3 {
-				p.fail(name, "a foundation holds displacements only: ux, uy, uz")
-				continue
-			}
-			values[d] = v
-		}
-		p.done()
+		values := readStiffness(c, byElems)
 		if len(values) == 0 {
-			c.fail("k", "gives no stiffness: ux, uy, uz, rx, ry or rz")
 			return
 		}
 		r, turned := m.readAxes(c)
-		sign := readOneWay(c)
+		signs := readOneWay(c)
+		oneWay := signs != [6]float64{}
 		length, area := readShare(c, "length"), readShare(c, "area")
 		if byElems && (length > 0 || area > 0) || length > 0 && area > 0 {
 			c.fail("area", "area and length are what a spring of nodes is the share of, one or the other")
 		}
-		if sign != 0 && (turned || byElems) {
+		if oneWay && (turned || byElems) {
 			c.fail("unilateral", "one-way springs are those of the nodes, in global axes (a foundation works both ways)")
 		}
 		local := false
@@ -107,7 +91,7 @@ func (m *Model) readSprings(o *object, s *selector) {
 						continue
 					}
 					if v > 0 {
-						m.springs = append(m.springs, nodeSpring{node: n, dof: d, k: v, axes: ax, sign: sign, length: length, area: area})
+						m.springs = append(m.springs, nodeSpring{node: n, dof: d, k: v, axes: ax, sign: signs[d], length: length, area: area})
 					}
 				}
 			}
@@ -123,39 +107,76 @@ func (m *Model) readSprings(o *object, s *selector) {
 				c.fail("elements", "element %d is a %s: a foundation is for frames (per unit length) and shells (per unit area)", k, el.typ.name)
 				return
 			}
-			var f foundation
-			for d, v := range values {
-				if m.Dim == 2 && d == 2 {
-					c.fail("k", "a plane frame has no uz")
-					return
-				}
-				f[d][d] = v
-			}
-			axes := [3]vec3{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}
-			if el.bar != nil {
-				axes = el.bar.axes
-			} else if el.shell != nil {
-				axes = el.shell.axes
-			}
-			// a frame keeps it in its local axes, a shell in the global ones
-			if local == (el.bar == nil) {
-				f = f.turned(axes, el.bar == nil)
-			}
-			if m.foundations == nil {
-				m.foundations = map[int]foundation{}
-			}
-			old := m.foundations[k]
-			for i := range f {
-				for j := range f[i] {
-					old[i][j] += f[i][j]
-				}
-			}
-			m.foundations[k] = old
-			if el.bar != nil {
-				el.divisions = max(el.divisions, foundationDivisions(el, old))
-			}
+			m.addFoundation(c, k, values, local)
 		}
 	})
+}
+
+// readStiffness reads k of a spring: that of each degree of freedom, by its number. It is empty when it is wrong.
+func readStiffness(c *object, foundation bool) map[int]float64 {
+	k, ok := c.get("k").(map[string]any)
+	if !ok {
+		c.fail("k", "is required: the stiffness of each degree of freedom, {ux: 1e7, …}")
+		return nil
+	}
+	p := newObject(c.at("k"), k, c.e)
+	values := map[int]float64{}
+	for d, name := range dofNames {
+		v, given := p.num(name)
+		if !given {
+			continue
+		}
+		if v < 0 {
+			p.fail(name, "must not be negative")
+			continue
+		}
+		if foundation && d >= 3 {
+			p.fail(name, "a foundation holds displacements only: ux, uy, uz")
+			continue
+		}
+		values[d] = v
+	}
+	p.done()
+	if len(values) == 0 {
+		c.fail("k", "gives no stiffness: ux, uy, uz, rx, ry or rz")
+	}
+	return values
+}
+
+// addFoundation puts a frame or a shell on a ground, with those stiffnesses along the global axes or its own (local).
+func (m *Model) addFoundation(c *object, k int, values map[int]float64, local bool) {
+	el := m.elems[k]
+	var f foundation
+	for d, v := range values {
+		if m.Dim == 2 && d == 2 {
+			c.fail("k", "a plane frame has no uz")
+			return
+		}
+		f[d][d] = v
+	}
+	axes := [3]vec3{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}
+	if el.bar != nil {
+		axes = el.bar.axes
+	} else if el.shell != nil {
+		axes = el.shell.axes
+	}
+	// a frame keeps it in its local axes, a shell in the global ones
+	if local == (el.bar == nil) {
+		f = f.turned(axes, el.bar == nil)
+	}
+	if m.foundations == nil {
+		m.foundations = map[int]foundation{}
+	}
+	old := m.foundations[k]
+	for i := range f {
+		for j := range f[i] {
+			old[i][j] += f[i][j]
+		}
+	}
+	m.foundations[k] = old
+	if el.bar != nil {
+		el.divisions = max(el.divisions, foundationDivisions(el, old))
+	}
 }
 
 // readShare reads the length or the area of the ground that each node of a spring holds; 0: not given.

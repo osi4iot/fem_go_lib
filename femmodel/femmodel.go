@@ -15,6 +15,7 @@ import (
 	"io"
 	"os"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -36,11 +37,15 @@ type Limits struct {
 }
 
 // SourceError is a file that has no model that can be read.
-type SourceError struct{ Message string }
+// TooLarge: with more memory it may be read.
+type SourceError struct {
+	Message  string
+	TooLarge bool
+}
 
 func (e *SourceError) Error() string { return e.Message }
 
-func refuse(format string, a ...any) error { return &SourceError{fmt.Sprintf(format, a...)} }
+func refuse(format string, a ...any) error { return &SourceError{Message: fmt.Sprintf(format, a...)} }
 
 // Problem is something wrong (level error: the model cannot be calculated) or doubtful (warning) in a model.
 type Problem struct {
@@ -53,14 +58,17 @@ type Problem struct {
 type Summary struct {
 	*fem.ModelSummary
 	Origin string `json:"origin"`
+	// of a model meshed again or of a corrected file: what came of its data
+	Kept *Kept `json:"kept,omitempty"`
 }
 
 // Prepared is a model ready to be kept.
 type Prepared struct {
 	Origin   string
-	Mesh     []byte // the keys of its mesh, as JSON
-	Data     []byte // the other ones
-	View     []byte // fem.ModelView
+	Meshing  *Meshing // of a geometry: how it was meshed, with its references brought up to date
+	Mesh     []byte   // the keys of its mesh, as JSON
+	Data     []byte   // the other ones
+	View     []byte   // fem.ModelView
 	Summary  Summary
 	Problems []Problem
 	Valid    bool
@@ -84,7 +92,7 @@ func Read(file string, limits Limits) (model map[string]any, origin string, warn
 		return nil, "", nil, err
 	}
 	if info.Size() > limits.MaxBytes {
-		return nil, "", nil, refuse("the file has %d MB: at most %d MB", info.Size()>>20, limits.MaxBytes>>20)
+		return nil, "", nil, limits.file(file)
 	}
 	head := make([]byte, 4)
 	n, _ := io.ReadFull(f, head)
@@ -198,7 +206,7 @@ func readGiD(mesh, tree *zip.File, limits Limits) (map[string]any, string, []str
 
 func (l Limits) elements(n int) error {
 	if n > l.MaxElements {
-		return refuse("the model has %d elements: at most %d", n, l.MaxElements)
+		return &SourceError{Message: fmt.Sprintf("the model has %d elements: at most %d", n, l.MaxElements), TooLarge: true}
 	}
 	return nil
 }
@@ -301,9 +309,7 @@ func Prepare(model map[string]any, origin string, warnings []string, limits Limi
 	if err != nil {
 		return nil, meshProblem(err)
 	}
-	for _, e := range problems {
-		p.Problems = append(p.Problems, Problem{"error", e.Path, e.Message})
-	}
+	p.Problems = append(p.Problems, together(problems)...)
 	p.Valid = len(problems) == 0
 	for _, w := range append(slices.Clone(warnings), said...) {
 		p.Problems = append(p.Problems, Problem{"warning", "", w})
@@ -312,9 +318,37 @@ func Prepare(model map[string]any, origin string, warnings []string, limits Limi
 	if summary.Quality != nil && summary.Quality.Poor > 0 {
 		p.Problems = append(p.Problems, Problem{"warning", "elements", fmt.Sprintf("%d elements have a poor shape (the worst, %.2g of 1): see them by quality", summary.Quality.Poor, summary.Quality.Min)})
 	}
-	p.Summary = Summary{summary, origin}
+	p.Summary = Summary{ModelSummary: summary, Origin: origin}
 	p.View, err = json.Marshal(view)
 	return p, err
+}
+
+var (
+	ofElement   = regexp.MustCompile(`^elements\[\d+\]$`)
+	needsOfPart = regexp.MustCompile(`^the section (.+) needs (\w+)$`)
+)
+
+// together says once what is wrong with many elements, and at the section that lacks something.
+func together(problems []fem.FieldError) []Problem {
+	out := []Problem{}
+	at, count := map[string]int{}, map[string]int{}
+	for _, e := range problems {
+		if ofElement.MatchString(e.Path) {
+			if count[e.Message]++; count[e.Message] > 1 {
+				continue
+			}
+			at[e.Message] = len(out)
+		}
+		out = append(out, Problem{"error", e.Path, e.Message})
+	}
+	for message, k := range at {
+		if m := needsOfPart.FindStringSubmatch(message); m != nil {
+			out[k].Path = "sections." + m[1] + "." + m[2]
+		} else if n := count[message]; n > 1 {
+			out[k].Message = fmt.Sprintf("%s (and %d elements more)", message, n-1)
+		}
+	}
+	return out
 }
 
 func meshProblem(err error) error {

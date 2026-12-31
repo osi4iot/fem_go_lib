@@ -2,7 +2,6 @@ package gidmodel
 
 import (
 	"fmt"
-	"math"
 	"strings"
 	"testing"
 )
@@ -69,7 +68,7 @@ func TestMasses(t *testing.T) {
 	assignOn(t, tree, "masses", "surface", "Plate", map[string]string{"surface_m": "60"})
 	model, r2 := solve(t, m, tree)
 	near(t, "with the masses", weight(r2.Summary.Reactions["fz"])-weight(r.Summary.Reactions["fz"]), 7+30*2+40*3+60*2, 1e-6)
-	if s := fmt.Sprint(model["masses"]); !strings.Contains(s, "map[elements:bars with the mass Bar mPerLength:40]") || strings.Count(s, "mPerLength") != 1 {
+	if s := fmt.Sprint(model["masses"]); s != "[map[m:7 nodes:Corner] map[mPerLength:30 on:Side] map[mPerLength:40 on:Bar] map[mPerArea:60 on:Plate]]" {
 		t.Errorf("masses %s", s)
 	}
 	for node, want := range map[string]float64{"3": 7 + 40, "4": 20, "0": 30 + 40} { // the third of each triangle of 1 m²
@@ -97,32 +96,6 @@ func TestMasses(t *testing.T) {
 
 // nodeOf is the node of the model (from 0) of a corner: "0" the first, "3" and "4" those of GiD.
 func nodeOf(name string) int { return map[string]int{"0": 0, "3": 2, "4": 3}[name] }
-
-// The shares of each element add up to its length or area, none negative.
-func TestMassShares(t *testing.T) {
-	b := &builder{mesh: &Mesh{Nodes: map[int][3]float64{1: {0, 0, 0}, 2: {3, 0, 0}, 3: {4, 2, 0}, 4: {0, 2, 0}, 5: {1.5, 0, 0}, 6: {3.5, 1, 0}, 7: {2, 2, 0}, 8: {0, 1, 0}, 9: {1.75, 1, 0}}}}
-	for _, c := range []struct {
-		kind  string
-		nodes []int
-		size  float64
-	}{
-		{"Linear", []int{1, 2}, 3}, {"Linear", []int{1, 2, 5}, 3}, {"Triangle", []int{1, 2, 4}, 3}, {"Triangle", []int{1, 2, 4, 5, 9, 8}, 3},
-		{"Quadrilateral", []int{1, 2, 3, 4}, 7}, {"Quadrilateral", []int{1, 2, 3, 4, 5, 6, 7, 8}, 7}, {"Quadrilateral", []int{1, 2, 3, 4, 5, 6, 7, 8, 9}, 7},
-	} {
-		sum := 0.0
-		for _, v := range b.shares(Element{c.kind, c.nodes}) {
-			if sum += v; v < 0 {
-				t.Errorf("%s %d: negative", c.kind, len(c.nodes))
-			}
-		}
-		if math.Abs(sum-c.size) > 1e-12 {
-			t.Errorf("%s of %d nodes: %g, not %g", c.kind, len(c.nodes), sum, c.size)
-		}
-	}
-	if b.shares(Element{"Tetrahedra", []int{1, 2, 3, 4}}) != nil {
-		t.Error("a solid has shares")
-	}
-}
 
 // What is written of the local axes counts only where they are chosen.
 func TestAxesNotChosen(t *testing.T) {

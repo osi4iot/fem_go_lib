@@ -33,6 +33,7 @@ import (
 //	{"kind": "flood", "flood": {…hydro.Model…}, "geo": {…geoset.Geo: the name, grid and start of its geo sets…}}
 //	{"kind": "wind", "wind": {…wind.Model…}, "geo": {…geoset.Geo…}}
 //	{"kind": "cfd_wind", "cfd": {…cfd.Model…}, "geo": {…geoset.Geo…}}
+//	{"kind": "prepare", "prepare": {"source": "part.step", "meshing": {…femmodel.Meshing…}}, "modelFiles": {…an earlier model…}}
 //
 // and the results are written in its folder out/, which is emptied first (with -key it only tells the key of the cases
 // of a job cfd_wind, {"event": "key", "key": "…"}, and calculates nothing):
@@ -49,7 +50,9 @@ import (
 //     geo/<name>/ as wind. Its cases are calculated with OpenFOAM (the tool openfoam must be there), but for those
 //     already in the folder cache/ of the job; each new one is written there and told by an event "case". With
 //     cfd.mesh, {"direction": 270}, it only makes the mesh of that direction, the same as that of its calculation:
-//     mesh.bin (cfd.ReadMesh) and result.json (what it is), without a geo set: of geo only the name is needed.
+//     mesh.bin (cfd.ReadMesh) and result.json (what it is), without a geo set: of geo only the name is needed;
+//   - prepare: a FEM model made of its file (job_prepare.go): mesh.json.gz, data.json.gz, view.json.gz and result.json
+//     (femmodel.Result). A file without a model that can be read is not a failure: result.json says it.
 //
 // The models of a study (parametric, reduced) are solved one by one, and each leaves its checkpoint in points/ (a file
 // a model, points/000017.ckpt): a job that starts again with the checkpoints of an earlier attempt in that folder does
@@ -81,7 +84,7 @@ const (
 )
 
 // The kinds of job that femgo job calculates.
-var jobKinds = []string{"viewer", "solve", "parametric", "reduced", "flood", "wind", "cfd_wind"}
+var jobKinds = []string{"viewer", "solve", "parametric", "reduced", "flood", "wind", "cfd_wind", "prepare"}
 
 type jobSpec struct {
 	Kind        string          `json:"kind"`
@@ -96,6 +99,7 @@ type jobSpec struct {
 	Wind        json.RawMessage `json:"wind,omitempty"`
 	Cfd         json.RawMessage `json:"cfd,omitempty"`
 	Geo         json.RawMessage `json:"geo,omitempty"`
+	Prepare     *jobPrepare     `json:"prepare,omitempty"`
 	MaxMemoryMB int             `json:"maxMemoryMB,omitempty"`
 	MaxValues   int             `json:"maxValues,omitempty"`
 }
@@ -197,7 +201,7 @@ func runJob(dir string, maxMemoryMB int, timeout, partialEvery time.Duration, e 
 		return err
 	}
 	var m *fem.Model
-	if !spec.study() && !spec.geo() {
+	if !spec.study() && !spec.geo() && spec.Kind != "prepare" {
 		if m, err = fem.ParseJSON(spec.Model); err != nil {
 			return errModel{err}
 		}
@@ -260,6 +264,10 @@ func runJob(dir string, maxMemoryMB int, timeout, partialEvery time.Duration, e 
 			return err
 		}
 		r = &fem.Result{Warnings: warnings}
+	case "prepare":
+		if err := runPrepare(ctx, dir, out, spec, opt.MaxMemoryMB, log); err != nil {
+			return err
+		}
 	case "solve":
 		if r, err = fem.Solve(ctx, m, opt); err != nil {
 			return stopped(ctx, err)
@@ -339,19 +347,33 @@ func readJob(dir string) (*jobSpec, error) {
 			return nil, errModel{errors.New("the input of the job has a model and the files of another")}
 		}
 		if spec.study() || spec.geo() {
-			return nil, errModel{fmt.Errorf("the input of the job: modelFiles is for viewer and solve, not %s", spec.Kind)}
+			return nil, errModel{fmt.Errorf("the input of the job: modelFiles is for viewer, solve and prepare, not %s", spec.Kind)}
 		}
 		for _, name := range []string{files.Mesh, files.Data} {
 			if name == "" || name != filepath.Base(name) || !filepath.IsLocal(name) {
 				return nil, errModel{fmt.Errorf("the input of the job: %q is not a file of its folder", name)}
 			}
 		}
-		if spec.Model, err = femmodel.JoinFiles(filepath.Join(dir, files.Mesh), filepath.Join(dir, files.Data), maxJobInput); err != nil {
+		if spec.Kind == "prepare" {
+			// (the earlier model: job_prepare.go)
+		} else if spec.Model, err = femmodel.JoinFiles(filepath.Join(dir, files.Mesh), filepath.Join(dir, files.Data), maxJobInput); err != nil {
 			return nil, fmt.Errorf("the model of the job: %w", err)
 		}
 	}
 	flood, wind, cfdWind := spec.Kind == "flood", spec.Kind == "wind", spec.Kind == "cfd_wind"
 	switch {
+	case spec.Kind == "prepare":
+		if spec.Prepare == nil {
+			spec.Prepare = &jobPrepare{}
+		}
+		if len(spec.Model) > 0 || spec.Viewer != nil || spec.Study != nil || spec.Points != nil || spec.Cases != nil || len(spec.Flood)+len(spec.Wind)+len(spec.Cfd)+len(spec.Geo) > 0 {
+			return nil, errModel{errors.New("the input of the job: a job prepare has only prepare and modelFiles")}
+		}
+		if err := spec.Prepare.check(spec.ModelFiles); err != nil {
+			return nil, err
+		}
+	case spec.Prepare != nil:
+		return nil, errModel{fmt.Errorf("the input of the job: prepare is for the kind prepare, not %s", spec.Kind)}
 	case cfdWind && (len(spec.Model) > 0 || len(spec.Cfd) == 0 || len(spec.Geo) == 0 || len(spec.Flood) > 0 || len(spec.Wind) > 0):
 		return nil, errModel{errors.New("the input of the job: a job cfd_wind has cfd (the model of the package cfd) and geo (its geo set), and no model")}
 	case !cfdWind && len(spec.Cfd) > 0:

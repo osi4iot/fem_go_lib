@@ -14,6 +14,9 @@ type selector struct {
 	tol      float64
 	open     map[string]bool // sets being resolved, to detect cycles
 	cache    map[string][]int
+	// the groups, and the lines and the faces of each (groups.go)
+	groups    map[string]any
+	partLists map[string][]part
 }
 
 func newSelector(m *Model, sets, elemSets map[string]any) *selector {
@@ -71,6 +74,14 @@ func (s *selector) resolve(path string, v any, e *errorList, nodes bool) []int {
 	case []any:
 		out := []int{}
 		for _, y := range x {
+			if name, is := y.(string); is && name != "all" {
+				some := s.named(path, name, e, nodes)
+				if some == nil {
+					return nil
+				}
+				out = append(out, some...)
+				continue
+			}
 			i, ok := check(y)
 			if !ok {
 				return nil
@@ -102,8 +113,8 @@ func (s *selector) named(path, name string, e *errorList, nodes bool) []int {
 		return r
 	}
 	def, ok := sets[name]
-	if !ok {
-		e.add(path, "there is no set %q", name)
+	if !ok && s.group(name) == nil {
+		e.add(path, "there is no set or group %q", name)
 		return nil
 	}
 	if s.open[key] {
@@ -112,7 +123,12 @@ func (s *selector) named(path, name string, e *errorList, nodes bool) []int {
 	}
 	s.open[key] = true
 	defer delete(s.open, key)
-	r := s.resolve(path, def, e, nodes)
+	var r []int
+	if ok {
+		r = s.resolve(path, def, e, nodes)
+	} else {
+		r = s.ofGroup(path, name, e, nodes)
+	}
 	if r != nil {
 		s.cache[key] = r
 	}
@@ -294,7 +310,26 @@ func (m *Model) freeEdges() []edge {
 	return free
 }
 
+// boundary are the free sides and faces of the continuum that key selects: those of the groups it names, when they have
+// lines or faces, else those with all their nodes selected.
 func (s *selector) boundary(o *object, key string) []edge {
+	var out []edge
+	if groups := s.lined(o.get(key)); groups != nil {
+		in := map[[4]int]bool{}
+		for _, name := range groups {
+			for _, p := range s.partLists[name] {
+				in[partKey(p.nodes, p.line)] = true
+			}
+		}
+		for _, x := range append(s.m.freeEdges(), s.m.freeFaces()...) {
+			if in[partKey(x.nodes, !x.face)] {
+				out = append(out, x)
+			}
+		}
+		if len(out) > 0 {
+			return out
+		}
+	}
 	in := map[int]bool{}
 	sel := s.nodes(o, key)
 	if len(sel) == 0 {
@@ -303,7 +338,6 @@ func (s *selector) boundary(o *object, key string) []edge {
 	for _, i := range sel {
 		in[i] = true
 	}
-	var out []edge
 	for _, x := range append(s.m.freeEdges(), s.m.freeFaces()...) {
 		all := true
 		for _, n := range x.nodes {

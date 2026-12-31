@@ -130,7 +130,7 @@ end group
 	}
 	set(t, tree, "analysis", nonlinear)
 	model, r := solve(t, m, tree)
-	if s := fmt.Sprint(model["properties"]); s != "[map[elemType:MEMBRANE3 elements:Fabric material:Fabric orientation:[1 0 0] prestress:[5850 5550] section:t=0.001]]" {
+	if s := fmt.Sprint(model["properties"]); s != "[map[elemType:MEMBRANE3 elements:Fabric material:Fabric orientation:[1 0 0] prestress:[5850 5550] thickness:0.001]]" {
 		t.Errorf("properties %s", s)
 	}
 	if s := fmt.Sprint(model["materials"]); s != "map[Fabric:map[E:1e+09 E2:8e+08 G:5e+07 nu:0.3 rho:1000]]" {
@@ -262,7 +262,7 @@ end group
 	_, rigid := solve(t, m, tree)
 	assign(t, tree, "line_hinges", "Fold", map[string]string{"leaf": "Right"})
 	model, r := solve(t, m, tree)
-	if s := fmt.Sprint(model["lineHinges"]); s != "[map[elements:elements of Right nodes:Fold]]" {
+	if s := fmt.Sprint(model["lineHinges"]); s != "[map[elements:Right nodes:Fold]]" {
 		t.Errorf("line hinges %s", s)
 	}
 	if a, b := r.Nodes["uz"][1], rigid.Nodes["uz"][1]; len(r.Hinges) == 0 || a/b < 2 {
@@ -284,7 +284,7 @@ func TestSelfWeight(t *testing.T) {
 	tree := frame()
 	assign(t, tree, "self_weight", "Beam", nil)
 	model, r := solve(t, m, tree)
-	if s := fmt.Sprint(model["loads"]); s != "[map[elements:elements of Beam gravity:[0 0 -9.81]]]" {
+	if s := fmt.Sprint(model["loads"]); s != "[map[elements:Beam gravity:[0 0 -9.81]]]" {
 		t.Errorf("loads %s", s)
 	}
 	near(t, "the beam", r.Summary.Reactions["fz"], 4*q, 1e-6)
@@ -299,7 +299,7 @@ func TestSelfWeight(t *testing.T) {
 	assign(t, tree, "self_weight", "Beam", nil)
 	set(t, tree, "general", map[string]string{"gravity": "2", "gravity_nx": "3", "gravity_nz": "-4"})
 	model, _ = solve(t, m, tree)
-	if s := fmt.Sprint(model["loads"]); s != "[map[elements:elements of Beam gravity:[1.2 0 -1.6]]]" {
+	if s := fmt.Sprint(model["loads"]); s != "[map[elements:Beam gravity:[1.2 0 -1.6]]]" {
 		t.Errorf("loads %s", s)
 	}
 

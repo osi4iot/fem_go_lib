@@ -111,6 +111,7 @@ type element struct {
 	orient     []float64
 	offset     [2][]float64
 	offLocal   bool
+	thickness  float64 // given by its properties, over that of its section; 0: not given
 	divisions  int
 	bar        *barGeometry // bars, trusses and frames
 	shell      *shellGeometry
@@ -387,7 +388,7 @@ func parseProblem(o *object, part string) *Model {
 			e.add(k, "unknown key")
 		}
 	}
-	o.used["scene"] = true // FromScene's options: nothing to read
+	o.used["scene"], o.used["geometry"] = true, true // where the mesh comes from: nothing to read
 	m.readMesh(o)
 	if m.coupled {
 		m.Problem = part
@@ -398,7 +399,7 @@ func parseProblem(o *object, part string) *Model {
 	if len(e.list) > 0 { // the rest needs the mesh
 		return m
 	}
-	s := newSelector(m, readSets(o, "sets"), readSets(o, "elementSets"))
+	s := m.selectorOf(o)
 	m.sel = s
 	divisions := m.readAnalysis(o)
 	if m.coupled && !m.varies() {
@@ -681,6 +682,10 @@ func (m *Model) readProperties(o *object, s *selector, divisions int) {
 				c.fail("elemType", "%s cannot be mixed with %s", typ.name, m.elemType)
 			}
 		}
+		thickness := 0.0
+		if c.has("thickness") {
+			thickness = positive(c, "thickness")
+		}
 		orient := c.vector("orientation", 3)
 		offset, hasOffset := readOffset(c, m.Dim)
 		offLocal := c.oneOf("offsetAxes", "global", "global", "local") == "local"
@@ -715,7 +720,10 @@ func (m *Model) readProperties(o *object, s *selector, divisions int) {
 				el.matName = mat
 			}
 			if sec != "" {
-				el.secName = sec
+				el.secName, el.thickness = sec, 0
+			}
+			if thickness > 0 {
+				el.thickness = thickness
 			}
 			if typ != nil {
 				el.typ = typ
@@ -739,6 +747,11 @@ func (m *Model) readProperties(o *object, s *selector, divisions int) {
 			}
 		}
 	}
+	type thick struct {
+		section   string
+		thickness float64
+	}
+	thicks := map[thick]*Section{}
 	for k, el := range m.elems {
 		path := fmt.Sprintf("elements[%d]", k)
 		if len(el.nodes) != el.typ.nodes {
@@ -752,6 +765,27 @@ func (m *Model) readProperties(o *object, s *selector, divisions int) {
 			}
 		}
 		el.sec = secs[el.secName]
+		if el.thickness > 0 {
+			if !el.typ.sheet() && (el.typ.kind != kindSolid || el.typ.dim == 3) {
+				o.e.add(path, "%s takes no thickness", el.typ.name)
+				continue
+			}
+			if el.sec != nil && len(el.sec.layers) > 0 {
+				o.e.add(path, "its section %q has layers, whose thickness is their sum: it takes no other thickness", el.secName)
+				continue
+			}
+			key := thick{el.secName, el.thickness}
+			if thicks[key] == nil {
+				nan := math.NaN()
+				own := Section{A: nan, Iz: nan, Iy: nan, J: nan, Hy: nan, Hz: nan, P: nan}
+				if el.sec != nil {
+					own.angle = el.sec.angle
+				}
+				own.T = el.thickness
+				thicks[key] = &own
+			}
+			el.sec = thicks[key]
+		}
 		if el.mat = mats[el.matName]; el.mat == nil && el.sec != nil && el.sec.mean != nil {
 			el.mat = el.sec.mean
 		}
@@ -1096,7 +1130,9 @@ func newBarGeometry(m *Model, el *element) (*barGeometry, string) {
 }
 
 var modelKeys = map[string]bool{"version": true, "problem": true, "elemType": true, "planeType": true, "nodes": true, "elements": true,
-	"materials": true, "sections": true, "properties": true, "sets": true, "elementSets": true, "supports": true, "springs": true, "contacts": true, "lineHinges": true, "loadCases": true, "combinations": true, "temperatures": true,
+	"materials": true, "sections": true, "properties": true, "sets": true, "elementSets": true, "groups": true, "supports": true, "springs": true, "contacts": true, "lineHinges": true, "loadCases": true, "combinations": true, "temperatures": true,
 	"voltages": true, "loads": true, "masses": true, "initial": true, "functions": true, "analysis": true, "output": true,
 	// the options of FromScene that built it (§13)
-	"scene": true}
+	"scene": true,
+	// the geometry that the mesh comes from (package femmodel)
+	"geometry": true}

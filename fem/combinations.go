@@ -398,6 +398,7 @@ func (m *Model) combine(c combination) (restore func()) {
 			dst.body = dst.body.add(src.body.scale(f))
 			dst.surface = dst.surface.add(src.surface.scale(f))
 			dst.qv += f * src.qv
+			dst.spin += f * src.spin // (of ρ·ω²: a factor of the force, not of the speed)
 		}
 	}
 	var follows []followLoad

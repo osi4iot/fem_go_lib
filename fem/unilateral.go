@@ -50,20 +50,38 @@ func readOnly(c *object) (float64, bool) {
 	return 1, true
 }
 
-// readOneWay reads "unilateral" of a support or a spring: "+" (it pushes along +) or "-".
-func readOneWay(c *object) float64 {
+// readOneWay reads "unilateral" of a support or a spring: "+" (it pushes along +) or "-" for all its degrees of freedom, or
+// {ux: "+", …} for some of them; 0: both ways.
+func readOneWay(c *object) (signs [6]float64) {
 	if !c.has("unilateral") {
 		c.used["unilateral"] = true
+		return signs
+	}
+	of := func(o *object, key string) float64 {
+		switch v, _ := o.get(key).(string); v {
+		case "+":
+			return 1
+		case "-":
+			return -1
+		}
+		o.fail(key, `must be "+" (it pushes along the positive direction of its degrees of freedom: the node is free to move that way) or "-"`)
 		return 0
 	}
-	switch c.str("unilateral") {
-	case "+":
-		return 1
-	case "-":
-		return -1
+	if _, some := c.m["unilateral"].(map[string]any); some {
+		p := newObject(c.at("unilateral"), c.get("unilateral"), c.e)
+		for d, name := range dofNames {
+			if p.has(name) {
+				signs[d] = of(p, name)
+			}
+		}
+		p.done()
+		return signs
 	}
-	c.fail("unilateral", `must be "+" (it pushes along the positive direction of its degrees of freedom: the node is free to move that way) or "-"`)
-	return 0
+	sign := of(c, "unilateral")
+	for d := range signs {
+		signs[d] = sign
+	}
+	return signs
 }
 
 // settleUnilateral checks the one-way parts and gathers them.

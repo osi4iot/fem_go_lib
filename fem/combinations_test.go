@@ -253,3 +253,25 @@ func TestCombinationsViewer(t *testing.T) {
 		t.Errorf("load labels %q", s)
 	}
 }
+
+// The spin of a body of revolution in a combination: its factor multiplies the force, ρ·ω²·r, and not the speed.
+func TestCombinationsSpin(t *testing.T) {
+	const w = 100.0
+	disc := func() map[string]any {
+		model := axisTube(t, "QU08", 0.1, 0.4, 0.02, 8, 1)
+		model["supports"] = []any{map[string]any{"nodes": []any{0}, "fix": []any{"uy"}}}
+		model["loads"] = []any{map[string]any{"spin": w}}
+		return model
+	}
+	alone, model := solveModel(t, disc()), disc()
+	model["loads"] = []any{map[string]any{"spin": w, "case": "rpm"}}
+	model["loadCases"] = map[string]any{"rpm": map[string]any{"type": "variable"}}
+	model["combinations"] = []any{map[string]any{"name": "faster", "factors": map[string]any{"rpm": 2.25}}}
+	both := solveModel(t, model)
+	c, rim := both, axisNode(t, model, 0.4, 0.01) // the one shown is the first
+	if alone.Nodes["ux"][rim] <= 0 {
+		t.Fatal("the rim does not move out")
+	}
+	near(t, "u at the rim", c.Nodes["ux"][rim], 2.25*alone.Nodes["ux"][rim], 1e-9)
+	near(t, "σθ at the hole", c.Nodes["szz"][0], 2.25*alone.Nodes["szz"][0], 1e-9)
+}

@@ -13,7 +13,7 @@ It is the solver of the [OSI4IOT](https://github.com/osi4iot/osi4iot) platform, 
 | Package | What it has |
 |---|---|
 | [`fem`](fem) | the model (JSON), its validation, the elements, materials and analyses, the results, the structure of a 3D scene (`FromScene`), and the files of the postprocess of GiD (`WriteGiD`) |
-| [`femmodel`](femmodel) | a model read from its file (JSON or GiD), parted into its mesh and its data, with its drawing, its summary and its problems, without calculating it |
+| [`femmodel`](femmodel) | a model read from its file (JSON or GiD) or meshed from a geometry (a scene, or a CAD file with [Gmsh](https://gmsh.info), run as a program of its own), parted into its mesh and its data, with its drawing, its summary and its problems, without calculating it |
 | [`gidmodel`](gidmodel) | the model of `fem` from the mesh, the groups and the data tree that the problemtype of GiD writes |
 | [`results`](results) | sets of FEM results as Parquet files with a `manifest.json` (format 3): written from the results of `fem` (`ToViewer`), from the files of GiD (`.post.msh` and `.post.res`, also several meshes of bars, shells and solids in one model, with a `<project>.states.json` that says the variables of each analysis or step and the names of the load states) or checked when another program wrote them; their content (load cases, modes, histories, sequences, spectra, combinations) and the variables of the states computed together, with the values between them interpolated |
 | [`hydro`](hydro) | floods in two dimensions on the grid of a terrain: the local inertial formulation of the shallow water equations (Bates, Horritt and Fewtrell 2010, with the weighting θ of de Almeida et al. 2012, as LISFLOOD-FP), explicit and robust when cells wet and dry; Manning's friction by cell, rain over the cells, hydrographs of inflows at cells, closed, free and water level edges; the depth and velocity at the times asked, the greatest depth and speed, the arrival of the water and the balance of the volumes; and the results as the geo sets of OSI4IOT (`WriteGeoSets`) |
@@ -95,7 +95,10 @@ instead of `model`. A study is
 `points.json` in `out/`) or `{"kind": "reduced", "cases": […]}` (`fem.ReducedModel`; also `rom.json`): its models are
 solved one by one, and each leaves a checkpoint in `points/` (`000017.ckpt`), so that `job` started again in the same
 folder solves only those that have none. With `partials`, the points done so far are also written as a whole set in
-`partial/<points>/` each time they double (`-partial-every`, a minute by default, apart at least). It tells what
+`partial/<points>/` each time they double (`-partial-every`, a minute by default, apart at least). `{"kind": "prepare", "prepare": {"source": "plate.step",
+"meshing": {"cad": {"size": 0.02}}}}` calculates nothing: it makes the model of a file of the folder (package `femmodel`), with the
+data of the one in `modelFiles` if there is any, and leaves in `out/` its mesh, its data and its drawing; a CAD file needs the
+program `gmsh`, or that of `FEMGO_GMSH`. It tells what
 happens on its standard output, one JSON object a line: `{"event": "log", "text": …}` for each line of the progress,
 `{"event": "point", "index": …, "file": …, "done": …, "total": …}` for each model of a study, `restored` and `partial`,
 then `{"event": "done", "files": […], "set": …, "warnings": […]}` or `{"event": "failed", "error": …, "model": true}`

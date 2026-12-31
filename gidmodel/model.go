@@ -63,9 +63,11 @@ type builder struct {
 	moved      bool   // a support has a displacement given
 	// the nodes and the elements of the model, by their numbers in GiD
 	nodeIndex, elemIndex     map[int]int
-	nodeIDs, elemIDs         []int          // the numbers in GiD of the nodes and the elements of the model, in its order
-	elemType                 map[int]string // of each element of GiD in the model
-	nodeSets, elemSets       map[string][]int
+	nodeIDs, elemIDs         []int                  // the numbers in GiD of the nodes and the elements of the model, in its order
+	elemType                 map[int]string         // of each element of GiD in the model
+	elemSets                 map[string][]int       // the parts of groups that others took
+	inModel                  map[string]*modelGroup // the groups, by their names in GiD (groups.go)
+	told                     map[string]bool
 	loads                    []any
 	cases, usedCases         map[string]bool
 	functions, usedFunctions map[string]bool
@@ -123,13 +125,7 @@ func (b *builder) build() {
 	if len(b.loads) > 0 {
 		b.model["loads"] = b.loads
 	}
-	sets := map[string]any{}
-	for name, nodes := range b.nodeSets {
-		sets[name] = nodes
-	}
-	if len(sets) > 0 {
-		b.model["sets"] = sets
-	}
+	b.writeGroups()
 	esets := map[string]any{}
 	for name, elems := range b.elemSets {
 		esets[name] = elems
@@ -370,7 +366,8 @@ func (b *builder) elements(general *Node) {
 	case b.dim == 2 && b.groups("plane") != nil:
 		b.model["planeType"] = or(general.value("planeType"), "planeStress")
 	}
-	b.nodeSets, b.elemSets = map[string][]int{}, map[string][]int{}
+	b.elemSets, b.told = map[string][]int{}, map[string]bool{}
+	b.allGroups()
 	b.properties(of)
 }
 
@@ -410,13 +407,16 @@ func (b *builder) properties(of map[int]assigned) {
 				continue
 			}
 			for _, t := range types {
-				name := g.Attrs["n"]
-				if len(types) > 1 {
-					name += " (" + t + ")"
+				name := nameOf(g.Attrs["n"])
+				if elems := sorted(byType[t]); !slices.Equal(elems, b.inModel[g.Attrs["n"]].elements) {
+					// a part of the group: that of a type, or what another group left it
+					if len(types) > 1 {
+						name += " (" + t + ")"
+					} else {
+						name += " (its own)"
+					}
+					b.elemSets[name] = elems
 				}
-				elems := byType[t]
-				sort.Ints(elems)
-				b.elemSets[name] = elems
 				p := map[string]any{"elements": name, "elemType": t}
 				if first == "" {
 					first = t
@@ -462,9 +462,7 @@ func (b *builder) properties(of map[int]assigned) {
 						fail("the %s of %s need a thickness", kind, where(g))
 					}
 					if thickness > 0 && !b.revolution {
-						sec := fmt.Sprintf("t=%g", thickness)
-						sections[sec] = map[string]any{"t": thickness}
-						p["section"] = sec
+						p["thickness"] = thickness
 					}
 					if kind != "plane" {
 						if o := direction(g); o != nil {
@@ -646,53 +644,6 @@ func (b *builder) releases(g *Node) map[string]any {
 	return out
 }
 
-// nodes is the set of the nodes of a group in the model, by its name; those that are in no element are left out,
-// with a warning.
-func (b *builder) nodes(g *Node) string {
-	name := g.Attrs["n"]
-	if _, ok := b.nodeSets[name]; ok {
-		return name
-	}
-	var list []int
-	left := 0
-	for _, id := range b.group(g).Nodes {
-		if i, ok := b.nodeIndex[id]; ok {
-			list = append(list, i)
-		} else {
-			left++
-		}
-	}
-	if left > 0 {
-		b.warn("%d nodes of the group %q are in no element with properties: left out", left, name)
-	}
-	if len(list) == 0 {
-		fail("the group %q has no nodes of the elements of the model (mesh it, or assign its condition to entities that are meshed)", name)
-	}
-	sort.Ints(list)
-	b.nodeSets[name] = slices.Compact(list)
-	return name
-}
-
-// elements is the set of the elements of a group in the model, by its name.
-func (b *builder) elems(g *Node) string {
-	name := "elements of " + g.Attrs["n"]
-	if _, ok := b.elemSets[name]; ok {
-		return name
-	}
-	var list []int
-	for _, id := range b.group(g).Elements {
-		if i, ok := b.elemIndex[id]; ok {
-			list = append(list, i)
-		}
-	}
-	if len(list) == 0 {
-		fail("the group %q has no elements of the model (mesh it, and give it properties)", g.Attrs["n"])
-	}
-	sort.Ints(list)
-	b.elemSets[name] = slices.Compact(list)
-	return name
-}
-
 var dofs = []string{"ux", "uy", "uz", "rx", "ry", "rz"}
 
 // dofsOf are those of the dimension (and a body of revolution has no rotations).
@@ -739,24 +690,8 @@ func (b *builder) supports() {
 		}
 		supports = append(supports, s)
 	}
-	for _, g := range b.groupsOn("springs", "point") {
-		if !mechanics {
-			break
-		}
-		k := map[string]any{}
-		for _, d := range b.dofsOf(dofs) {
-			if v := number(g, "k"+d, 0); v != 0 {
-				k[d] = v
-			}
-		}
-		if len(k) > 0 {
-			s := map[string]any{"nodes": b.nodes(g), "k": k}
-			b.axes(g, s)
-			springs = append(springs, b.oneWay(g, s)...)
-		}
-	}
 	if mechanics {
-		springs = append(springs, b.foundations()...)
+		springs = b.springs()
 	}
 	for _, g := range b.groups("temperatures") {
 		if !heat {
@@ -966,7 +901,7 @@ func (b *builder) selfWeight(nodal bool) {
 		load := map[string]any{"gravity": acceleration}
 		b.caseOf(group, load)
 		name := b.elems(group)
-		for _, k := range b.elemSets[name] {
+		for _, k := range b.inModel[group.Attrs["n"]].elements {
 			key := fmt.Sprintf("%v %d", load["case"], k)
 			if weighed[key] {
 				if p := parts[alike(load)]; p != nil {
@@ -976,10 +911,10 @@ func (b *builder) selfWeight(nodal bool) {
 				break
 			}
 		}
-		for _, k := range b.elemSets[name] {
+		for _, k := range b.inModel[group.Attrs["n"]].elements {
 			weighed[fmt.Sprintf("%v %d", load["case"], k)] = true
 		}
-		if len(b.elemSets[name]) == len(b.elemIDs) {
+		if len(b.inModel[group.Attrs["n"]].elements) == len(b.elemIDs) {
 			all = true // with the masses of the nodes
 		} else {
 			key := alike(load)
@@ -987,7 +922,7 @@ func (b *builder) selfWeight(nodal bool) {
 				parts[key] = &part{}
 			}
 			p := parts[key]
-			p.loads, p.n = append(p.loads, load), p.n+len(b.elemSets[name])
+			p.loads, p.n = append(p.loads, load), p.n+len(b.inModel[group.Attrs["n"]].elements)
 			load["elements"] = name
 		}
 		b.loads = append(b.loads, load)
@@ -1521,86 +1456,71 @@ func (b *builder) imperfection(a *Node, out map[string]any) {
 		if len(groups) == 0 {
 			fail("the imperfection is on the elements of Imperfection zone (Analysis), which has none: assign it the lines, surfaces or volumes where it goes, or choose The whole model")
 		}
-		var elems []int
+		var names []string
 		for _, g := range groups {
-			for _, id := range b.group(g).Elements {
-				if k, ok := b.elemIndex[id]; ok {
-					elems = append(elems, k)
-				}
+			b.group(g)
+			if len(b.inModel[g.Attrs["n"]].elements) > 0 {
+				names = append(names, nameOf(g.Attrs["n"]))
 			}
 		}
-		if len(elems) == 0 {
+		if len(names) == 0 {
 			fail("Imperfection zone has no elements of the model: its lines, surfaces or volumes are not meshed, or have no properties")
 		}
-		sort.Ints(elems)
-		b.elemSets["imperfection zone"] = slices.Compact(elems)
-		imp["elements"] = "imperfection zone"
+		imp["elements"] = one(names)
 	}
 	out["imperfection"] = imp
 }
 
 // contactSurface is the surface of a role of a pair, from its groups.
 func (b *builder) contactSurface(pair, role string, groups []*Node) map[string]any {
-	name := fmt.Sprintf("contact %s %s", pair, role)
-	var shells, others []int
-	var bodies []*Node
+	var shells []int
+	var withShells, withNodes, bodies []string
+	whole := true // the elements of the groups are all shells
 	for _, g := range groups {
+		in := b.inModel[g.Attrs["n"]]
+		var own []int
 		for _, id := range b.surfaceElements(b.group(g)) {
-			k, ok := b.elemIndex[id]
-			if !ok {
-				continue
-			}
-			if b.elemType[id] == "SHELL3D" {
-				shells = append(shells, k)
-			} else {
-				others = append(others, k)
+			if k, ok := b.elemIndex[id]; ok && b.elemType[id] == "SHELL3D" {
+				own = append(own, k)
 			}
 		}
+		if own = sorted(own); len(own) > 0 {
+			if len(in.elements) == 0 {
+				in.elements = own // the surface given by its nodes
+			}
+			whole = whole && len(own) == len(in.elements)
+			shells, withShells = append(shells, own...), append(withShells, nameOf(g.Attrs["n"]))
+		}
+		if len(in.nodes) > 0 {
+			withNodes = append(withNodes, nameOf(g.Attrs["n"]))
+		}
 		if body := g.value("body"); body != "" {
-			bodies = append(bodies, &Node{Tag: "group", Attrs: map[string]string{"n": body}})
+			if b.mesh.Groups[body] == nil {
+				fail("the body %q of the %s surface of the contact pair %q is not a group with a condition (give it the properties of its elements)", body, role, pair)
+			}
+			if len(b.inModel[body].elements) == 0 {
+				fail("the body of the %s surface of the contact pair %q has no elements of the model", role, pair)
+			}
+			bodies = append(bodies, nameOf(body))
 		}
 	}
 	if len(shells) > 0 {
 		if len(bodies) > 0 {
 			fail("the %s surface of the contact pair %q is of shells: it has no body", role, pair)
 		}
-		sort.Ints(shells)
-		b.elemSets[name] = slices.Compact(shells)
+		if whole {
+			return map[string]any{"elements": one(withShells)}
+		}
+		name := fmt.Sprintf("contact %s %s", pair, role)
+		b.elemSets[name] = sorted(shells)
 		return map[string]any{"elements": name}
 	}
-	var list []int
-	for _, g := range groups {
-		for _, id := range b.group(g).Nodes {
-			if i, ok := b.nodeIndex[id]; ok {
-				list = append(list, i)
-			}
-		}
-	}
-	if len(list) == 0 {
+	if len(withNodes) == 0 {
 		fail("the %s surface of the contact pair %q has no nodes of the elements of the model (mesh it)", role, pair)
 	}
-	sort.Ints(list)
-	b.nodeSets[name] = slices.Compact(list)
-	out := map[string]any{"boundary": name}
+	out := map[string]any{"boundary": one(withNodes)}
 	if len(bodies) > 0 {
-		var elems []int
-		for _, g := range bodies {
-			if b.mesh.Groups[g.Attrs["n"]] == nil {
-				fail("the body %q of the %s surface of the contact pair %q is not a group with a condition (give it the properties of its elements)", g.Attrs["n"], role, pair)
-			}
-			for _, id := range b.group(g).Elements {
-				if k, ok := b.elemIndex[id]; ok {
-					elems = append(elems, k)
-				}
-			}
-		}
-		if len(elems) == 0 {
-			fail("the body of the %s surface of the contact pair %q has no elements of the model", role, pair)
-		}
-		sort.Ints(elems)
-		set := name + " body"
-		b.elemSets[set] = slices.Compact(elems)
-		out["elements"] = set
+		out["elements"] = one(bodies)
 	}
 	return out
 }

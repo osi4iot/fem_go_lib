@@ -499,12 +499,17 @@ proc femgo::BeforeMeshGeneration { element_size } {
     }
 }
 
-# Groups are the groups that conditions of the tree use.
+# Groups are the groups that conditions of the tree use, and then the others of the model: OSI4IOT gives them data.
 proc femgo::Groups { } {
     set root [customlib::GetBaseRoot]
     set groups [list]
     foreach node [$root selectNodes {//condition/group}] {
         set name [$node @n]
+        if { [lsearch -exact $groups $name] < 0 } {
+            lappend groups $name
+        }
+    }
+    foreach name [GiD_Groups list] {
         if { [lsearch -exact $groups $name] < 0 } {
             lappend groups $name
         }

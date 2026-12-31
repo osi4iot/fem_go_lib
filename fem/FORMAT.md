@@ -60,8 +60,9 @@ Specification of the input and output of the `fem` package of fem_go_lib. In OSI
 | `elements` | `[[n0, n1, …]]` | yes | Connectivities, node indices from 0, in the order of §4. |
 | `materials` | `{name: Material}` | yes | §4.2. |
 | `sections` | `{name: Section}` | element-dependent | §4.3. |
-| `properties` | `[{elements, elemType?, material, section?, orientation?, offset?, releases?, plasticHinges?, plasticity?, only?, prestress?, divisions?}]` | yes | Assigns element type, material, section, (`FRAME3D`, `SHELL3D`) orientation and (frames) rigid offset (§4.6), releases of the ends (hinges and semi-rigid connections, §4.7), plastic hinges (§4.9), the plasticity of the continuum (§4.10), trusses that work one way (`only`, §5.1c), the prestress of cables, trusses and membranes (§6.1b) and internal divisions (§4.1) to elements. Later entries override earlier ones; an element left without a material is an error. When there is a single material (and a single section), `properties` may be omitted. |
-| `sets` | `{name: NodeSelector}` | no | Named node selections (§3). The generators fill them. |
+| `properties` | `[{elements, elemType?, material, section?, thickness?, orientation?, offset?, releases?, plasticHinges?, plasticity?, only?, prestress?, divisions?}]` | yes | Assigns element type, material, section, the thickness of shells, membranes and the 2D continuum when it is not that of a section (`thickness`, over the `t` of the section, if both are given; not with layers), (`FRAME3D`, `SHELL3D`) orientation and (frames) rigid offset (§4.6), releases of the ends (hinges and semi-rigid connections, §4.7), plastic hinges (§4.9), the plasticity of the continuum (§4.10), trusses that work one way (`only`, §5.1c), the prestress of cables, trusses and membranes (§6.1b) and internal divisions (§4.1) to elements. Later entries override earlier ones; an element left without a material is an error. When there is a single material (and a single section), `properties` may be omitted. |
+| `sets`, `elementSets` | `{name: NodeSelector}`, `{name: ElementSelector}` | no | Named selections of nodes and of elements (§3). The generators fill them. |
+| `groups` | `{name: {nodes?, elements?, lines?, faces?}}` | no | Parts of the mesh with a name, as the groups of GiD, which the data name (§3.1). |
 | `supports`, `springs`, `loads`, `masses`, `initial` | arrays | no | §5. |
 | `lineHinges` | `[{nodes, k?, elements?}]` | no | Line hinges of shells (§4.8). |
 | `loadCases`, `combinations` | object, array | no | Load cases and their combinations (§5.6). |
@@ -77,9 +78,9 @@ Specification of the input and output of the `fem` package of fem_go_lib. In OSI
 | Form | Selects |
 |---|---|
 | `3` | node 3 |
-| `[0, 4, 7]` | those nodes |
+| `[0, 4, 7]`, `["base", "top"]` | those nodes; those of several sets or groups |
 | `"all"` | every node |
-| `"left"` | the set `left` (from `sets` or a generator) |
+| `"left"` | the set `left` (from `sets` or a generator), or the group `left` (§3.1) |
 | `{"from": 0, "to": 10, "step": 2}` | 0, 2, …, 10 (inclusive) |
 | `{"x": 0}`, `{"x": 0, "y": 1}` | nodes whose coordinates equal those values (any subset of `x`, `y`, `z`) within `tol` |
 | `{"box": [[x0, y0], [x1, y1]]}` | nodes inside the box (inclusive, with `tol`) |
@@ -88,9 +89,31 @@ Specification of the input and output of the `fem` package of fem_go_lib. In OSI
 
 `tol` (optional in the coordinate and box forms) defaults to 1e-6 × the size of the model's bounding box.
 
-**Element selector** — the same integer, list, `"all"`, `from`/`to` forms over element indices, plus `{"nodes": NodeSelector}`: the elements all of whose nodes are selected. A name refers to an element set (`elementSets` in the model, or from a generator).
+**Element selector** — the same integer, list, `"all"`, `from`/`to` forms over element indices, plus `{"nodes": NodeSelector}`: the elements all of whose nodes are selected. A name refers to an element set (`elementSets` in the model, or from a generator) or to a group (§3.1).
 
 **Boundary selector** (2D and 3D continuum) — `{"boundary": NodeSelector}`: the element edges on the free boundary (edges of a single element) whose nodes are all selected; in the 3D continuum, the faces of a single element whose nodes (the middle ones of `TETRA10` too) are all selected. It is how edge loads, fluxes and convection are applied: `{"boundary": {"x": 0}}` is the left edge of a rectangle.
+
+### 3.1 Groups
+
+```json
+"groups": {
+  "Walls": { "elements": [0, 1, 2, 3] },
+  "Footing": { "nodes": [0, 4, 8] },
+  "Deck": { "faces": [[6, 7, 10, 9], [7, 8, 11, 10]] },
+  "Eaves": { "lines": [[6, 7], [7, 8]] }
+}
+```
+
+A group is a part of the mesh with a name, as the groups of GiD: its `nodes`, its `elements` (selectors both), and the `lines` and `faces` of the mesh in it that are not elements of the model, each the list of its nodes: a line its two ends (and its middle), a face its 3 or 4 corners (and the middles of its sides). Every datum may name it, so that what is done to a part of the structure is found, and changed, by its name. What a datum takes of the group depends on where it is named:
+
+- in a selection of elements, its `elements`;
+- in one of nodes, its `nodes`; without them, those of its elements, lines and faces;
+- in a `boundary`, the free sides and faces that are its `lines` and `faces`; without them, those with all their nodes in the group (which at an edge may be one too many: a face of the next side whose nodes are all in the group);
+- in `on` (springs §5.1b and masses §5.5, per unit length or area), its lines and its elements that are bars, or its faces and its elements that are shells, membranes or of the 2D continuum; without any, the free sides and faces on its nodes.
+
+A set (of the kind asked for) with the name of a group goes first. `all` is not a name.
+
+A model meshed from a geometry (a CAD file or a scene, package `femmodel`) also has `geometry`: its faces and solids, with their number, place and size, and the data that the mesher gave. The analyses do not read it; it is what the mesh is made again from without losing the data of the model.
 
 ## 4. Elements, materials and sections
 
@@ -425,9 +448,10 @@ In thermal and electrical problems prescribed values go in `temperatures` and `v
 ]
 ```
 
-Structural problems only. Each entry has either `nodes` or `elements`, and `k`, the stiffness of each DOF (not negative; at least one). On the sides and faces of the continuum (`boundary`), along the normal of a surface (`k.n`, `k.t`), only pushing, with a gap or a curve: §5.1d.
+Structural problems only. Each entry has one of `nodes`, `on` or `elements`, and `k`, the stiffness of each DOF (not negative; at least one). On the sides and faces of the continuum (`boundary`), along the normal of a surface (`k.n`, `k.t`), only pushing, with a gap or a curve: §5.1d.
 
 - **`nodes`: springs.** `k` in N/m (`ux`, `uy`, `uz`) and N·m/rad (`rx`, `ry`, `rz`), in global axes, on DOFs the node has, or in local axes with `angle` or `axes` as the supports (§5.1): `{"nodes": 7, "k": {"uy": 2e7}, "angle": 30}` holds node 7 along the direction at 120° from x. A node may also be in `supports` (a spring in local axes on a node held in local axes takes the same axes): a fixed DOF does not need its spring. A spring that is a node's share of a ground along a line or under a surface may say how much of it the node holds, `length` (m) or `area` (m²), the same in all the springs of that node (`k` is still N/m, the whole of the share): it changes nothing of the analysis; what is written for GiD gives then the reaction per unit length or area (`Elastic_lines`, `Elastic_surfaces`) instead of with those of the points.
+- **`on`: the ground along the lines or under the surfaces of a group** (§3.1): `{"on": "Footing", "per": "area", "k": {"uz": 5e7}}`, `k` per unit length (N/m², and N·m/rad per m for the rotations) or per unit area (N/m³), as `per` says (`length` or `area`; without it, the surfaces if the group has any, else the lines). Each node holds the share of its lines or faces by their shape functions. The frames in the group take their displacements as a foundation, continuous (see `elements`), unless the geometry is nonlinear, the spring has axes of its own or it is one way. In what is written for GiD its reactions are per unit length or area. Not in bodies of revolution.
 - **`elements`: a foundation (Winkler ground)**, only on frames and shells and only on the displacements `ux`, `uy`, `uz`: a force against the displacement, proportional to it, all along the element. On frames `k` is per unit length (N/m²), with the consistent matrix of the frame's shapes; the internal forces include it, and a frame on a foundation is divided into at least 8 sub-elements, and enough that each is a small part of the wave of its bending (2λL, λ = (k/4EI)^¼; at most 200). On shells `k` is per unit area (N/m³), a third of each element's area to each corner. `axes`: `global` (default) or `local` (frames: x along the bar; shells: z normal to the element).
 
 They are part of the stiffness, so they act in every structural analysis (static, modal, harmonic, transient). Their force on the structure is in the reactions (§7.2). A structure held only by springs is valid when they hold every motion (a beam on the ground also needs something along its axis: a spring `ux`, a foundation `ux` or a support).
@@ -444,7 +468,8 @@ In static and buckling analyses of structures a load may take `"case": "name"`, 
 
 - **`only`** in `properties`: trusses (`TRUSS2D`, `TRUSS3D`) that work only in `tension` (cables, slender braces that buckle away) or only in `compression` (struts, a contact). One that would work the other way is slack: it carries nothing and adds no stiffness (its loads, its weight, still act on its nodes); a slack one comes back when it would be stretched (shortened), with its change of temperature taken as a free strain.
 - **`unilateral`** in a support: `"+"` holds the degrees of freedom of `fix` (displacements, at 0, in global axes) only against moving the negative way: its reaction is positive (it pushes along +), and the node is free to lift off along + (a footing on the ground: `fix: ["uz"]`, `"+"`); `"-"` the opposite. A degree of freedom also held by a support that works both ways is held both ways.
-- **`unilateral`** in a spring of nodes (global axes): it pushes only, when it is pressed (`"+"`: when the node moves the negative way); not foundations.
+- **`unilateral`** in a spring of nodes or on a group (global axes): it pushes only, when it is pressed (`"+"`: when the node moves the negative way); not foundations.
+- In both, `{"uz": "+"}` instead of a sign makes only that degree of freedom one way, and the others hold both ways.
 - The **static analysis** (geometry linear or nonlinear, with load combinations each on its own: one-way parts do not superpose) finds which work by an active set: it solves with all of them working, takes out those that work the wrong way (a tension-only truss in compression, a support that pulls, a spring that pulls) and puts back those that would be passed through (a slack truss stretched, a node that goes through its support), and solves again until nothing changes; each solution is that of a structure of the parts that work, exactly, without a penalty. Where the set comes back to one it has had, it changes one part at a time, the most wrong. At most 100 solutions. With geometry nonlinear the one-way springs of nodes are not part of the set: Newton finds at each load step which push, in a single analysis, so that each step of the path has its own. **Buckling** takes the parts that work under its loads (found by the static analysis first). Other analyses take them working both ways (a warning); not with plastic hinges or plasticity.
 - If what is left working is a mechanism (a structure that lifts off all its supports, a node held only by slack cables), the error tells which parts were out.
 - Results: `unilateral` (§7.2): the solutions, the slack trusses (`elements.N` 0 in them), the supports lifted off with the gap and those that push, the springs that do not push.
@@ -561,11 +586,12 @@ In a `thermomechanical` problem ΔT = T − `Tref` comes from the thermal soluti
 "masses": [
   { "nodes": "tip", "m": 2.5, "J": [0, 0, 0.01] },
   { "elements": {"from": 9, "to": 10}, "mPerLength": 1.3 },
-  { "elements": 4, "at": 0.5, "m": 12 }
+  { "elements": 4, "at": 0.5, "m": 12 },
+  { "on": "Deck", "mPerArea": 150 }
 ]
 ```
 
-Added to the masses of the elements (from `rho`). A point mass with `at`/`atDistance` goes on an internal node of a frame bar, as a point load does; with `"internalNode": false` it is distributed with the shape functions (m·NᵀN), which adds no DOFs: to study the effect of the divisions. `J` are rotational inertias about x, y, z (only `rz` in 2D). `mPerLength` uses the same mass type as the elements (consistent or lumped).
+Added to the masses of the elements (from `rho`). A point mass with `at`/`atDistance` goes on an internal node of a frame bar, as a point load does; with `"internalNode": false` it is distributed with the shape functions (m·NᵀN), which adds no DOFs: to study the effect of the divisions. `J` are rotational inertias about x, y, z (only `rz` in 2D). `on`: a mass over a group (§3.1), `mPerArea` (kg/m²) of its surfaces or `mPerLength` (kg/m) of its lines: the bars have it along them, and of the rest each node has the share of its lines or faces. `mPerLength` uses the same mass type as the elements (consistent or lumped).
 
 ### 5.6 Load cases and combinations
 

@@ -18,7 +18,7 @@ func TestFoundations(t *testing.T) {
 	for i := range 4 { // a uniform pressure on a uniform ground: it sinks whole
 		near(t, "settlement", -r.Nodes["uz"][i], 1e4/5e6, 1e-6)
 	}
-	if s := fmt.Sprint(model["springs"]); strings.Contains(s, "elements") {
+	if s := fmt.Sprint(model["springs"]); s != "[map[k:map[ux:1e+06 uy:1e+06 uz:5e+06] on:Plate per:area]]" {
 		t.Errorf("springs %s", s)
 	}
 
@@ -30,7 +30,7 @@ func TestFoundations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := fmt.Sprint(model["springs"]); s != "[map[k:map[uz:3e+06] length:1 nodes:[0 1]]]" {
+	if s := fmt.Sprint(model["springs"]); s != "[map[k:map[uz:3e+06] on:Side per:length]]" {
 		t.Errorf("springs %s", s)
 	}
 
@@ -42,7 +42,7 @@ func TestFoundations(t *testing.T) {
 	assign(t, tree, "bar_loads", "Bar", map[string]string{"qz": "-1e3"})
 	model, r = solve(t, bar, tree)
 	near(t, "bar", -r.Nodes["uz"][1], 1e3/2e6, 1e-6)
-	if s := fmt.Sprint(model["springs"]); !strings.Contains(s, "map[elements:bars on Bar k:map[ux:1e+06 uy:1e+06 uz:2e+06]]") || !strings.Contains(s, "map[k:map[rx:1500] length:1.5 nodes:[0 1]]") {
+	if s := fmt.Sprint(model["springs"]); s != "[map[k:map[rx:1000 ux:1e+06 uy:1e+06 uz:2e+06] on:Bar per:length]]" {
 		t.Errorf("springs %s", s)
 	}
 	_, _, w, _ := Model(bar, tree)
@@ -65,7 +65,7 @@ func TestFoundationsOnlyPush(t *testing.T) {
 	assign(t, tree, "shell_loads", "Plate", map[string]string{"qz": "-1e4"})
 	model, r := solve(t, m, tree)
 	near(t, "settlement", -r.Nodes["uz"][0], 1e4/5e6, 1e-6)
-	if s := fmt.Sprint(model["springs"]); !strings.Contains(s, "k:map[uz:") || strings.Contains(s, "ux") != true || strings.Count(s, "unilateral:+") != strings.Count(s, "uz:") {
+	if s := fmt.Sprint(model["springs"]); s != "[map[k:map[ux:1e+06 uy:1e+06 uz:5e+06] on:Plate per:area unilateral:map[uz:+]]]" {
 		t.Errorf("springs %s", s)
 	}
 	// a bar: at its nodes, as a foundation works both ways
@@ -77,7 +77,7 @@ func TestFoundationsOnlyPush(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := fmt.Sprint(model["springs"]); !strings.Contains(s, "map[elements:bars on Bar k:map[ux:1e+06]]") || !strings.Contains(s, "map[k:map[uz:3e+06] length:1.5 nodes:[0 1] unilateral:+]") {
+	if s := fmt.Sprint(model["springs"]); s != "[map[k:map[ux:1e+06 uz:2e+06] on:Bar per:length unilateral:map[uz:+]]]" {
 		t.Errorf("springs %s", s)
 	}
 }

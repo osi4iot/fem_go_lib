@@ -59,7 +59,8 @@ folder `exec` (that with MUMPS if it is there and runs); else with the one in th
    the problem, the time functions only in analyses in time, the follower loads only with large displacements, the
    dimensions of a section by its shape. Changing the problem sets an analysis of it. What the tree hides is ignored
    by the calculation, even if it was given before.
-2. Make groups of what has the same data, and give them their conditions in the tree:
+2. Make groups of what has the same data (the model of femgo keeps them, with their names, and OSI4IOT shows and changes
+   the data of each: `fem/FORMAT.md` §3.1), and give them their conditions in the tree:
    - Properties: Bars (lines: frames or trusses, material, section), Shells (surfaces meshed with linear triangles,
      thickness), Membranes (the same, see below), 2D continuum (surfaces of a 2D model), Revolution solids (surfaces of the section), Solids (volumes). The materials and the sections are in the
      tree: copy one (right button) to make another. A section is a steel profile of the catalogue (Shape: profile, then
@@ -103,7 +104,7 @@ folder `exec` (that with MUMPS if it is there and runs); else with the one in th
      are always there. Fewer results make smaller files, which GiD reads sooner; the calculation is the same.
 3. Mesh: each line of bars as one element (femgo divides the frames inside: Divisions; those on the
    edges of a membrane or a shell take its mesh, and the problemtype tells GiD to mesh them); shells with linear triangles.
-4. Calculate. GiD writes `<project>.dat` (the mesh and the groups), `<project>-tree.xml` (the tree) and
+4. Calculate. GiD writes `<project>.dat` (the mesh and all the groups), `<project>-tree.xml` (the tree) and
    `<project>.femgo-path` (the program), and runs `femgo gid <folder>/<project>`, which writes `<project>.json` (the
    model of fem, which `femgo run` also takes), `<project>.post.msh` and `<project>.post.res`. How the calculation goes
    (the time steps; each load step of a nonlinear static analysis with the largest force out of balance at each iteration of Newton, over the largest
@@ -145,7 +146,7 @@ which the 3D Model panel of OSI4IOT loads.
 
 ## How it is made
 
-`femgo.tcl` only writes what GiD has (the mesh, the groups of the conditions, the tree); the package
+`femgo.tcl` only writes what GiD has (the mesh, the groups, the tree); the package
 [`gidmodel`](../gidmodel) of this module makes the model from them, so that its rules are tested with `go test`
 (`gidmodel/model_test.go` uses `femgo.spd`; `cmd/femgo/gid_test.go` runs `femgo.tcl` with GiD imitated in Tcl).
 `femgo_post.tcl` is the panel of the results: its catalog says how each result of femgo is shown, and only the

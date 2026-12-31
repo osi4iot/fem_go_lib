@@ -1,118 +1,50 @@
 package gidmodel
 
 import (
-	"maps"
 	"slices"
 	"strings"
 )
 
-// foundations are the elastic constraints along lines (per unit length) and over surfaces (per unit area: the modulus of
-// the ground). Along frames they are a foundation of fem, continuous; the others are springs at the nodes, each with the
-// stiffness of its share of the length or the area.
-func (b *builder) foundations() []any {
+// springs are the elastic constraints: on points, and along lines (per unit length) and over surfaces (per unit area: the
+// modulus of the ground), which fem spreads ({"on": group}): along frames as a foundation, continuous, and to the nodes of
+// the others by the share of each.
+func (b *builder) springs() []any {
 	var out []any
-	for _, kind := range []string{"line", "surface"} {
-		size := map[string]string{"line": "length", "surface": "area"}[kind]
-		whole := b.held(kind)
+	for _, kind := range []string{"point", "line", "surface"} {
+		prefix := map[string]string{"point": "k", "line": "line_k", "surface": "surface_k"}[kind]
 		for _, g := range b.groupsOn("springs", kind) {
-			along, atNodes := map[string]any{}, map[string]float64{}
-			turned := b.axes(g, map[string]any{})
-			pushes, _ := b.pushes(g)
+			k := map[string]any{}
+			atNodes := false // some of it is not continuous along frames
+			spring := map[string]any{"k": k}
+			turned := b.axes(g, spring)
+			pushes, way := b.pushes(g)
 			for _, d := range b.dofsOf(dofs) {
-				v := number(g, kind+"_k"+d, 0)
-				switch {
-				case v < 0:
+				v := number(g, prefix+d, 0)
+				if v < 0 {
 					fail("the stiffness k %s of %s must not be negative", d, where(g))
-				case v == 0:
-				case turned || b.large || d == pushes || strings.HasPrefix(d, "r"):
-					atNodes[d] = v
-				default:
-					along[d] = v
+				}
+				if v != 0 {
+					k[d] = v
+					atNodes = atNodes || turned || b.large || d == pushes || strings.HasPrefix(d, "r")
 				}
 			}
-			if len(along)+len(atNodes) == 0 {
+			if len(k) == 0 {
 				continue
 			}
-			frame := func(t string) bool { return strings.HasPrefix(t, "FRAME") }
-			bars, at := b.spread(g, kind, 1, frame)
-			if len(bars) > 0 && len(along) > 0 {
-				name := "bars on " + g.Attrs["n"]
-				b.elemSets[name] = bars
-				out = append(out, map[string]any{"elements": name, "k": along})
+			if k[pushes] != nil {
+				spring["unilateral"] = map[string]any{pushes: way}
 			}
-			add := func(at map[int]float64, dofs ...map[string]float64) {
-				for _, same := range sameShare(at, whole) {
-					k := map[string]any{}
-					for _, values := range dofs {
-						for d, v := range values {
-							k[d] = v * same.v
-						}
-					}
-					if len(k) > 0 {
-						s := map[string]any{"nodes": same.nodes, "k": k, size: same.whole}
-						b.axes(g, s)
-						out = append(out, b.oneWay(g, s)...)
-					}
-				}
+			if kind == "point" {
+				spring["nodes"] = b.nodes(g)
+				out = append(out, spring)
+				continue
 			}
-			continuous := map[string]float64{}
-			for d, v := range along {
-				continuous[d] = v.(float64)
-			}
-			add(at, continuous, atNodes)
-			if len(bars) > 0 && len(atNodes) > 0 {
-				_, all := b.spread(g, kind, 1, func(string) bool { return false })
-				for k, v := range at {
-					if all[k] -= v; all[k] < 1e-9*v {
-						delete(all, k) // of the other lines
-					}
-				}
-				add(all, atNodes)
+			spring["on"], spring["per"] = b.spread(g, kind), map[string]string{"line": "length", "surface": "area"}[kind]
+			frame := func(id int) bool { return strings.HasPrefix(b.elemType[id], "FRAME") }
+			if kind == "line" && atNodes && slices.ContainsFunc(b.group(g).Elements, frame) {
 				b.warn("the springs of %s are at the nodes of its bars (with geometry nonlinear, axes of their own, rotations or Only pushes they are not continuous): mesh its lines with several elements", where(g))
 			}
-		}
-	}
-	return out
-}
-
-// held is the length or the area of the elastic constraints of a kind at each node, those of all the groups (each element
-// once), which their reactions are given per.
-func (b *builder) held(kind string) map[int]float64 {
-	out, seen := map[int]float64{}, map[int]bool{}
-	for _, g := range b.groupsOn("springs", kind) {
-		for _, id := range b.group(g).Elements {
-			e := b.mesh.Elements[id]
-			shares := b.shares(e)
-			if seen[id] || shares == nil || (e.Type == "Linear") != (kind == "line") {
-				continue
-			}
-			seen[id] = true
-			for i, n := range e.Nodes {
-				if k, ok := b.nodeIndex[n]; ok {
-					out[k] += shares[i]
-				}
-			}
-		}
-	}
-	return out
-}
-
-// shareOf are nodes with the same share of a group, and of all the ground of its kind.
-type shareOf struct {
-	nodesOf
-	whole float64
-}
-
-// sameShare groups the nodes by their value and their whole.
-func sameShare(at, whole map[int]float64) []shareOf {
-	var out []shareOf
-	for _, same := range sameValue(at) {
-		of := map[int]float64{}
-		for _, n := range same.nodes {
-			of[n] = whole[n]
-		}
-		for _, group := range sameValue(of) {
-			out = append(out, shareOf{nodesOf{same.v, group.nodes}, group.v})
+			out = append(out, spring)
 		}
 	}
 	return out
@@ -133,26 +65,4 @@ func (b *builder) pushes(g *Node) (dof, way string) {
 		fail("%s only pushes along %s, which a plane model has not", where(g), v[1:])
 	}
 	return dof, v[:1]
-}
-
-// oneWay sets apart of a spring the stiffness that only pushes.
-func (b *builder) oneWay(g *Node, spring map[string]any) []any {
-	dof, way := b.pushes(g)
-	k := spring["k"].(map[string]any)
-	v, ok := k[dof]
-	if dof == "" || !ok {
-		return []any{spring}
-	}
-	one, rest := maps.Clone(spring), map[string]any{}
-	one["k"], one["unilateral"] = map[string]any{dof: v}, way
-	for d, v := range k {
-		if d != dof {
-			rest[d] = v
-		}
-	}
-	if len(rest) == 0 {
-		return []any{one}
-	}
-	spring["k"] = rest
-	return []any{spring, one}
 }

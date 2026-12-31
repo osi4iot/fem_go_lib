@@ -77,8 +77,8 @@ func isMembraneModel(m map[string]any) bool {
 }
 
 var membraneKeys = map[string]bool{"version": true, "problem": true, "elemType": true, "nodes": true, "elements": true,
-	"materials": true, "sections": true, "properties": true, "sets": true, "elementSets": true, "supports": true,
-	"loads": true, "chambers": true, "analysis": true, "scene": true, "functions": true, "output": true}
+	"materials": true, "sections": true, "properties": true, "sets": true, "elementSets": true, "groups": true, "supports": true,
+	"loads": true, "chambers": true, "analysis": true, "scene": true, "geometry": true, "functions": true, "output": true}
 
 func parseMembrane(o *object) *Model {
 	e := o.e
@@ -91,7 +91,7 @@ func parseMembrane(o *object) *Model {
 			e.add(k, "unknown key, or one that the membrane analysis does not take")
 		}
 	}
-	o.used["scene"] = true
+	o.used["scene"], o.used["geometry"] = true, true
 	o.integer("version", 1, 1, 1)
 	if p := o.str("problem"); p != "structural" {
 		o.fail("problem", "the membrane analysis is a structural problem")
@@ -139,7 +139,7 @@ func parseMembrane(o *object) *Model {
 	if len(e.list) > 0 {
 		return m
 	}
-	s := newSelector(m, readSets(o, "sets"), readSets(o, "elementSets"))
+	s := m.selectorOf(o)
 	m.sel = s
 	mm.readAnalysis(o)
 	if mm.dyn == nil {
