@@ -24,13 +24,14 @@ func meshScene(file string, o *SceneMeshing, alone bool) (map[string]any, []stri
 	if err != nil {
 		return nil, nil, err
 	}
-	m, err := fem.FromScene(glb, o.SceneOptions)
+	options := o.SceneOptions
+	options.DefaultMaterial = defaultMaterial
+	m, err := fem.FromScene(glb, options)
 	if err != nil {
 		return nil, nil, refuse("the scene could not be meshed: %v", err)
 	}
 	// a scene of blocks alone: as rigid ones there would be nothing to calculate
 	if m.Report.Elements == 0 && !o.Solids {
-		options := o.SceneOptions
 		options.Solids = true
 		solid, err := fem.FromScene(glb, options)
 		if err != nil {

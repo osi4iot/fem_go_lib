@@ -193,6 +193,17 @@ func TestSceneOfBlocks(t *testing.T) {
 	if p.Result().State != "geometry" || p.Meshing.Scene == nil || !p.Meshing.Scene.Solids {
 		t.Errorf("%s %+v", p.Result().State, p.Meshing.Scene)
 	}
+	// (its material has no name) it is complete, and with no changes its mesh is the same one
+	if len(g.Missing) > 0 || !p.Valid {
+		t.Errorf("missing %v, %+v", g.Missing, p.Problems)
+	}
+	mesh, data := saved(t, p, func(map[string]any) {})
+	again := source(t, &Source{File: file, Mesh: mesh, Data: data, Meshing: p.Meshing})
+	mesh, data = saved(t, again, func(map[string]any) {})
+	third := source(t, &Source{File: file, Mesh: mesh, Data: data, Meshing: again.Meshing})
+	if !bytes.Equal(again.Mesh, third.Mesh) || !bytes.Equal(again.Data, third.Data) {
+		t.Error("the same mesh is another one")
+	}
 	rigid := &Meshing{Scene: &SceneMeshing{SceneOptions: fem.SceneOptions{Roles: map[string]string{"Cube": "rigid"}}}}
 	if _, err := PrepareSource(t.Context(), &Source{File: file, Geometry: true, Meshing: rigid, Dir: t.TempDir(), Limits: limits}); err == nil || !strings.Contains(err.Error(), "nothing to calculate") {
 		t.Errorf("a rigid block alone: %v", err)

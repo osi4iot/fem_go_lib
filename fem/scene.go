@@ -57,6 +57,9 @@ type SceneOptions struct {
 	MeshSizes map[string]float64 `json:"meshSizes,omitempty"`
 	// Refine are zones of the scene where the shells are meshed finer.
 	Refine []SceneRefine `json:"refine,omitempty"`
+	// DefaultMaterial is the material (one of the table) of those of the scene that are not recognised by their names;
+	// "": they are told as missing.
+	DefaultMaterial string `json:"-"`
 }
 
 // SceneModel is the structure of a scene: a model (FORMAT.md §2) without supports or loads, and what was done.
@@ -1284,6 +1287,12 @@ func (b *sceneBuilder) model() *SceneModel {
 				r.Materials[name] = fmt.Sprintf("%s (%s)", k.Name, k.ID)
 				stiffest = math.Max(stiffest, k.E)
 				known[name] = &k.Material
+			} else if k, err := usualMaterial(b.opts.DefaultMaterial); err == nil {
+				materials[name] = b.opts.DefaultMaterial
+				r.Materials[name] = fmt.Sprintf("%s (%s)", k.Name, k.ID)
+				stiffest = math.Max(stiffest, k.E)
+				known[name] = &k.Material
+				b.warn("material %s: its name does not say which one it is: %s until another one is given", name, b.opts.DefaultMaterial)
 			} else {
 				materials[name] = name
 				r.Materials[name] = ""
