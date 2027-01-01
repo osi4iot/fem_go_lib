@@ -345,6 +345,9 @@ func Parse(v any) (_ *Model, err error) {
 	if o.m == nil {
 		return nil, &ValidationError{[]FieldError{{"model", "must be an object"}}}
 	}
+	if isUnmeshed(o.m) {
+		return nil, &ValidationError{[]FieldError{{"geometry", "it has no mesh yet: mesh it first"}}}
+	}
 	if isSopy(o.m) {
 		m, err := FromSopy(v)
 		if err != nil {

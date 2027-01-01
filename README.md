@@ -100,7 +100,8 @@ folder solves only those that have none. With `partials`, the points done so far
 `partial/<points>/` each time they double (`-partial-every`, a minute by default, apart at least). `{"kind": "prepare", "prepare": {"source": "plate.step",
 "meshing": {"cad": {"size": 0.02}}}}` calculates nothing: it makes the model of a file of the folder (package `femmodel`), with the
 data of the one in `modelFiles` if there is any, and leaves in `out/` its mesh, its data and its drawing; a CAD file needs the
-program `gmsh`, or that of `FEMGO_GMSH`. It tells what
+program `gmsh`, or that of `FEMGO_GMSH`, and with `"geometry": true` it is only drawn, to give it its data before it is
+meshed (`geometry.unmeshed` in the model, which is not calculated). It tells what
 happens on its standard output, one JSON object a line: `{"event": "log", "text": …}` for each line of the progress,
 `{"event": "point", "index": …, "file": …, "done": …, "total": …}` for each model of a study, `restored` and `partial`,
 then `{"event": "done", "files": […], "set": …, "warnings": […]}` or `{"event": "failed", "error": …, "model": true}`

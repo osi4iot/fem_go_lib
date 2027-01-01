@@ -339,6 +339,11 @@ type cadGroup struct {
 	own    bool // of the solids: each one is in one of these
 }
 
+// (by their kinds, as lists gives them)
+func groupOf(name string, tags [4][]int) cadGroup {
+	return cadGroup{name: name, points: tags[0], edges: tags[1], faces: tags[2], solids: tags[3]}
+}
+
 // group gives the groups of the mesh: the solids, by their name; the faces and the groups named in the file; and those of
 // people, whose references are brought up to date in c.
 func (g *probed) group(c *CADMeshing) []cadGroup {
@@ -389,10 +394,6 @@ func (g *probed) group(c *CADMeshing) []cadGroup {
 	}
 	named(g.Solids, false)
 	named(g.Faces, true)
-	// (by their kinds, as lists gives them)
-	of := func(name string, tags [4][]int) cadGroup {
-		return cadGroup{name: name, points: tags[0], edges: tags[1], faces: tags[2], solids: tags[3]}
-	}
 	for _, name := range slices.Sorted(maps.Keys(g.groups)) {
 		if taken[name] {
 			continue
@@ -404,7 +405,7 @@ func (g *probed) group(c *CADMeshing) []cadGroup {
 				tags[kind] = append(tags[kind], r.Tag)
 			}
 		}
-		given := of(free(name, taken), tags)
+		given := groupOf(free(name, taken), tags)
 		// (the parts tell the group they are in, if they have no other)
 		for kind, list := range g.lists() {
 			for i := range *list {
@@ -415,6 +416,11 @@ func (g *probed) group(c *CADMeshing) []cadGroup {
 		}
 		out = append(out, given)
 	}
+	return append(out, g.given(c)...)
+}
+
+// given are the groups that people named, whose references are brought up to date in c.
+func (g *probed) given(c *CADMeshing) (out []cadGroup) {
 	for _, name := range slices.Sorted(maps.Keys(c.Groups)) {
 		refs, now := c.Groups[name], GeometryGroup{}
 		var tags [4][]int
@@ -440,7 +446,7 @@ func (g *probed) group(c *CADMeshing) []cadGroup {
 			continue
 		}
 		c.Groups[name] = now
-		out = append(out, of(name, tags))
+		out = append(out, groupOf(name, tags))
 	}
 	return out
 }
@@ -786,7 +792,7 @@ func (m *cadMesh) straighten() int {
 // defaultMaterial is that of a geometry, which has none, until another one is given.
 const defaultMaterial = "S275"
 
-// meshCAD makes the model of a CAD file. c is changed: its references are those of this geometry.
+// meshCAD makes the model of a CAD file, or its geometry alone (o.Geometry). c is changed: its references are those of this geometry.
 func meshCAD(ctx context.Context, file string, c *CADMeshing, o *Source) (model map[string]any, warnings []string, err error) {
 	kind := cadFiles[strings.ToLower(filepath.Ext(file))]
 	dir, err := os.MkdirTemp(o.Dir, "gmsh_")
@@ -817,18 +823,24 @@ func meshCAD(ctx context.Context, file string, c *CADMeshing, o *Source) (model 
 			delete(c.Sizes, name)
 		}
 	}
-	if n := g.elements(size, shell, c.Sizes, groups); n > float64(o.Limits.MaxElements) {
+	if n := g.elements(size, shell, c.Sizes, groups); !o.Geometry && n > float64(o.Limits.MaxElements) {
 		return nil, nil, refuse("the mesh would have about %.2g elements: at most %d. Give larger sizes", n, o.Limits.MaxElements)
 	}
 	unit := units[c.Unit]
 	if kind.unit {
 		unit = stepUnit
 	}
-	if err := os.WriteFile(filepath.Join(dir, "mesh.geo"), []byte(cadGeometry(kind.name, c.Separate)+c.meshScript(size, unit, shell, groups)), 0o600); err != nil {
+	script := cadGeometry(kind.name, c.Separate)
+	if o.Geometry {
+		script += g.drawingScript(unit)
+	} else {
+		script += c.meshScript(size, unit, shell, groups)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "mesh.geo"), []byte(script), 0o600); err != nil {
 		return nil, nil, err
 	}
 	dim := "-3"
-	if shell {
+	if shell || o.Geometry {
 		dim = "-2"
 	}
 	if _, err := gmshRun(ctx, o.Gmsh, dir, o.Log, "mesh.geo", dim, "-format", "msh2", "-o", meshFile); err != nil {
@@ -843,15 +855,21 @@ func meshCAD(ctx context.Context, file string, c *CADMeshing, o *Source) (model 
 	if err != nil {
 		return nil, nil, err
 	}
+	if g.Unmeshed = o.Geometry; g.Unmeshed && !shell {
+		mesh.crust(g)
+	}
+	if n := len(mesh.tetras); n > o.Limits.MaxElements && g.Unmeshed {
+		return nil, nil, refuse("the geometry has too many details: it takes %d triangles to draw it, at most %d. Leave out the smallest ones in its program", n, o.Limits.MaxElements)
+	}
 	if n := mesh.straighten(); n > 0 {
 		g.warnings = append(g.warnings, fmt.Sprintf("%d elements do not follow the curves of the geometry, which are too tight for their size: give a smaller one there, or more elements around a circle", n))
 	}
-	model, err = g.model(mesh, shell, size, groups)
+	model, err = g.model(mesh, c, shell, size, groups)
 	return model, g.warnings, err
 }
 
 // model puts the mesh of a geometry in the format of fem, with its groups.
-func (g *probed) model(mesh *cadMesh, shell bool, size float64, groups []cadGroup) (map[string]any, error) {
+func (g *probed) model(mesh *cadMesh, c *CADMeshing, shell bool, size float64, groups []cadGroup) (map[string]any, error) {
 	g.Size = size
 	elements, elemType := mesh.tetras, "TETRA4"
 	ofFace, ofSolid := map[int][]int{}, map[int][]int{}
@@ -896,51 +914,24 @@ func (g *probed) model(mesh *cadMesh, shell bool, size float64, groups []cadGrou
 		return out
 	}
 	g.Edges, g.Points = meshed(g.Edges, mesh.edges), meshed(g.Points, mesh.points)
+	for i := range g.Solids {
+		g.Solids[i].Elements = runsOf(ofSolid[g.Solids[i].Tag])
+	}
+	for i := range g.Faces {
+		g.Faces[i].Elements = runsOf(ofFace[g.Faces[i].Tag])
+	}
 	named := map[string]any{}
 	properties := []any{}
+	g.Groups = map[string]GroupParts{}
 	for _, group := range groups {
-		out := map[string]any{}
-		var list []int
-		for _, s := range group.solids {
-			list = append(list, ofSolid[s]...)
+		entry := g.entry(&group, shell)
+		if entry == nil {
+			continue
 		}
-		var faces [][]int
-		for _, f := range group.faces {
-			list = append(list, ofFace[f]...)
-			if !shell {
-				faces = append(faces, mesh.faces[f]...)
-			}
+		if group.own && entry["elements"] != nil {
+			properties = append(properties, map[string]any{"elements": group.name, "material": defaultMaterial})
 		}
-		if len(list) > 0 {
-			slices.Sort(list)
-			out["elements"] = slices.Compact(list)
-			if group.own {
-				properties = append(properties, map[string]any{"elements": group.name, "material": defaultMaterial})
-			}
-		}
-		if len(faces) > 0 {
-			out["faces"] = faces
-		}
-		var lines [][]int
-		for _, e := range group.edges {
-			lines = append(lines, mesh.edges[e]...)
-		}
-		if len(lines) > 0 {
-			out["lines"] = lines
-		}
-		var nodes []int
-		for _, p := range group.points {
-			for _, n := range mesh.points[p] {
-				nodes = append(nodes, n...)
-			}
-		}
-		if len(nodes) > 0 {
-			slices.Sort(nodes)
-			out["nodes"] = slices.Compact(nodes)
-		}
-		if len(out) > 0 {
-			named[group.name] = out
-		}
+		named[group.name], g.Groups[group.name] = entry, group.parts(has(c.Groups, group.name))
 	}
 	made := map[string]any{"problem": "structural", "materials": map[string]any{defaultMaterial: defaultMaterial}, "properties": properties,
 		"analysis": map[string]any{"type": "static"}}

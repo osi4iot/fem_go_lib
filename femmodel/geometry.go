@@ -79,6 +79,8 @@ type GeometryRef struct {
 // Geometry is what a geometry is made of, in the key "geometry" of the mesh.
 type Geometry struct {
 	From string `json:"from"` // cad or scene
+	// Unmeshed is a geometry that is only drawn (drawing.go): it has no mesh yet
+	Unmeshed bool `json:"unmeshed,omitempty"`
 	// of a CAD file: the general size used, its box, its solids, its faces, their edges and the ends of these
 	Size   float64          `json:"size,omitempty"`
 	Box    *[2][3]float64   `json:"box,omitempty"`
@@ -86,6 +88,8 @@ type Geometry struct {
 	Faces  []GeometryEntity `json:"faces,omitempty"`
 	Edges  []GeometryEntity `json:"edges,omitempty"`
 	Points []GeometryEntity `json:"points,omitempty"`
+	// and the parts that each group of the mesh is of
+	Groups map[string]GroupParts `json:"groups,omitempty"`
 	// of a scene: its objects and what is still to be given
 	Objects []fem.SceneObject `json:"objects,omitempty"`
 	Missing []string          `json:"missing,omitempty"`
@@ -111,6 +115,8 @@ type GeometryEntity struct {
 	Solids []int `json:"solids,omitempty"`
 	// Mesh are the triangles of a face, the lines of an edge or the node of a point: the nodes of each, the corners first
 	Mesh [][]int `json:"mesh,omitempty"`
+	// Elements are those of a solid, or of a face meshed as shells, as runs: a first one and how many follow, from it
+	Elements []int `json:"elements,omitempty"`
 }
 
 const (

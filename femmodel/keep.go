@@ -179,8 +179,8 @@ func keepData(model, oldMesh, old, made map[string]any) *Kept {
 	return kept
 }
 
-func has(m map[string]any, key string) bool { _, ok := m[key]; return ok }
-func isList(v any) bool                     { _, ok := v.([]any); return ok }
+func has[V any](m map[string]V, key string) bool { _, ok := m[key]; return ok }
+func isList(v any) bool                          { _, ok := v.([]any); return ok }
 
 func clone(v any) any {
 	switch v := v.(type) {

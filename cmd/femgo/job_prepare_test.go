@@ -87,4 +87,19 @@ func TestJobPrepareCAD(t *testing.T) {
 	if r := preparedIn(t, dir); r.State != "ready" || r.Origin != "cad" || r.Meshing.CAD.Size != 0.02 {
 		t.Errorf("%+v", r)
 	}
+	// only its geometry, which is not calculated, and then its mesh with the data it had
+	drawn := jobFolder(t, `{"kind": "prepare", "prepare": {"source": "plate.xao", "geometry": true}}`, false)
+	copyFile(t, "../../femmodel/testdata/plate.xao", filepath.Join(drawn, "plate.xao"))
+	r := preparedIn(t, drawn)
+	if r.State != "geometry" || !r.Summary.Unmeshed || r.MeshHash == "" {
+		t.Fatalf("%+v", r)
+	}
+	meshed := jobFolder(t, `{"kind": "prepare", "prepare": {"source": "plate.xao", "meshing": {"cad": {"size": 0.02}}}, "modelFiles": {"mesh": "mesh.json.gz", "data": "data.json.gz"}}`, false)
+	copyFile(t, "../../femmodel/testdata/plate.xao", filepath.Join(meshed, "plate.xao"))
+	for _, name := range []string{"mesh.json.gz", "data.json.gz"} {
+		copyFile(t, filepath.Join(drawn, "out", name), filepath.Join(meshed, name))
+	}
+	if r := preparedIn(t, meshed); r.State != "ready" || r.Summary.Unmeshed || r.Summary.Kept == nil || r.Summary.Kept.Missing != nil {
+		t.Errorf("%+v", r)
+	}
 }

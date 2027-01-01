@@ -59,6 +59,8 @@ type Problem struct {
 type Summary struct {
 	*fem.ModelSummary
 	Origin string `json:"origin"`
+	// Unmeshed: it is a geometry without a mesh yet, which cannot be calculated
+	Unmeshed bool `json:"unmeshed,omitempty"`
 	// of a model meshed again or of a corrected file: what came of its data
 	Kept *Kept `json:"kept,omitempty"`
 	// the values that a calculation may change
@@ -75,6 +77,8 @@ type Prepared struct {
 	Summary  Summary
 	Problems []Problem
 	Valid    bool
+	// MeshChanged: PrepareData gave the mesh other groups
+	MeshChanged bool
 }
 
 // Hash names a content.
@@ -334,11 +338,20 @@ func Prepare(model map[string]any, origin string, warnings []string, limits Limi
 	for _, w := range append(slices.Clone(warnings), said...) {
 		p.Problems = append(p.Problems, Problem{"warning", "", w})
 	}
-	p.Problems = append(p.Problems, doubts(model, summary)...)
+	unmeshed := object(model["geometry"])["unmeshed"] == true
+	if unmeshed {
+		// (there are no mesh to tell of, and no data missing yet)
+		if g := geometryIn(model); g != nil {
+			g.asGeometry(view, summary, model["elemType"] == "SHELL3D")
+		}
+		p.Problems = append(p.Problems, slices.DeleteFunc(doubts(model, summary), func(d Problem) bool { return d.Path == "loads" })...)
+	} else {
+		p.Problems = append(p.Problems, doubts(model, summary)...)
+	}
 	if summary.Quality != nil && summary.Quality.Poor > 0 {
 		p.Problems = append(p.Problems, Problem{"warning", "elements", fmt.Sprintf("%d elements have a poor shape (the worst, %.2g of 1): see them by quality", summary.Quality.Poor, summary.Quality.Min)})
 	}
-	p.Summary = Summary{ModelSummary: summary, Origin: origin, Parameters: parameters}
+	p.Summary = Summary{ModelSummary: summary, Origin: origin, Parameters: parameters, Unmeshed: unmeshed}
 	p.View, err = json.Marshal(view)
 	return p, err
 }

@@ -31,6 +31,8 @@ type Source struct {
 	Data string
 	// KeepFile takes the data of the file, if it has them (GiD, JSON), and not those of the earlier model.
 	KeepFile bool
+	// Geometry leaves a CAD file without a mesh: it is drawn, and its data can be given.
+	Geometry bool
 	Gmsh     string    // the program; "" none
 	Dir      string    // for the temporary files; "" that of the system
 	Log      io.Writer // may be nil
@@ -96,6 +98,55 @@ func PrepareSource(ctx context.Context, s *Source) (*Prepared, error) {
 	return p, nil
 }
 
+// PrepareData prepares the data that somebody changed over the mesh of an earlier model (their files, as JoinFiles reads
+// them), and gives that mesh, if it comes from a CAD file, the groups that meshing names now: it is not made again.
+func PrepareData(mesh, data string, meshing *Meshing, origin string, maxBytes int64, limits Limits) (*Prepared, error) {
+	text, err := JoinFiles(mesh, data, maxBytes)
+	if err != nil {
+		return nil, err
+	}
+	var model map[string]any
+	if err := json.Unmarshal(text, &model); err != nil {
+		return nil, refuse("the data are not those of a FEM model: %v", err)
+	}
+	var warnings []string
+	changed := false
+	if meshing != nil && meshing.CAD != nil {
+		if g := geometryIn(model); g != nil && g.From == CAD {
+			if warnings, changed, err = regroup(model, g, meshing.CAD); err != nil {
+				return nil, err
+			}
+			if changed {
+				if model, err = plain(model); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+	p, err := Prepare(model, origin, warnings, limits)
+	if err != nil {
+		return nil, err
+	}
+	if meshing != nil && meshing.CAD != nil {
+		p.Meshing = meshing
+	}
+	p.MeshChanged = changed
+	return p, nil
+}
+
+// geometryIn is the geometry that a model comes from, nil if there is none.
+func geometryIn(model map[string]any) *Geometry {
+	if object(model["geometry"]) == nil {
+		return nil
+	}
+	g := &Geometry{}
+	text, err := json.Marshal(model["geometry"])
+	if err != nil || json.Unmarshal(text, g) != nil {
+		return nil
+	}
+	return g
+}
+
 func (l Limits) file(name string) error {
 	info, err := os.Stat(name)
 	if err == nil && info.Size() > l.MaxBytes {
@@ -154,7 +205,7 @@ func meshScene(file string, opts *fem.SceneOptions) (map[string]any, []string, e
 
 // Result is what is told of a model that was prepared: the state of a version in OSI4IOT.
 type Result struct {
-	State    string    `json:"state"` // ready, invalid (it is seen, but cannot be calculated) or failed
+	State    string    `json:"state"` // ready, invalid (it is seen, but cannot be calculated), geometry (it has no mesh yet) or failed
 	Origin   string    `json:"origin,omitempty"`
 	MeshHash string    `json:"meshHash,omitempty"`
 	Summary  *Summary  `json:"summary,omitempty"`
@@ -168,7 +219,10 @@ type Result struct {
 // Result tells of p.
 func (p *Prepared) Result() *Result {
 	state := "ready"
-	if !p.Valid {
+	switch {
+	case p.Summary.Unmeshed:
+		state = "geometry"
+	case !p.Valid:
 		state = "invalid"
 	}
 	return &Result{State: state, Origin: p.Origin, MeshHash: Hash(p.Mesh), Summary: &p.Summary, Problems: p.Problems, Meshing: p.Meshing}

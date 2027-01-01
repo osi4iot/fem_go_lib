@@ -17,13 +17,15 @@ import (
 
 // A job prepare makes a FEM model of OSI4IOT (package femmodel) of the file it comes from: a CAD file, meshed with Gmsh (the
 // tool gmsh, or that of FEMGO_GMSH, must be there), a scene, or a model too large for the service pipelines. With modelFiles
-// it keeps the data of that earlier model; without a file, it checks and draws that model.
+// it keeps the data of that earlier model; without a file, it checks and draws that model, with the groups of its geometry
+// that meshing names. With geometry, a CAD file is only drawn, to give it its data before it is meshed.
 
 type jobPrepare struct {
 	Source   string          `json:"source,omitempty"` // the file, in the folder of the job
 	Meshing  json.RawMessage `json:"meshing,omitempty"`
 	KeepFile bool            `json:"keepFile,omitempty"`
-	Origin   string          `json:"origin,omitempty"` // of a model without a file
+	Geometry bool            `json:"geometry,omitempty"` // a CAD file is not meshed yet
+	Origin   string          `json:"origin,omitempty"`   // of a model without a file
 }
 
 // what a model takes while it is prepared: see fem_model.go of pipelines, in OSI4IOT
@@ -79,27 +81,19 @@ func prepared(ctx context.Context, dir string, spec *jobPrepare, mesh, data stri
 			err = &femmodel.SourceError{Message: fmt.Sprintf("the model could not be read: %v", x)}
 		}
 	}()
-	if spec.Source == "" {
-		text, err := femmodel.JoinFiles(mesh, data, maxJobInput)
-		if err != nil {
-			return nil, err
-		}
-		var model map[string]any
-		if err := json.Unmarshal(text, &model); err != nil {
-			return nil, &femmodel.SourceError{Message: "the data are not those of a FEM model: " + err.Error()}
-		}
-		return femmodel.Prepare(model, spec.Origin, nil, limits)
-	}
 	meshing, err := femmodel.ReadMeshing(spec.Meshing)
 	if err != nil {
 		return nil, err
+	}
+	if spec.Source == "" {
+		return femmodel.PrepareData(mesh, data, meshing, spec.Origin, maxJobInput, limits)
 	}
 	gmsh := os.Getenv("FEMGO_GMSH")
 	if gmsh == "" {
 		gmsh, _ = exec.LookPath("gmsh")
 	}
 	return femmodel.PrepareSource(ctx, &femmodel.Source{File: filepath.Join(dir, spec.Source), Meshing: meshing, Mesh: mesh, Data: data,
-		KeepFile: spec.KeepFile, Gmsh: gmsh, Dir: dir, Log: log, Limits: limits})
+		KeepFile: spec.KeepFile, Geometry: spec.Geometry, Gmsh: gmsh, Dir: dir, Log: log, Limits: limits})
 }
 
 func writeGzip(file string, content []byte) error {

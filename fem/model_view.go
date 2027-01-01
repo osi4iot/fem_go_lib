@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 )
@@ -147,9 +148,15 @@ func ViewModel(v any, opt Options) (view *ModelView, sum *ModelSummary, problems
 	}
 	quality := make([]float64, len(mesh.elems))
 	faces := facesOfGeometry(o)
+	// (of a geometry without a mesh, its data are checked and drawn all the same)
+	unmeshed := isUnmeshed(o)
 	view, sum = mesh.view(o, quality, faces), mesh.summary(o, quality)
 	view.Geometry = geometryAlone(o)
 	mesh.viewSelections(o, view, sum)
+	if unmeshed {
+		o = maps.Clone(o)
+		delete(o, "geometry")
+	}
 	m, err := Parse(o)
 	if err != nil {
 		if invalid, ok := errors.AsType[*ValidationError](err); ok {
@@ -162,7 +169,9 @@ func ViewModel(v any, opt Options) (view *ModelView, sum *ModelSummary, problems
 	if m.mem == nil {
 		sum.Equations = m.equations()
 	}
-	if len(m.elems) > maxEstimatedElements {
+	if unmeshed {
+		// (it is that of the mesh that there will be)
+	} else if len(m.elems) > maxEstimatedElements {
 		sum.NoEstimate = "a model this large is estimated when it is calculated"
 	} else if sum.Estimate, err = EstimateModel(m, opt); err != nil {
 		sum.NoEstimate = err.Error()
@@ -172,6 +181,12 @@ func ViewModel(v any, opt Options) (view *ModelView, sum *ModelSummary, problems
 		warnings = append(warnings, "the loads and supports could not be drawn: "+err.Error())
 	}
 	return view, sum, []FieldError{}, warnings, nil
+}
+
+// isUnmeshed tells of a geometry that has no mesh yet: its elements are only to draw it (package femmodel).
+func isUnmeshed(o map[string]any) bool {
+	geometry, _ := o["geometry"].(map[string]any)
+	return geometry["unmeshed"] == true
 }
 
 // equations counts the unknowns of the nodes: the directions in which they move, or their temperatures, that are not held.
@@ -373,13 +388,13 @@ func geometryAlone(o map[string]any) map[string]any {
 		if key == "made" {
 			continue
 		}
-		if key == "faces" || key == "edges" || key == "points" {
+		if key == "solids" || key == "faces" || key == "edges" || key == "points" {
 			alone := make([]any, 0, len(list))
 			for _, f := range list {
 				f, _ := f.(map[string]any)
 				face := map[string]any{}
 				for key, v := range f {
-					if key != "mesh" {
+					if key != "mesh" && key != "elements" {
 						face[key] = v
 					}
 				}
@@ -413,7 +428,11 @@ func (m *Model) view(o map[string]any, quality []float64, faces map[[4]int]uint3
 		}
 	}
 	seen := map[[2]uint32]bool{}
+	unmeshed := isUnmeshed(o)
 	m.facesDrawn(func(elem int, outline []int) {
+		if unmeshed && len(outline) == 3 && faces[cornersKey(outline)] == 0 {
+			return // the inner side of what it is drawn with
+		}
 		p := make([]uint32, len(outline))
 		for i, n := range outline {
 			p[i] = at(n)

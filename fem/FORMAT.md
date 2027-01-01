@@ -114,7 +114,7 @@ A group is a part of the mesh with a name, as the groups of GiD: its `nodes`, it
 
 A set (of the kind asked for) with the name of a group goes first. `all` is not a name.
 
-A model meshed from a geometry (a CAD file or a scene, package `femmodel`) also has `geometry`: its solids, faces, edges and points, with their number, place and size, and the data that the mesher gave. The analyses do not read it; it is what the mesh is made again from without losing the data of the model.
+A model meshed from a geometry (a CAD file or a scene, package `femmodel`) also has `geometry`: its solids, faces, edges and points, with their number, place and size, and the data that the mesher gave. The analyses do not read it; it is what the mesh is made again from without losing the data of the model. `geometry.groups` tells of which parts each group is, and with `geometry.unmeshed` the model only has the drawing of its geometry: it is not calculated until it is meshed.
 
 ### 3.2 Parameters
 
