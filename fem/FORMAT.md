@@ -54,6 +54,7 @@ Specification of the input and output of the `fem` package of fem_go_lib. In OSI
 | `version` | int | no (1) | Format version. |
 | `problem` | string | yes | `structural`, `thermal`, `electrical`, `thermomechanical`. |
 | `elemType` | string | yes | Element type of the mesh. `properties` may give another one to some elements, of the same family (§4.5). |
+| `elemTypes` | `{type: [first, count, …]}` | no | Of a mesh with several types: the elements of each one, as runs (a first one and how many follow, from it). Those in none are of `elemType`. `properties[].elemType` goes over it (§4.5). |
 | `mesh` | `{beam \| frame \| rect \| brick \| box \| truss: {…}}` | no | Instead of `elemType`, `nodes` and `elements`: the mesh of a generator, with its options (§9), as `{"beam": {"L": 4, "n": 2}}`. Its sets can be used in the model; those of `sets` are added to them. |
 | `planeType` | string | 2D continuum | `planeStress` (default), `planeStrain` or `axisymmetric` (a body of revolution, any problem, §4.1c). |
 | `nodes` | `[[x, y]]` or `[[x, y, z]]` | yes | Coordinates. All nodes have the same dimension: 3 for `TRUSS3D`/`FRAME3D`/`SHELL3D`, 2 for the others (a 2D element with `z` is an error). |
@@ -305,7 +306,7 @@ Isotropic, orthotropic or layered (§4.4b), constant thickness per element, refe
 
 ### 4.5 Meshes with several element types
 
-`properties[].elemType` overrides the model's `elemType`. Types can be mixed only within a family, at shared nodes:
+`elemTypes`, of the mesh, and `properties[].elemType`, of the data, override the model's `elemType`. Types can be mixed only within a family, at shared nodes:
 
 | Family | Types |
 |---|---|

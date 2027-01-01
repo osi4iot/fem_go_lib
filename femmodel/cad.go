@@ -124,16 +124,29 @@ const stepUnit = 0.001
 // cadGeometry is the script that reads the geometry.
 func cadGeometry(file string, separate bool) string {
 	s := "SetFactory(\"OpenCASCADE\");\nGeometry.OCCTargetUnit = \"MM\";\nGeneral.ProgressMeterStep = 100;\n"
-	if filepath.Ext(file) == ".xao" {
-		s += fmt.Sprintf("Merge %q;\n", file)
-	} else {
-		s += fmt.Sprintf("read() = ShapeFromFile(%q);\n", file)
-	}
+	// (ShapeFromFile would take the solids, and leave out the surfaces and the lines beside them)
+	s += fmt.Sprintf("Merge %q;\n", file)
 	if !separate {
-		s += "Coherence;\n"
+		s += joinScript
 	}
 	return s
 }
+
+// joinScript gives the solids, the surfaces beside them and the lines beside these the same points where they touch.
+// (Coherence would do it only among the solids)
+const joinScript = `v() = Volume{:};
+s() = Surface{:};
+l() = Curve{:};
+If (#s() > 0)
+  l() -= Abs(Boundary{ Surface{s()}; });
+EndIf
+If (#v() > 0)
+  s() -= Abs(Boundary{ Volume{v()}; });
+EndIf
+If (#v() + #s() + #l() > 1)
+  BooleanFragments{ Volume{v()}; Surface{s()}; Curve{l()}; Delete; }{ }
+EndIf
+`
 
 const probeScript = `v() = Volume{:};
 s() = Surface{:};
@@ -153,6 +166,8 @@ l() = Curve{:};
 For i In {0:#l()-1}
   c() = CenterOfMass Curve{l(i)}; m = Mass Curve{l(i)};
   Printf("geometry edge %.0f %.17g %.17g %.17g %.17g", l(i), m, c(0), c(1), c(2));
+  b() = BoundingBox Curve{l(i)};
+  Printf("geometry box %.17g %.17g %.17g %.17g %.17g %.17g", b(0), b(1), b(2), b(3), b(4), b(5));
 EndFor
 p() = Point{:};
 For i In {0:#p()-1}
@@ -187,12 +202,11 @@ type xaoEntity struct {
 type probed struct {
 	Geometry
 	groups   map[string]GeometryGroup // those of the file
-	volume   float64
 	area     float64
 	warnings []string
 }
 
-func (g *probed) diagonal() float64 {
+func (g *Geometry) diagonal() float64 {
 	var d float64
 	for k := range 3 {
 		d += (g.Box[1][k] - g.Box[0][k]) * (g.Box[1][k] - g.Box[0][k])
@@ -239,7 +253,6 @@ func probeCAD(ctx context.Context, program, dir, file string, c *CADMeshing, log
 			switch m[1] {
 			case "solid":
 				e.Measure = v[1] * unit * unit * unit
-				g.volume += e.Measure
 				g.Solids = append(g.Solids, e)
 			case "face":
 				e.Measure = v[1] * unit * unit
@@ -253,8 +266,8 @@ func probeCAD(ctx context.Context, program, dir, file string, c *CADMeshing, log
 			}
 		}
 	}
-	if len(g.Faces) == 0 {
-		return nil, refuse("the file has no surfaces or solids")
+	if len(g.Faces)+len(g.Edges) == 0 {
+		return nil, refuse("the file has no solids, surfaces or lines")
 	}
 	diagonal := g.diagonal()
 	if !(diagonal > 0) || math.IsInf(diagonal, 0) {
@@ -451,51 +464,75 @@ func (g *probed) given(c *CADMeshing) (out []cadGroup) {
 	return out
 }
 
+func (g *Geometry) measure(list []GeometryEntity, tags []int) (sum float64) {
+	for _, e := range list {
+		if slices.Contains(tags, e.Tag) {
+			sum += e.Measure
+		}
+	}
+	return sum
+}
+
+// around is the area of the surfaces of some solids.
+func (g *Geometry) around(solids []int) (sum float64) {
+	for _, f := range g.Faces {
+		if slices.ContainsFunc(f.Solids, func(s int) bool { return slices.Contains(solids, s) }) {
+			sum += f.Measure
+		}
+	}
+	return sum
+}
+
 // size is the general size of the elements: that given, or one that suits the thickness of the parts without too many.
-func (g *probed) size(c *CADMeshing, shell bool) float64 {
+func (g *probed) size(c *CADMeshing, p *Parts) float64 {
 	if c.Size > 0 {
 		return c.Size
 	}
 	h := g.diagonal() / 20
-	if shell {
-		h = max(h, math.Sqrt(2.3*g.area/automaticElements))
-	} else {
-		h = max(min(h, 2*g.volume/g.area), math.Cbrt(tetrasPerCube*g.volume/automaticElements))
+	volume, area := g.measure(g.Solids, p.Solids), g.measure(g.Faces, p.Faces)
+	if volume > 0 {
+		h = min(h, 2*volume/g.around(p.Solids))
 	}
+	h = max(h, math.Cbrt(tetrasPerCube*volume/automaticElements), math.Sqrt(c.shells(p)*area/automaticElements))
 	digits := math.Pow(10, 2-math.Ceil(math.Log10(h)))
 	return math.Round(h*digits) / digits
 }
 
-// elements estimates how many the mesh will have.
-func (g *probed) elements(size float64, shell bool, sizes map[string]LocalSize, groups []cadGroup) float64 {
-	of := func(volume, area, size float64) float64 {
-		if shell {
-			return 2.3 * area / (size * size)
-		}
-		return tetrasPerCube * volume / (size * size * size)
+// quadratic: the solids have elements with nodes at the middle of their sides.
+func (c *CADMeshing) quadratic(p *Parts) bool { return len(p.Solids) > 0 && c.Element != "TETRA4" }
+
+// shells is how many shells there are in a square of the size of the elements: four in each triangle of a quadratic mesh.
+func (c *CADMeshing) shells(p *Parts) float64 {
+	if c.quadratic(p) {
+		return 4 * 2.3
 	}
-	n := of(g.volume, g.area, size)
-	measure := func(list []GeometryEntity, tags []int) (sum float64) {
-		for _, e := range list {
-			if slices.Contains(tags, e.Tag) {
-				sum += e.Measure
-			}
-		}
-		return sum
+	return 2.3
+}
+
+// count estimates how many elements the mesh will have.
+func (g *probed) count(size float64, c *CADMeshing, p *Parts, groups []cadGroup) float64 {
+	volume, area := g.measure(g.Solids, p.Solids), g.measure(g.Faces, p.Faces)
+	of := func(volume, area, size float64) float64 {
+		return c.shells(p)*area/(size*size) + tetrasPerCube*volume/(size*size*size)
+	}
+	n := of(volume, area, size) + 2*g.measure(g.Edges, p.Edges)/size
+	deep := 0.0
+	if volume > 0 {
+		deep = 2 * volume / g.around(p.Solids)
 	}
 	for _, group := range groups {
-		s, ok := sizes[group.name]
+		s, ok := c.Sizes[group.name]
 		if !ok || s.Size >= size {
 			continue
 		}
 		// (around an edge and a point, those of a cylinder and a ball as far as they are of about that size)
 		if around := s.distance() / 4; len(group.edges)+len(group.points) > 0 {
-			length, points := measure(g.Edges, group.edges), float64(len(group.points))
-			n += of(min(g.volume, math.Pi*around*around*length+4*around*around*around*points), min(g.area, 2*around*length+4*around*around*points), s.Size)
+			length, points := g.measure(g.Edges, group.edges), float64(len(group.points))
+			n += of(min(volume, math.Pi*around*around*length+4*around*around*around*points), min(area, 2*around*length+4*around*around*points), s.Size)
 		}
-		area := measure(g.Faces, group.faces)
+		surface := g.measure(g.Faces, group.faces)
 		// (a layer of a few elements of its size beside a surface; more, as they grow over the distance)
-		n += of(measure(g.Solids, group.solids)+area*min(s.distance()/4, 2*g.volume/g.area), area, s.Size)
+		n += of(min(volume, g.measure(g.Solids, group.solids)+surface*min(s.distance()/4, deep)), min(area, surface), s.Size)
 	}
 	return n
 }
@@ -512,11 +549,20 @@ func numbers(list []int) string {
 }
 
 // meshScript meshes the geometry. unit is that of the coordinates of the file, in m.
-func (c *CADMeshing) meshScript(size, unit float64, shell bool, groups []cadGroup) string {
+func (c *CADMeshing) meshScript(size, unit float64, p *Parts, solids []GeometryEntity, groups []cadGroup) string {
 	var s strings.Builder
+	var out []int
+	for _, e := range solids {
+		if !slices.Contains(p.Solids, e.Tag) {
+			out = append(out, e.Tag)
+		}
+	}
+	if len(out) > 0 { // (its surfaces stay)
+		fmt.Fprintf(&s, "Delete { Volume{%s}; }\n", numbers(out))
+	}
 	fmt.Fprintf(&s, "Delete Physicals;\nMesh.MeshSizeMax = %.17g;\nMesh.MeshSizeFromPoints = 0;\nMesh.MeshSizeFromCurvature = %d;\n", size/unit, c.Curvature)
 	fmt.Fprintf(&s, "Mesh.SaveAll = 1;\nMesh.MshFileVersion = 2.2;\nMesh.Binary = 0;\nGeneral.NumThreads = %d;\n", min(8, runtime.GOMAXPROCS(0)))
-	if !shell && c.Element != "TETRA4" {
+	if c.quadratic(p) {
 		s.WriteString("Mesh.ElementOrder = 2;\nMesh.HighOrderOptimize = 1;\n")
 	}
 	n := 0
@@ -526,9 +572,10 @@ func (c *CADMeshing) meshScript(size, unit float64, shell bool, groups []cadGrou
 		if !ok || local.Size >= size {
 			continue
 		}
-		if len(g.solids) > 0 {
+		in := slices.DeleteFunc(slices.Clone(g.solids), func(tag int) bool { return slices.Contains(out, tag) })
+		if len(in) > 0 {
 			n++
-			fmt.Fprintf(&s, "Field[%d] = Constant;\nField[%d].VIn = %.17g;\nField[%d].VOut = 1e22;\nField[%d].VolumesList = {%s};\nField[%d].IncludeBoundary = 1;\n", n, n, local.Size/unit, n, n, numbers(g.solids), n)
+			fmt.Fprintf(&s, "Field[%d] = Constant;\nField[%d].VIn = %.17g;\nField[%d].VOut = 1e22;\nField[%d].VolumesList = {%s};\nField[%d].IncludeBoundary = 1;\n", n, n, local.Size/unit, n, n, numbers(in), n)
 			fields = append(fields, n)
 		}
 		for _, from := range []struct {
@@ -562,7 +609,7 @@ type cadMesh struct {
 	points map[int][][]int
 }
 
-// readMsh reads a mesh of Gmsh (MSH 2.2, text), without the nodes that no solid or face has.
+// readMsh reads a mesh of Gmsh (MSH 2.2, text), without the nodes that no solid, face or edge has.
 func readMsh(r io.Reader, unit float64) (*cadMesh, error) {
 	in := bufio.NewReaderSize(io.LimitReader(r, maxGmshOutput), 1<<20)
 	bad := func(what string) error { return fmt.Errorf("the mesh of Gmsh cannot be read: %s", what) }
@@ -673,7 +720,7 @@ func readMsh(r io.Reader, unit float64) (*cadMesh, error) {
 		}
 	}
 	for _, e := range elements {
-		if e.dim < 2 {
+		if e.dim == 0 {
 			continue
 		}
 		for i, tag := range e.nodes {
@@ -683,26 +730,22 @@ func readMsh(r io.Reader, unit float64) (*cadMesh, error) {
 			}
 			e.nodes[i] = k
 		}
-		if e.dim == 2 {
+		switch e.dim {
+		case 1:
+			m.edges[e.of] = append(m.edges[e.of], e.nodes)
+		case 2:
 			m.faces[e.of] = append(m.faces[e.of], e.nodes)
-		} else {
+		default:
 			m.tetras, m.solids = append(m.tetras, e.nodes), append(m.solids, e.of)
 		}
 	}
-	// (the edges and points of no solid nor face are not of the model)
+	// (the points of no line are not of the model)
 	for _, e := range elements {
-		if e.dim > 1 {
+		if e.dim > 0 {
 			continue
 		}
-		there := true
-		for i, tag := range e.nodes {
-			k, ok := index[tag]
-			e.nodes[i], there = k, there && ok
-		}
-		if there && e.dim == 1 {
-			m.edges[e.of] = append(m.edges[e.of], e.nodes)
-		} else if there {
-			m.points[e.of] = append(m.points[e.of], e.nodes)
+		if k, ok := index[e.nodes[0]]; ok {
+			m.points[e.of] = append(m.points[e.of], []int{k})
 		}
 	}
 	return m, nil
@@ -811,19 +854,25 @@ func meshCAD(ctx context.Context, file string, c *CADMeshing, o *Source) (model 
 	if err != nil {
 		return nil, nil, err
 	}
-	shell := c.Element == "SHELL3D" || len(g.Solids) == 0
-	if shell && c.Element != "SHELL3D" && c.Element != "" {
-		g.warnings = append(g.warnings, "the file has no solids: its surfaces are meshed as shells")
-	}
 	groups := g.group(c)
-	size := g.size(c, shell)
+	g.Groups = partsOfGroups(groups, c)
+	g.Made = g.made(c, groups)
+	data, err := o.dataFor(g)
+	if err != nil {
+		return nil, nil, err
+	}
+	parts := g.assign(g.Groups, data["properties"], c.Element == "SHELL3D")
+	if parts.none() && !o.Geometry {
+		return nil, nil, refuse(noProperties)
+	}
+	size := g.size(c, parts)
 	for name := range c.Sizes {
 		if !slices.ContainsFunc(groups, func(x cadGroup) bool { return x.name == name }) {
 			g.warnings = append(g.warnings, fmt.Sprintf("there is no group %s to mesh with a size of its own", name))
 			delete(c.Sizes, name)
 		}
 	}
-	if n := g.elements(size, shell, c.Sizes, groups); !o.Geometry && n > float64(o.Limits.MaxElements) {
+	if n := g.count(size, c, parts, groups); !o.Geometry && n > float64(o.Limits.MaxElements) {
 		return nil, nil, refuse("the mesh would have about %.2g elements: at most %d. Give larger sizes", n, o.Limits.MaxElements)
 	}
 	unit := units[c.Unit]
@@ -834,13 +883,13 @@ func meshCAD(ctx context.Context, file string, c *CADMeshing, o *Source) (model 
 	if o.Geometry {
 		script += g.drawingScript(unit)
 	} else {
-		script += c.meshScript(size, unit, shell, groups)
+		script += c.meshScript(size, unit, parts, g.Solids, groups)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "mesh.geo"), []byte(script), 0o600); err != nil {
 		return nil, nil, err
 	}
 	dim := "-3"
-	if shell || o.Geometry {
+	if len(parts.Solids) == 0 || o.Geometry {
 		dim = "-2"
 	}
 	if _, err := gmshRun(ctx, o.Gmsh, dir, o.Log, "mesh.geo", dim, "-format", "msh2", "-o", meshFile); err != nil {
@@ -855,8 +904,8 @@ func meshCAD(ctx context.Context, file string, c *CADMeshing, o *Source) (model 
 	if err != nil {
 		return nil, nil, err
 	}
-	if g.Unmeshed = o.Geometry; g.Unmeshed && !shell {
-		mesh.crust(g)
+	if g.Unmeshed = o.Geometry; g.Unmeshed {
+		mesh.crust(&g.Geometry, parts.Solids)
 	}
 	if n := len(mesh.tetras); n > o.Limits.MaxElements && g.Unmeshed {
 		return nil, nil, refuse("the geometry has too many details: it takes %d triangles to draw it, at most %d. Leave out the smallest ones in its program", n, o.Limits.MaxElements)
@@ -864,43 +913,37 @@ func meshCAD(ctx context.Context, file string, c *CADMeshing, o *Source) (model 
 	if n := mesh.straighten(); n > 0 {
 		g.warnings = append(g.warnings, fmt.Sprintf("%d elements do not follow the curves of the geometry, which are too tight for their size: give a smaller one there, or more elements around a circle", n))
 	}
-	model, err = g.model(mesh, c, shell, size, groups)
+	model, err = g.model(mesh, parts, size, groups)
 	return model, g.warnings, err
 }
 
-// model puts the mesh of a geometry in the format of fem, with its groups.
-func (g *probed) model(mesh *cadMesh, c *CADMeshing, shell bool, size float64, groups []cadGroup) (map[string]any, error) {
-	g.Size = size
-	elements, elemType := mesh.tetras, "TETRA4"
-	ofFace, ofSolid := map[int][]int{}, map[int][]int{}
-	if shell {
-		elements, elemType = nil, "SHELL3D"
-		for _, f := range g.Faces {
-			for _, t := range mesh.faces[f.Tag] {
-				ofFace[f.Tag] = append(ofFace[f.Tag], len(elements))
-				elements = append(elements, t)
+// made are the data of a new geometry: a material, and its solids with it or, if it has none, its surfaces as shells. The
+// lines of one that has nothing else are bars, whose section is still to be given.
+func (g *probed) made(c *CADMeshing, groups []cadGroup) map[string]any {
+	made := map[string]any{"problem": "structural", "materials": map[string]any{defaultMaterial: defaultMaterial}, "analysis": map[string]any{"type": "static"}}
+	all := map[string]any{"elements": "all", "material": defaultMaterial}
+	switch {
+	case len(g.Faces) == 0:
+		made["sections"], all["section"] = map[string]any{"bar": map[string]any{}}, "bar"
+	case c.Element == "SHELL3D" || len(g.Solids) == 0:
+		// (they have no thickness yet: it is given in Shells)
+	default:
+		properties := []any{}
+		for _, group := range groups {
+			if group.own {
+				properties = append(properties, map[string]any{"elements": group.name, "material": defaultMaterial})
 			}
 		}
-	} else {
-		for i, s := range mesh.solids {
-			ofSolid[s] = append(ofSolid[s], i)
-		}
+		made["properties"] = properties
+		return made
 	}
-	if len(elements) == 0 {
-		return nil, refuse("Gmsh made no mesh of the geometry")
-	}
-	if len(elements[0]) == 10 {
-		elemType = "TETRA10"
-	}
-	empty := 0
-	for _, s := range g.Solids {
-		if !shell && len(ofSolid[s.Tag]) == 0 {
-			empty++
-		}
-	}
-	if empty > 0 {
-		g.warnings = append(g.warnings, fmt.Sprintf("%d of the %d solids could not be meshed", empty, len(g.Solids)))
-	}
+	made["properties"] = []any{all}
+	return made
+}
+
+// model puts the mesh of a geometry in the format of fem, with its groups.
+func (g *probed) model(mesh *cadMesh, p *Parts, size float64, groups []cadGroup) (map[string]any, error) {
+	g.Size = size
 	for i := range g.Faces {
 		g.Faces[i].Mesh = mesh.faces[g.Faces[i].Tag]
 	}
@@ -914,34 +957,21 @@ func (g *probed) model(mesh *cadMesh, c *CADMeshing, shell bool, size float64, g
 		return out
 	}
 	g.Edges, g.Points = meshed(g.Edges, mesh.edges), meshed(g.Points, mesh.points)
-	for i := range g.Solids {
-		g.Solids[i].Elements = runsOf(ofSolid[g.Solids[i].Tag])
+	model := map[string]any{"nodes": mesh.nodes}
+	g.put(model, mesh.tetras, mesh.solids, p, groups)
+	if len(model["elements"].([][]int)) == 0 && !p.none() {
+		return nil, refuse("Gmsh made no mesh of the geometry")
 	}
-	for i := range g.Faces {
-		g.Faces[i].Elements = runsOf(ofFace[g.Faces[i].Tag])
-	}
-	named := map[string]any{}
-	properties := []any{}
-	g.Groups = map[string]GroupParts{}
-	for _, group := range groups {
-		entry := g.entry(&group, shell)
-		if entry == nil {
-			continue
+	empty := 0
+	for _, s := range g.Solids {
+		if slices.Contains(p.Solids, s.Tag) && len(s.Elements) == 0 {
+			empty++
 		}
-		if group.own && entry["elements"] != nil {
-			properties = append(properties, map[string]any{"elements": group.name, "material": defaultMaterial})
-		}
-		named[group.name], g.Groups[group.name] = entry, group.parts(has(c.Groups, group.name))
 	}
-	made := map[string]any{"problem": "structural", "materials": map[string]any{defaultMaterial: defaultMaterial}, "properties": properties,
-		"analysis": map[string]any{"type": "static"}}
-	if shell {
-		made["sections"] = map[string]any{"shell": map[string]any{}}
-		made["properties"] = []any{map[string]any{"elements": "all", "material": defaultMaterial, "section": "shell"}}
+	if empty > 0 {
+		g.warnings = append(g.warnings, fmt.Sprintf("%d of the %d solids could not be meshed", empty, len(g.Solids)))
 	}
-	model := map[string]any{"elemType": elemType, "nodes": mesh.nodes, "elements": elements, "groups": named}
-	maps.Copy(model, made)
-	g.Made = made
+	maps.Copy(model, g.Made)
 	model["geometry"] = g.Geometry
 	g.warnings = append(g.warnings, fmt.Sprintf("the geometry has no materials: %s is that of all of it until another one is given", defaultMaterial))
 	return plain(model)

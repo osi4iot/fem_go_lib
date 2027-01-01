@@ -198,6 +198,9 @@ type nodeMass struct {
 
 // Model is a validated model, ready to solve.
 type Model struct {
+	// a geometry that is only drawn (ViewModel): some of its nodes are of parts without elements
+	onlyDrawn bool
+
 	source    any // as it was given to Parse: its fingerprint (kept.go)
 	Problem   string
 	Dim       int
@@ -488,6 +491,8 @@ func (m *Model) readMesh(o *object) {
 		return
 	}
 	m.Problem = o.oneOf("problem", "", "structural", "thermal", "electrical", "thermomechanical")
+	geometry, _ := o.m["geometry"].(map[string]any)
+	m.onlyDrawn = geometry["drawn"] == true
 	if m.Problem == "" {
 		o.fail("problem", "is required: structural, thermal, electrical or thermomechanical")
 	}
@@ -544,9 +549,10 @@ func (m *Model) readMesh(o *object) {
 		}
 		m.elems = append(m.elems, el)
 	}
-	if len(m.elems) == 0 {
+	if len(m.elems) == 0 && !isUnmeshed(o.m) {
 		o.fail("elements", "there are no elements")
 	}
+	m.readElemTypes(o)
 	n := len(m.Nodes)
 	m.nodal = make([][6]float64, n)
 	m.nodalQ = make([]float64, n)
@@ -554,6 +560,37 @@ func (m *Model) readMesh(o *object) {
 	m.nodeMass = make([]nodeMass, n)
 	m.massLine = make([]float64, len(m.elems))
 	m.massPoint = make([][]pointMass, len(m.elems))
+}
+
+// readElemTypes reads the types of a mesh of several ("elemTypes"): of each one, its elements as runs, a first one and how
+// many follow, from it. Those in none are of elemType.
+func (m *Model) readElemTypes(o *object) {
+	types := readSets(o, "elemTypes")
+	c := &object{path: "elemTypes", m: types, used: map[string]bool{}, e: o.e}
+	for _, name := range stringKeys(types) {
+		typ := lookupType(c, name, name)
+		if typ == nil {
+			continue
+		}
+		if typ.family != elemTypes[m.elemType].family {
+			c.fail(name, "cannot be mixed with %s", m.elemType)
+			continue
+		}
+		runs, _ := types[name].([]any)
+		ok := len(runs)%2 == 0 && len(runs) > 0
+		for i := 0; ok && i < len(runs); i += 2 {
+			first, is := toIndex(runs[i])
+			n, are := toIndex(runs[i+1])
+			if ok = is && are && first >= 0 && n >= 0 && first+n <= len(m.elems); ok {
+				for _, el := range m.elems[first : first+n] {
+					el.typ = typ
+				}
+			}
+		}
+		if !ok {
+			c.fail(name, "must be its elements as [first, how many, …], of the %d there are", len(m.elems))
+		}
+	}
 }
 
 func lookupType(o *object, key, name string) *elemType {
@@ -1091,7 +1128,7 @@ func (m *Model) geometry(e *errorList) {
 	}
 	has := m.nodeDOFs()
 	for i, h := range has {
-		if h == ([6]bool{}) {
+		if h == ([6]bool{}) && !m.onlyDrawn {
 			e.add(fmt.Sprintf("nodes[%d]", i), "belongs to no element")
 		}
 	}
@@ -1139,7 +1176,7 @@ func newBarGeometry(m *Model, el *element) (*barGeometry, string) {
 	return g, axes()
 }
 
-var modelKeys = map[string]bool{"version": true, "problem": true, "elemType": true, "planeType": true, "nodes": true, "elements": true,
+var modelKeys = map[string]bool{"version": true, "problem": true, "elemType": true, "elemTypes": true, "planeType": true, "nodes": true, "elements": true,
 	"materials": true, "sections": true, "properties": true, "sets": true, "elementSets": true, "groups": true, "supports": true, "springs": true, "contacts": true, "lineHinges": true, "loadCases": true, "combinations": true, "temperatures": true,
 	"voltages": true, "loads": true, "masses": true, "initial": true, "functions": true, "analysis": true, "output": true,
 	// the options of FromScene that built it (§13)

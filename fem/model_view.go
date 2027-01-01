@@ -32,7 +32,10 @@ type ModelView struct {
 	Geometry      map[string]any `json:"geometry,omitempty"`
 	TriangleFaces string         `json:"triangleFaces,omitempty"`
 	// and what its edges were meshed with, two points each, with the number of the edge of each one; and its points
-	GeometryLines    string `json:"geometryLines,omitempty"`
+	GeometryLines string `json:"geometryLines,omitempty"`
+	// the triangles of its faces without elements, nor solids with them, and the number of the face of each
+	BareTriangles    string `json:"bareTriangles,omitempty"`
+	BareFaces        string `json:"bareFaces,omitempty"`
 	GeometryLineTags string `json:"geometryLineTags,omitempty"`
 	GeometryPoints   string `json:"geometryPoints,omitempty"`
 	GeometryTags     string `json:"geometryPointTags,omitempty"`
@@ -155,7 +158,10 @@ func ViewModel(v any, opt Options) (view *ModelView, sum *ModelSummary, problems
 	mesh.viewSelections(o, view, sum)
 	if unmeshed {
 		o = maps.Clone(o)
-		delete(o, "geometry")
+		o["geometry"] = map[string]any{"drawn": true}
+	}
+	if unmeshed && len(mesh.elems) == 0 {
+		return view, sum, []FieldError{{"properties", "no part of the geometry has its Properties: give them to its solids, its surfaces or its lines"}}, nil, nil
 	}
 	m, err := Parse(o)
 	if err != nil {
@@ -320,9 +326,125 @@ func facesOfGeometry(o map[string]any) map[[4]int]uint32 {
 				corners[i], _ = toIndex(list[i])
 			}
 			out[cornersKey(corners)] = uint32(tag)
+			if len(list) == 6 { // (the shells on it are of its parts)
+				nodes := make([]int, 6)
+				for i := range nodes {
+					nodes[i], _ = toIndex(list[i])
+				}
+				for _, t := range splitPart(nodes, false) {
+					out[cornersKey(t)] = uint32(tag)
+				}
+			}
 		}
 	}
 	return out
+}
+
+// bareParts are the faces, the edges and the points of a geometry that were not meshed, to draw them: their points, which
+// are not nodes, and the triangles, the lines or the point of each.
+type bareParts struct {
+	points []vec3
+	parts  map[string][]barePart
+}
+
+type barePart struct {
+	tag    uint32
+	pieces [][]int
+}
+
+func readBare(o map[string]any) (out bareParts) {
+	geometry, _ := o["geometry"].(map[string]any)
+	bare, _ := geometry["bare"].(map[string]any)
+	out.parts = map[string][]barePart{}
+	at, _ := bare["at"].([]any)
+	for _, p := range at {
+		v, ok := toVector(p)
+		if !ok || len(v) != 3 {
+			return bareParts{}
+		}
+		out.points = append(out.points, vec3{v[0], v[1], v[2]})
+	}
+	for key, corners := range map[string]int{"faces": 3, "edges": 2, "points": 1} {
+		list, _ := bare[key].([]any)
+		for _, x := range list {
+			x, _ := x.(map[string]any)
+			tag, _ := toIndex(x["tag"])
+			part := barePart{tag: uint32(tag)}
+			mesh, _ := x["mesh"].([]any)
+			for _, piece := range mesh {
+				piece, _ := piece.([]any)
+				nodes := make([]int, 0, corners)
+				for _, n := range piece {
+					if k, ok := toIndex(n); ok && k >= 0 && k < len(out.points) {
+						nodes = append(nodes, k)
+					}
+				}
+				if len(nodes) == corners {
+					part.pieces = append(part.pieces, nodes)
+				}
+			}
+			out.parts[key] = append(out.parts[key], part)
+		}
+	}
+	return out
+}
+
+// bareFace is a face of a geometry that has no elements, nor the solids beside it: its triangles, to draw it.
+type bareFace struct {
+	tag       uint32
+	triangles [][]int
+}
+
+// partsOfGeometry tells the faces of the geometry of a model that have shells of their own, and those that have nothing.
+func partsOfGeometry(o map[string]any) (own map[uint32]bool, bare []bareFace) {
+	geometry, _ := o["geometry"].(map[string]any)
+	if geometry["from"] != "cad" {
+		return nil, nil
+	}
+	list := func(key string) (out []map[string]any) {
+		parts, _ := geometry[key].([]any)
+		for _, x := range parts {
+			if x, ok := x.(map[string]any); ok {
+				out = append(out, x)
+			}
+		}
+		return out
+	}
+	has := func(x map[string]any) bool { runs, _ := x["elements"].([]any); return len(runs) > 0 }
+	solid := map[int]bool{}
+	for _, x := range list("solids") {
+		if tag, ok := toIndex(x["tag"]); ok && has(x) {
+			solid[tag] = true
+		}
+	}
+	own = map[uint32]bool{}
+	for _, f := range list("faces") {
+		tag, _ := toIndex(f["tag"])
+		if has(f) {
+			own[uint32(tag)] = true
+			continue
+		}
+		of, _ := f["solids"].([]any)
+		if slices.ContainsFunc(of, func(x any) bool { s, _ := toIndex(x); return solid[s] }) {
+			continue
+		}
+		face := bareFace{tag: uint32(tag)}
+		mesh, _ := f["mesh"].([]any)
+		for _, t := range mesh {
+			t, _ := t.([]any)
+			nodes := make([]int, len(t))
+			for i, n := range t {
+				nodes[i], _ = toIndex(n)
+			}
+			if small := splitPart(nodes, false); small != nil {
+				face.triangles = append(face.triangles, small...)
+			} else if len(nodes) == 3 {
+				face.triangles = append(face.triangles, nodes)
+			}
+		}
+		bare = append(bare, face)
+	}
+	return own, bare
 }
 
 // linesOfGeometry are the pieces of the edges ("edges") or the nodes of the points ("points") of the geometry of a model, two
@@ -385,7 +507,7 @@ func geometryAlone(o map[string]any) map[string]any {
 	out := map[string]any{}
 	for key, v := range geometry {
 		list, _ := v.([]any)
-		if key == "made" {
+		if key == "made" || key == "bare" {
 			continue
 		}
 		if key == "solids" || key == "faces" || key == "edges" || key == "points" {
@@ -429,18 +551,22 @@ func (m *Model) view(o map[string]any, quality []float64, faces map[[4]int]uint3
 	}
 	seen := map[[2]uint32]bool{}
 	unmeshed := isUnmeshed(o)
+	own, bare := partsOfGeometry(o)
 	m.facesDrawn(func(elem int, outline []int) {
 		if unmeshed && len(outline) == 3 && faces[cornersKey(outline)] == 0 {
 			return // the inner side of what it is drawn with
-		}
-		p := make([]uint32, len(outline))
-		for i, n := range outline {
-			p[i] = at(n)
 		}
 		face := uint32(0)
 		if len(faces) > 0 && (len(outline) == 3 || len(outline) == 6) {
 			step := len(outline) / 3
 			face = faces[cornersKey([]int{outline[0], outline[step], outline[2*step]})]
+		}
+		if own[face] && solid3Types[m.elems[elem].typ.name] != nil {
+			return // the shells on it are seen
+		}
+		p := make([]uint32, len(outline))
+		for i, n := range outline {
+			p[i] = at(n)
 		}
 		add := func(a, b, c int) {
 			if len(faces) > 0 {
@@ -477,17 +603,48 @@ func (m *Model) view(o map[string]any, quality []float64, faces map[[4]int]uint3
 			}
 		}
 	})
-	drawn := func(nodes []int) string {
+	var bareTriangles, bareFaces []uint32
+	// (those of the parts that were not meshed are not nodes of the model)
+	first := uint32(len(nodes))
+	loose := readBare(o)
+	for _, p := range loose.points {
+		points, nodes = append(points, p[0], p[1], p[2]), append(nodes, math.MaxUint32)
+	}
+	for _, f := range loose.parts["faces"] {
+		for _, t := range f.pieces {
+			bareTriangles, bareFaces = append(bareTriangles, first+uint32(t[0]), first+uint32(t[1]), first+uint32(t[2])), append(bareFaces, f.tag)
+		}
+	}
+	for _, f := range bare {
+		for _, t := range f.triangles {
+			if slices.ContainsFunc(t, func(n int) bool { return n < 0 || n >= len(m.Nodes) }) {
+				continue
+			}
+			bareTriangles, bareFaces = append(bareTriangles, at(t[0]), at(t[1]), at(t[2])), append(bareFaces, f.tag)
+		}
+	}
+	drawn := func(nodes []int) []uint32 {
 		out := make([]uint32, len(nodes))
 		for i, n := range nodes {
 			out[i] = at(n)
 		}
-		return packUint32(out)
+		return out
 	}
 	edgeNodes, edgeTags := m.linesOfGeometry(o, "edges")
 	pointNodes, pointTags := m.linesOfGeometry(o, "points")
-	geometryLines, geometryPoints := drawn(edgeNodes), drawn(pointNodes)
-	return &ModelView{GeometryLines: geometryLines, GeometryLineTags: packUint32(edgeTags), GeometryPoints: geometryPoints, GeometryTags: packUint32(pointTags),
+	lineEnds, vertices := drawn(edgeNodes), drawn(pointNodes)
+	for _, e := range loose.parts["edges"] {
+		for _, l := range e.pieces {
+			lineEnds, edgeTags = append(lineEnds, first+uint32(l[0]), first+uint32(l[1])), append(edgeTags, e.tag)
+		}
+	}
+	for _, p := range loose.parts["points"] {
+		for _, n := range p.pieces {
+			vertices, pointTags = append(vertices, first+uint32(n[0])), append(pointTags, p.tag)
+		}
+	}
+	geometryLines, geometryPoints := packUint32(lineEnds), packUint32(vertices)
+	return &ModelView{BareTriangles: packUint32(bareTriangles), BareFaces: packUint32(bareFaces), GeometryLines: geometryLines, GeometryLineTags: packUint32(edgeTags), GeometryPoints: geometryPoints, GeometryTags: packUint32(pointTags),
 		Version: 1, Dim: m.Dim, Points: packFloats(points), Nodes: packUint32(nodes), Triangles: packUint32(triangles),
 		TriangleElements: packUint32(triangleElements), TriangleQuality: packFloats(shapes), Edges: packUint32(edges), Lines: packUint32(lines),
 		LineElements: packUint32(lineElements), TriangleFaces: packUint32(triangleFaces), Selections: map[string]ViewSelection{}, Symbols: []ViewSymbols{}}
@@ -765,7 +922,7 @@ func (m *Model) viewSelections(o map[string]any, view *ModelView, sum *ModelSumm
 	}
 	for _, key := range stringKeys(o) {
 		switch key {
-		case "nodes", "elements", "sets", "elementSets", "groups", "materials", "sections", "scene", "geometry", "mesh", "functions":
+		case "nodes", "elements", "elemTypes", "sets", "elementSets", "groups", "materials", "sections", "scene", "geometry", "mesh", "functions":
 		default:
 			walk(key, o[key])
 		}
@@ -879,7 +1036,7 @@ func (m *Model) viewSymbols() (_ []ViewSymbols, err error) {
 // IsMesh tells whether a key of a model is of its mesh (nodes, elements, their sets and the geometry they come from), and
 // not of its data.
 func IsMesh(key string) bool {
-	return slices.Contains([]string{"elemType", "nodes", "elements", "sets", "elementSets", "groups", "geometry"}, key)
+	return slices.Contains([]string{"elemType", "elemTypes", "nodes", "elements", "sets", "elementSets", "groups", "geometry"}, key)
 }
 
 // PlainModel gives a model written as nodes and elements: that of another format (sopy_fem) translated, and the mesh of its

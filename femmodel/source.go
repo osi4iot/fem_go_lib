@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -110,16 +111,24 @@ func PrepareData(mesh, data string, meshing *Meshing, origin string, maxBytes in
 		return nil, refuse("the data are not those of a FEM model: %v", err)
 	}
 	var warnings []string
+	var other *Problem
 	changed := false
-	if meshing != nil && meshing.CAD != nil {
-		if g := geometryIn(model); g != nil && g.From == CAD {
+	if g := geometryIn(model); g != nil && g.From == CAD {
+		told := g.Groups != nil
+		if meshing != nil && meshing.CAD != nil {
 			if warnings, changed, err = regroup(model, g, meshing.CAD); err != nil {
 				return nil, err
 			}
-			if changed {
-				if model, err = plain(model); err != nil {
-					return nil, err
-				}
+		}
+		again := false
+		if told { // (one meshed before does not say which parts have elements)
+			if again, other, err = reassign(model, g); err != nil {
+				return nil, err
+			}
+		}
+		if changed = changed || again; changed {
+			if model, err = plain(model); err != nil {
+				return nil, err
 			}
 		}
 	}
@@ -130,7 +139,9 @@ func PrepareData(mesh, data string, meshing *Meshing, origin string, maxBytes in
 	if meshing != nil && meshing.CAD != nil {
 		p.Meshing = meshing
 	}
-	p.MeshChanged = changed
+	if p.MeshChanged = changed; other != nil {
+		p.Problems, p.Valid = append([]Problem{*other}, p.Problems...), false
+	}
 	return p, nil
 }
 
@@ -155,17 +166,42 @@ func (l Limits) file(name string) error {
 	return err
 }
 
-// keep gives model the data of the earlier one.
-func (s *Source) keep(model map[string]any, geometry bool) (*Kept, error) {
-	var parts [2]map[string]any
+// earlier reads the files of the earlier model: its mesh and its data.
+func (s *Source) earlier() (parts [2]map[string]any, err error) {
 	for i, file := range []string{s.Mesh, s.Data} {
 		text, err := readGzip(file, 4*max(s.Limits.MaxBytes, 1<<28))
 		if err != nil {
-			return nil, err
+			return parts, err
 		}
 		if err := json.Unmarshal(text, &parts[i]); err != nil {
-			return nil, fmt.Errorf("the earlier model cannot be read: %w", err)
+			return parts, fmt.Errorf("the earlier model cannot be read: %w", err)
 		}
+	}
+	return parts, nil
+}
+
+// dataFor are the data that the model of a geometry will have: those that are made for it or, if there is an earlier one,
+// its own, as keep gives them.
+func (s *Source) dataFor(g *probed) (map[string]any, error) {
+	groups := map[string]any{}
+	for name := range g.Groups {
+		groups[name] = map[string]any{}
+	}
+	model := map[string]any{"groups": groups}
+	maps.Copy(model, g.Made)
+	model, err := plain(model)
+	if err != nil || s.Mesh == "" || s.Data == "" {
+		return model, err
+	}
+	_, err = s.keep(model, true)
+	return model, err
+}
+
+// keep gives model the data of the earlier one.
+func (s *Source) keep(model map[string]any, geometry bool) (*Kept, error) {
+	parts, err := s.earlier()
+	if err != nil {
+		return nil, err
 	}
 	if !geometry && model["scene"] == nil {
 		return keepData(model, parts[0], parts[1], nil), nil

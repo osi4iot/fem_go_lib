@@ -37,10 +37,13 @@ func cross(a, b point3) point3 {
 	return point3{a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]}
 }
 
-// crust gives the solids of a mesh of surfaces their tetrahedra.
-func (m *cadMesh) crust(g *probed) {
+// crust gives some solids of a mesh of surfaces their tetrahedra.
+func (m *cadMesh) crust(g *Geometry, solids []int) {
 	height := maxCrustHeight * g.diagonal()
 	for _, s := range g.Solids {
+		if !slices.Contains(solids, s.Tag) {
+			continue
+		}
 		var triangles [][]int
 		for _, f := range g.Faces {
 			if slices.Contains(f.Solids, s.Tag) {
@@ -155,7 +158,7 @@ func (m *cadMesh) inside(p point3, triangles [][]int, part []int, own int) bool 
 }
 
 // asGeometry makes what is told of a model that has no mesh yet be of its geometry, and not of the elements it is drawn with.
-func (g *Geometry) asGeometry(view *fem.ModelView, s *fem.ModelSummary, shell bool) {
+func (g *Geometry) asGeometry(view *fem.ModelView, s *fem.ModelSummary) {
 	view.Edges, view.TriangleQuality = "", ""
 	s.Nodes, s.Elements, s.Equations, s.Types = 0, 0, 0, map[string]int{}
 	s.Quality, s.Estimate, s.NoEstimate = nil, nil, ""
@@ -167,18 +170,21 @@ func (g *Geometry) asGeometry(view *fem.ModelView, s *fem.ModelSummary, shell bo
 		}
 		return out
 	}
-	every := func(int) bool { return true }
-	if s.Measure = (fem.Measure{}); shell {
-		s.Measure.Area = sum(g.Faces, every)
-	} else {
-		s.Measure.Volume = sum(g.Solids, every)
+	p := g.Meshed
+	if p == nil { // (drawn before they were told)
+		p = &Parts{}
+		for _, e := range g.Solids {
+			p.Solids = append(p.Solids, e.Tag)
+		}
 	}
+	among := func(tags []int) func(int) bool { return func(tag int) bool { return slices.Contains(tags, tag) } }
+	s.Measure = fem.Measure{Volume: sum(g.Solids, among(p.Solids)), Area: sum(g.Faces, among(p.Faces)), Length: sum(g.Edges, among(p.Edges))}
 	for name, group := range g.Groups {
 		has, ok := s.ModelGroups[name]
 		if !ok {
 			continue
 		}
-		of := func(tag int) bool { return slices.Contains(group.Tags, tag) }
+		of := among(group.Tags)
 		has.Measure = fem.Measure{Elements: has.Elements}
 		switch group.Kind {
 		case "solids":
@@ -210,9 +216,14 @@ func (c *cadGroup) parts(given bool) GroupParts {
 	return GroupParts{}
 }
 
-// entry is a group of the mesh, as fem reads it: nil when nothing of it was meshed. The elements of a solid, and those of
-// a face when it is of shells, are in its entity.
-func (g *Geometry) entry(c *cadGroup, shell bool) map[string]any {
+// entry is a group of the mesh, as fem reads it: nil when nothing of it was meshed. The elements of a part are in its entity:
+// those of a surface or a line without them are only its faces and lines.
+func (g *Geometry) entry(c *cadGroup) map[string]any {
+	solid := map[int]bool{}
+	for _, e := range g.Solids {
+		solid[e.Tag] = len(e.Elements) > 0
+	}
+	meshed := func(of []int) bool { return slices.ContainsFunc(of, func(tag int) bool { return solid[tag] }) }
 	of := func(list []GeometryEntity, tags []int, take func(e *GeometryEntity)) {
 		at := make(map[int]int, len(list))
 		for i := range list {
@@ -233,13 +244,28 @@ func (g *Geometry) entry(c *cadGroup, shell bool) map[string]any {
 			}
 		}
 	}
-	of(g.Solids, c.solids, all)
+	of(g.Solids, c.solids, func(e *GeometryEntity) {
+		if all(e); len(e.Elements) > 0 {
+			return
+		}
+		for _, f := range g.Faces {
+			if slices.Contains(f.Solids, e.Tag) {
+				for _, t := range f.Mesh {
+					nodes = append(nodes, t...)
+				}
+			}
+		}
+	})
 	of(g.Faces, c.faces, func(e *GeometryEntity) {
-		if all(e); !shell {
+		if all(e); len(e.Elements) == 0 || meshed(e.Solids) {
 			faces = append(faces, e.Mesh...)
 		}
 	})
-	of(g.Edges, c.edges, func(e *GeometryEntity) { lines = append(lines, e.Mesh...) })
+	of(g.Edges, c.edges, func(e *GeometryEntity) {
+		if all(e); len(e.Elements) == 0 {
+			lines = append(lines, e.Mesh...)
+		}
+	})
 	of(g.Points, c.points, func(e *GeometryEntity) {
 		for _, n := range e.Mesh {
 			nodes = append(nodes, n...)
@@ -256,7 +282,7 @@ func (g *Geometry) entry(c *cadGroup, shell bool) map[string]any {
 	if len(lines) > 0 {
 		out["lines"] = lines
 	}
-	if len(nodes) > 0 {
+	if len(nodes) > 0 && len(elements) == 0 {
 		slices.Sort(nodes)
 		out["nodes"] = slices.Compact(nodes)
 	}
@@ -302,13 +328,14 @@ func regroup(model map[string]any, g *Geometry, c *CADMeshing) (warnings []strin
 			return nil, false, refuse("there is already a group %s in the geometry: give another name", name)
 		}
 	}
-	shell := model["elemType"] == "SHELL3D"
 	for _, group := range p.given(c) {
-		if entry := p.entry(&group, shell); entry != nil {
-			of := group.parts(true)
-			before[group.name], now[group.name] = entry, of
-			changed = changed || !slices.Equal(old[group.name], of.Tags)
-			delete(old, group.name)
+		of := group.parts(true)
+		now[group.name] = of
+		changed = changed || !slices.Equal(old[group.name], of.Tags)
+		delete(old, group.name)
+		// (one of parts that were not meshed is of the geometry only)
+		if entry := p.entry(&group); entry != nil {
+			before[group.name] = entry
 		}
 	}
 	if changed = changed || len(old) > 0; changed {

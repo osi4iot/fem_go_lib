@@ -328,7 +328,7 @@ func Prepare(model map[string]any, origin string, warnings []string, limits Limi
 		}
 		problems = append(slices.Clone(invalid.Errors), slices.DeleteFunc(problems, func(e fem.FieldError) bool { return given[e.Path] })...)
 	}
-	p.Problems = append(p.Problems, together(problems)...)
+	p.Problems = append(p.Problems, notMeshed(model, together(problems))...)
 	p.Valid = len(problems) == 0
 	for _, name := range slices.Sorted(maps.Keys(parameters)) {
 		if !slices.Contains(used, name) {
@@ -342,12 +342,13 @@ func Prepare(model map[string]any, origin string, warnings []string, limits Limi
 	if unmeshed {
 		// (there are no mesh to tell of, and no data missing yet)
 		if g := geometryIn(model); g != nil {
-			g.asGeometry(view, summary, model["elemType"] == "SHELL3D")
+			g.asGeometry(view, summary)
 		}
 		p.Problems = append(p.Problems, slices.DeleteFunc(doubts(model, summary), func(d Problem) bool { return d.Path == "loads" })...)
 	} else {
 		p.Problems = append(p.Problems, doubts(model, summary)...)
 	}
+	p.Problems = append(p.Problems, joints(model)...)
 	if summary.Quality != nil && summary.Quality.Poor > 0 {
 		p.Problems = append(p.Problems, Problem{"warning", "elements", fmt.Sprintf("%d elements have a poor shape (the worst, %.2g of 1): see them by quality", summary.Quality.Poor, summary.Quality.Min)})
 	}
@@ -356,7 +357,19 @@ func Prepare(model map[string]any, origin string, warnings []string, limits Limi
 	return p, err
 }
 
+// notMeshed says why a group of the geometry is not in the mesh: its parts have no properties, or had none when it was made.
+func notMeshed(model map[string]any, problems []Problem) []Problem {
+	groups := object(object(model["geometry"])["groups"])
+	for i := range problems {
+		if m := noGroup.FindStringSubmatch(problems[i].Message); m != nil && has(groups, m[1]) {
+			problems[i].Message = fmt.Sprintf("%s is of parts of the geometry that were not meshed: with Properties on them, mesh it again", m[1])
+		}
+	}
+	return problems
+}
+
 var (
+	noGroup     = regexp.MustCompile(`there is no set or group "([^"]+)"`)
 	ofElement   = regexp.MustCompile(`^elements\[\d+\]$`)
 	needsOfPart = regexp.MustCompile(`^the section (.+) needs (\w+)$`)
 )

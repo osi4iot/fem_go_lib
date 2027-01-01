@@ -179,10 +179,19 @@ func (s *selector) parts(o *object, key, per string) []part {
 			per = "area"
 		}
 	}
+	// (a quadratic line or face of a solid that bars or shells lie on is what they are: these are its halves or its four parts)
+	keys := map[[4]int]bool{}
+	for _, p := range all {
+		keys[partKey(p.nodes, p.line)] = true
+	}
+	covered := func(p part) bool {
+		small := splitPart(p.nodes, p.line)
+		return p.elem < 0 && small != nil && !slices.ContainsFunc(small, func(nodes []int) bool { return !keys[partKey(nodes, p.line)] })
+	}
 	seen := map[[4]int]bool{}
 	var out []part
 	for _, p := range all {
-		if k := partKey(p.nodes, p.line); p.line == (per == "length") && !seen[k] {
+		if k := partKey(p.nodes, p.line); p.line == (per == "length") && !seen[k] && !covered(p) {
 			seen[k] = true
 			out = append(out, p)
 		}
@@ -191,6 +200,17 @@ func (s *selector) parts(o *object, key, per string) []part {
 		o.fail(key, "has no %s", map[string]string{"length": "lines", "area": "surfaces"}[per])
 	}
 	return out
+}
+
+// splitPart gives the linear pieces of a quadratic line (3 nodes) or triangle (6), nil of any other.
+func splitPart(n []int, line bool) [][]int {
+	switch {
+	case line && len(n) == 3:
+		return [][]int{{n[0], n[2]}, {n[2], n[1]}}
+	case !line && len(n) == 6:
+		return [][]int{{n[0], n[3], n[5]}, {n[3], n[1], n[4]}, {n[5], n[4], n[2]}, {n[3], n[4], n[5]}}
+	}
+	return nil
 }
 
 // shares are the parts of the length or the area of a part that go to each of its nodes: those of its shape functions,

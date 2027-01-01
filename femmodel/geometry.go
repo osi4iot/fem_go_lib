@@ -23,7 +23,8 @@ type Meshing struct {
 
 // CADMeshing is how a CAD file is meshed.
 type CADMeshing struct {
-	// Element: TETRA10 (the default, for solids), TETRA4 or SHELL3D (the surfaces, as plates and shells).
+	// Element of the solids: TETRA10 (the default) or TETRA4. The properties of the model say which parts of the geometry are
+	// solids, shells or bars (assign.go); with SHELL3D, those of a new one are given to all its surfaces, as shells.
 	Element string `json:"element,omitempty"`
 	// Size is the general size of the elements (m); 0: chosen by that of the geometry.
 	Size float64 `json:"size,omitempty"`
@@ -88,6 +89,10 @@ type Geometry struct {
 	Faces  []GeometryEntity `json:"faces,omitempty"`
 	Edges  []GeometryEntity `json:"edges,omitempty"`
 	Points []GeometryEntity `json:"points,omitempty"`
+	// Meshed are the parts that have elements (assign.go)
+	Meshed *Parts `json:"meshed,omitempty"`
+	// Bare are the parts that were not meshed, for they have no elements, to draw them
+	Bare *Bare `json:"bare,omitempty"`
 	// and the parts that each group of the mesh is of
 	Groups map[string]GroupParts `json:"groups,omitempty"`
 	// of a scene: its objects and what is still to be given
@@ -115,7 +120,7 @@ type GeometryEntity struct {
 	Solids []int `json:"solids,omitempty"`
 	// Mesh are the triangles of a face, the lines of an edge or the node of a point: the nodes of each, the corners first
 	Mesh [][]int `json:"mesh,omitempty"`
-	// Elements are those of a solid, or of a face meshed as shells, as runs: a first one and how many follow, from it
+	// Elements are those of a solid, of a face of shells or of an edge of bars, as runs: a first one and how many follow, from it
 	Elements []int `json:"elements,omitempty"`
 }
 
