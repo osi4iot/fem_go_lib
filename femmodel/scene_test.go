@@ -1,10 +1,15 @@
 package femmodel
 
 import (
+	"bytes"
 	"cmp"
+	"encoding/binary"
 	"encoding/json"
 	"math"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/osi4iot/fem_go_lib/fem"
@@ -142,3 +147,54 @@ func TestSceneGeometryFirst(t *testing.T) {
 }
 
 func (g GeometryGroup) at(kind int) *[]GeometryRef { return g.lists()[kind] }
+
+// cubeGLB is a scene with a cube of 2 m, as Blender starts with.
+func cubeGLB(t *testing.T) string {
+	t.Helper()
+	var bin bytes.Buffer
+	for i := range 8 {
+		for k := range 3 {
+			_ = binary.Write(&bin, binary.LittleEndian, float32(2*(i>>k&1)-1))
+		}
+	}
+	for _, i := range []uint16{0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 2, 6, 7, 2, 7, 3, 0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5} {
+		_ = binary.Write(&bin, binary.LittleEndian, i)
+	}
+	text := []byte(`{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0,"name":"Cube"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}],` +
+		`"accessors":[{"bufferView":0,"componentType":5126,"count":8,"type":"VEC3","min":[-1,-1,-1],"max":[1,1,1]},{"bufferView":1,"componentType":5123,"count":36,"type":"SCALAR"}],` +
+		`"bufferViews":[{"buffer":0,"byteLength":96},{"buffer":0,"byteOffset":96,"byteLength":72}],"buffers":[{"byteLength":168}]}`)
+	for len(text)%4 != 0 {
+		text = append(text, ' ')
+	}
+	var glb bytes.Buffer
+	for _, v := range []uint32{0x46546C67, 2, uint32(28 + len(text) + bin.Len()), uint32(len(text)), 0x4E4F534A} {
+		_ = binary.Write(&glb, binary.LittleEndian, v)
+	}
+	glb.Write(text)
+	for _, v := range []uint32{uint32(bin.Len()), 0x004E4942} {
+		_ = binary.Write(&glb, binary.LittleEndian, v)
+	}
+	glb.Write(bin.Bytes())
+	file := filepath.Join(t.TempDir(), "cube.glb")
+	if err := os.WriteFile(file, glb.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return file
+}
+
+// A scene that only has blocks is one of solids, and the recipe says so; a block that is asked to be rigid stays so.
+func TestSceneOfBlocks(t *testing.T) {
+	file := cubeGLB(t)
+	p := source(t, &Source{File: file, Geometry: true})
+	g := partsIn(t, p)
+	if len(g.Solids) != 1 || len(g.Faces) != 6 || len(g.Edges) != 12 || len(g.Points) != 8 {
+		t.Errorf("%d volumes, %d surfaces, %d lines and %d points", len(g.Solids), len(g.Faces), len(g.Edges), len(g.Points))
+	}
+	if p.Result().State != "geometry" || p.Meshing.Scene == nil || !p.Meshing.Scene.Solids {
+		t.Errorf("%s %+v", p.Result().State, p.Meshing.Scene)
+	}
+	rigid := &Meshing{Scene: &SceneMeshing{SceneOptions: fem.SceneOptions{Roles: map[string]string{"Cube": "rigid"}}}}
+	if _, err := PrepareSource(t.Context(), &Source{File: file, Geometry: true, Meshing: rigid, Dir: t.TempDir(), Limits: limits}); err == nil || !strings.Contains(err.Error(), "nothing to calculate") {
+		t.Errorf("a rigid block alone: %v", err)
+	}
+}

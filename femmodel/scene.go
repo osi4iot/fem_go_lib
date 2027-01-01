@@ -28,8 +28,21 @@ func meshScene(file string, o *SceneMeshing, alone bool) (map[string]any, []stri
 	if err != nil {
 		return nil, nil, refuse("the scene could not be meshed: %v", err)
 	}
+	// a scene of blocks alone: as rigid ones there would be nothing to calculate
+	if m.Report.Elements == 0 && !o.Solids {
+		options := o.SceneOptions
+		options.Solids = true
+		solid, err := fem.FromScene(glb, options)
+		if err != nil {
+			return nil, nil, refuse("the scene could not be meshed: %v", err)
+		}
+		if solid.Report.Elements > 0 {
+			m, o.Solids = solid, true
+			m.Report.Warnings = append(m.Report.Warnings, "the scene only has blocks: they are taken as solids, not as rigid ones")
+		}
+	}
 	if m.Report.Elements == 0 {
-		return nil, nil, refuse("no object of the scene became a bar, a shell or a solid: %s", strings.Join(m.Report.Warnings, "; "))
+		return nil, nil, refuse("no object of the scene is a bar, a shell or a solid, so there is nothing to calculate: %s", strings.Join(m.Report.Warnings, "; "))
 	}
 	if m.Model["analysis"] == nil {
 		m.Model["analysis"] = map[string]any{"type": "static"}
