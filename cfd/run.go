@@ -233,6 +233,12 @@ func killed(err error) bool {
 	return errors.As(err, &e) && (e.ExitCode() == 137 || strings.Contains(e.Error(), "signal: killed"))
 }
 
+// diverged says whether a tool stopped by a floating point exception (128 + 8)
+func diverged(err error) bool {
+	var e *exec.ExitError
+	return errors.As(err, &e) && (e.ExitCode() == 136 || strings.Contains(e.Error(), "signal: floating point"))
+}
+
 const lessMemory = "larger cells on the buildings (cellSize), a smaller area or more memory"
 
 // toolError is the error of a tool of OpenFOAM
@@ -243,6 +249,10 @@ func toolError(direction float64, tool, log string, err error, memoryMB int) err
 			has = fmt.Sprintf(" of %d MB", memoryMB)
 		}
 		return fmt.Errorf("direction %g°: %s was killed, most likely because the memory%s ran out: %s", direction, tool, has, lessMemory)
+	}
+	if diverged(err) {
+		data, _ := os.ReadFile(log)
+		return fmt.Errorf("direction %g°: %s stopped at the step %d by a number that is not valid (a division by zero or an overflow): the calculation diverged", direction, tool, len(lesTime.FindAllIndex(data, -1)))
 	}
 	return fmt.Errorf("direction %g°: %s failed: %v%s", direction, tool, err, tail(log))
 }
@@ -274,6 +284,9 @@ func runCase(ctx context.Context, dir string, c *Cases, direction float64, opt O
 	cells, full := 0, false
 	for _, step := range steps {
 		if c.les() && isSolver(step[0]) {
+			if err := startLES(ctx, dir, command, step, plan, direction, opt); err != nil {
+				return nil, err
+			}
 			// a few steps tell the Courant number, and so the time step
 			if plan, err = tryStep(ctx, dir, command, step, plan, len(points), direction, opt, log); err != nil {
 				return nil, err
@@ -393,7 +406,9 @@ func tryStep(ctx context.Context, dir string, command func(context.Context, stri
 	if err != nil {
 		return plan, err
 	}
+	begin := time.Now()
 	err = command(ctx, dir, f, step[0], step[1:]...)
+	each := time.Since(begin).Hours() / lesTrial
 	f.Close()
 	if err != nil {
 		if ctx.Err() != nil {
@@ -404,6 +419,7 @@ func tryStep(ctx context.Context, dir string, command func(context.Context, stri
 	co, _ := courant(name, lesTrialFrom)
 	log.printf("direction %g°: with steps of %.3g s the largest Courant number is %.2f", direction, plan.dt, co)
 	plan = plan.scaled(stepFactor(co))
+	log.printf("direction %g°: its %d steps will take about %.1f hours", direction, plan.end, each*float64(plan.end))
 	return plan, writeFile(dir, "system/controlDict", "dictionary", plan.control(points))
 }
 

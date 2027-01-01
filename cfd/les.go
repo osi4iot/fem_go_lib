@@ -1,6 +1,7 @@
 package cfd
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -33,7 +34,9 @@ const (
 	lesStep = 0.4
 	// that step is tried on a few steps, and changed so that the largest Courant number is about 1: in 8 cases of the AIJ
 	// that of the steps 20 to 60 was within 25 % of the mean of the whole calculation
-	lesTrial, lesTrialFrom    = 60, 20
+	lesTrial, lesTrialFrom = 60, 20
+	// the steps of the start, and their length by the first one
+	lesFirst, lesFirstStep    = 10, 0.25
 	lesLeastStep, lesMostStep = 0.4, 1.25 // of the first one
 	// the pressures are sampled every so many steps, or more so as not to pass so many samples or values
 	lesSampleSteps, lesMostSamples, lesMostValues = 5, 2000, 20_000_000
@@ -107,6 +110,86 @@ func (p lesPlan) trial() string {
 writeControl timeStep; writeInterval %d; writeFormat binary; writePrecision 8; timeFormat general;
 runTimeModifiable false; libs (atmosphericModels);
 `, lesTrial*p.dt, p.dt, 1000*lesTrial)
+}
+
+// first is the controlDict of the steps of the start (startLES)
+func (p lesPlan) first() string {
+	dt := lesFirstStep * p.dt
+	return fmt.Sprintf(`application pimpleFoam; startFrom startTime; startTime 0; stopAt endTime; endTime %.10g; deltaT %.10g;
+writeControl timeStep; writeInterval %d; writeFormat binary; writePrecision 16; timeFormat general;
+runTimeModifiable false; libs (atmosphericModels);
+`, lesFirst*dt, dt, lesFirst)
+}
+
+// lesFirstSchemes are those of the start: of the first order, whose matrix has a positive diagonal whatever the flow is
+var lesFirstSchemes = strings.NewReplacer("default backward;", "default Euler;", "Gauss LUST grad(U)", "Gauss upwind").Replace(lesSchemes)
+
+// startLES takes a few short steps of the first order and leaves the wind that they give as the initial one. The profile
+// of setExprFields blows through the buildings: the air that enters a cell beside a wall has no way out, and with LUST the
+// diagonal of the matrix of U may then be zero or negative (pimpleFoam stopped in its first step, by a division by zero).
+// The flux of the steps taken is conserved.
+func startLES(ctx context.Context, dir string, command func(context.Context, string, io.Writer, string, ...string) error, step []string,
+	plan lesPlan, direction float64, opt Options) error {
+	for name, body := range map[string]string{"system/controlDict": plan.first(), "system/fvSchemes": lesFirstSchemes} {
+		if err := writeFile(dir, name, "dictionary", body); err != nil {
+			return err
+		}
+	}
+	name := filepath.Join(dir, "log.start")
+	f, err := os.Create(name)
+	if err != nil {
+		return err
+	}
+	err = command(ctx, dir, f, step[0], step[1:]...)
+	f.Close()
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return toolError(direction, step[0], name, err, opt.MemoryMB)
+	}
+	if err := asInitial(dir); err != nil {
+		return fmt.Errorf("direction %g°: the start of the transient case: %w", direction, err)
+	}
+	for name, body := range map[string]string{"system/controlDict": plan.trial(), "system/fvSchemes": lesSchemes} {
+		if err := writeFile(dir, name, "dictionary", body); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// asInitial moves the fields of the last time written to the time 0, in the folder of each process, or in that of the case
+// when there is only one
+func asInitial(dir string) error {
+	parts, _ := filepath.Glob(filepath.Join(dir, "processor*"))
+	if len(parts) == 0 {
+		parts = []string{dir}
+	}
+	for _, part := range parts {
+		entries, err := os.ReadDir(part)
+		if err != nil {
+			return err
+		}
+		last, at := "", 0.0
+		for _, e := range entries {
+			if t, err := strconv.ParseFloat(e.Name(), 64); err == nil && e.IsDir() && t > at {
+				last, at = e.Name(), t
+			}
+		}
+		if last == "" {
+			return fmt.Errorf("%s has no fields", filepath.Base(part))
+		}
+		for _, field := range []string{"U", "p", "phi", "nut"} {
+			if err := os.Rename(filepath.Join(part, last, field), filepath.Join(part, "0", field)); err != nil {
+				return err
+			}
+		}
+		if err := os.RemoveAll(filepath.Join(part, last)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 var courantLine = regexp.MustCompile(`(?m)^Courant Number mean: \S+ max: (\S+)`)

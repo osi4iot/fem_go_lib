@@ -7,11 +7,70 @@ import (
 	"io"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+// fakeStart plays the steps of the start of a transient case, in the folders of its processes: false when it is not them
+func fakeStart(dir string, parts ...string) (bool, error) {
+	schemes, err := os.ReadFile(filepath.Join(dir, "system", "fvSchemes"))
+	if err != nil || !strings.Contains(string(schemes), "div(phi,U) Gauss upwind;") || strings.Contains(string(schemes), "backward") {
+		return false, err
+	}
+	for _, part := range parts {
+		for _, at := range []string{"0", "0.05", "0.1/uniform"} {
+			if err := os.MkdirAll(filepath.Join(dir, part, at), 0o755); err != nil {
+				return true, err
+			}
+		}
+		for _, name := range []string{"U", "p", "phi", "nut"} {
+			if err := os.WriteFile(filepath.Join(dir, part, "0.1", name), []byte("started "+name), 0o644); err != nil {
+				return true, err
+			}
+		}
+	}
+	return true, nil
+}
+
+// The fields of the start are the initial ones, and an invalid number says that the calculation diverged
+func TestLESStart(t *testing.T) {
+	dir := t.TempDir()
+	if err := asInitial(dir); err == nil {
+		t.Error("no fields: no error")
+	}
+	if err := writeFile(dir, "system/fvSchemes", "dictionary", lesFirstSchemes); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := fakeStart(dir, "processor0", "processor1"); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	// (the last time is the one taken)
+	if err := os.Remove(filepath.Join(dir, "processor1", "0.05")); err != nil {
+		t.Fatal(err)
+	}
+	if err := asInitial(dir); err != nil {
+		t.Fatal(err)
+	}
+	for _, part := range []string{"processor0", "processor1"} {
+		if data, _ := os.ReadFile(filepath.Join(dir, part, "0", "phi")); string(data) != "started phi" {
+			t.Errorf("%s: phi %q", part, data)
+		}
+		if _, err := os.Stat(filepath.Join(dir, part, "0.1")); err == nil {
+			t.Errorf("%s: the time of the start is still there", part)
+		}
+	}
+	log := filepath.Join(dir, "log")
+	if err := os.WriteFile(log, []byte("Time = 0.1\n\nTime = 0.2\n\n#1 Foam::sigFpe\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := toolError(270, "mpirun", log, exec.Command("sh", "-c", "exit 136").Run(), 0)
+	if !strings.Contains(err.Error(), "at the step 2") || strings.Contains(err.Error(), "sigFpe") {
+		t.Error(err)
+	}
+}
 
 func TestLESCase(t *testing.T) {
 	steady, m := testModel(), testModel()
@@ -39,6 +98,12 @@ func TestLESCase(t *testing.T) {
 		}
 		if tool != "mpirun" {
 			return nil
+		}
+		if ok, err := fakeStart(d, "processor0", "processor1", "processor2", "processor3"); ok || err != nil {
+			return err
+		}
+		if data, _ := os.ReadFile(filepath.Join(d, "processor3", "0", "U")); string(data) != "started U" {
+			return errors.New("the fields of the start are not the initial ones")
 		}
 		control, err := os.ReadFile(filepath.Join(d, "system", "controlDict"))
 		if err != nil {
@@ -78,7 +143,7 @@ func TestLESCase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "blockMesh; surfaceFeatureExtract; snappyHexMesh -overwrite; checkMesh -constant; setExprFields; decomposePar; mpirun --bind-to none --oversubscribe -np 4 pimpleFoam -parallel; mpirun --bind-to none --oversubscribe -np 4 pimpleFoam -parallel"
+	want := "blockMesh; surfaceFeatureExtract; snappyHexMesh -overwrite; checkMesh -constant; setExprFields; decomposePar; mpirun --bind-to none --oversubscribe -np 4 pimpleFoam -parallel; mpirun --bind-to none --oversubscribe -np 4 pimpleFoam -parallel; mpirun --bind-to none --oversubscribe -np 4 pimpleFoam -parallel"
 	if got := strings.Join(tools, "; "); got != want {
 		t.Fatalf("tools %s", got)
 	}
@@ -178,11 +243,14 @@ func TestLESRefused(t *testing.T) {
 		m := testModel()
 		m.Cases.Method, m.Cases.Directions = MethodLES, 1
 		m.Times = nil
-		_, err := Run(context.Background(), m, Options{Threads: 1, Command: func(_ context.Context, _ string, log io.Writer, tool string, _ ...string) error {
+		_, err := Run(context.Background(), m, Options{Threads: 1, Command: func(_ context.Context, d string, log io.Writer, tool string, _ ...string) error {
 			switch tool {
 			case "checkMesh":
 				fmt.Fprintf(log, "    cells:            %d\n", cells)
 			case "pimpleFoam":
+				if ok, err := fakeStart(d, "."); ok || err != nil {
+					return err
+				}
 				fmt.Fprintln(log, "Time = 0.4")
 			}
 			return nil
