@@ -195,6 +195,21 @@ func TestJobParameters(t *testing.T) {
 	if err != nil || json.Unmarshal(data, &points) != nil || len(points) != 3 || points[0].Problem != "" {
 		t.Errorf("the study: %v %+v %s", err, points, out)
 	}
+	var report fem.Report
+	data, err = os.ReadFile(filepath.Join(dir, jobOut, reportFile))
+	if err != nil || json.Unmarshal(data, &report) != nil || len(report.Points) != 3 {
+		t.Fatalf("the report of the study: %v %s", err, data)
+	}
+	// "tip" is a set of the model: the greatest of the three is that of the first point, 3000 N
+	low := report.Groups["tip"].Fields["uy"].Min
+	if low.Point == nil || *low.Point != 0 || math.Abs(low.Value/one-3) > 1e-9 || report.Points[2].Groups["tip"].Fields["uy"].Min.Value != one {
+		t.Errorf("the report of the study: %+v, %g", low, one)
+	}
+	dir, _ = run(`{"kind": "viewer", ` + files + `}`)
+	report = fem.Report{}
+	if data, err = os.ReadFile(filepath.Join(dir, jobOut, reportFile)); err != nil || json.Unmarshal(data, &report) != nil || report.Groups["tip"].Fields["uy"].Min.Value != one {
+		t.Errorf("the report of a job viewer: %v %s", err, data)
+	}
 }
 
 func TestJobSolve(t *testing.T) {
@@ -208,7 +223,7 @@ func TestJobSolve(t *testing.T) {
 	if last["event"] != "done" || last["set"] != nil {
 		t.Fatalf("the last event: %v", last)
 	}
-	if files := last["files"].([]any); len(files) != 1 || files[0] != resultFile {
+	if files := last["files"].([]any); len(files) != 2 || files[0] != reportFile || files[1] != resultFile {
 		t.Fatalf("files %v", files)
 	}
 	data, err := os.ReadFile(filepath.Join(dir, jobOut, resultFile))

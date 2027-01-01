@@ -88,7 +88,8 @@ Linux, Windows and macOS (`GOOS=windows go build ./cmd/femgo`).
 
 `job` calculates a job of the service `fem_runner` of OSI4IOT, which starts it as a process of its own. The folder has
 `input.json` or `input.json.zst`, `{"kind": "viewer" | "solve", "model": {…}, "viewer": {…}, "maxMemoryMB": …}`;
-`viewer` writes in `out/` what `run` writes (without the files of GiD), `solve` only `result.json`. A model kept in two files
+`viewer` writes in `out/` what `run` writes (without the files of GiD), `solve` only `result.json`; both, and a parametric
+study, also write `report.json`, the greatest values in the model and in each of its groups (`fem/FORMAT.md` §7.9). A model kept in two files
 of the folder, as package `femmodel` parts it, is `"modelFiles": {"mesh": "mesh.json.gz", "data": "data.json.gz"}`
 instead of `model`. `"parameters": {"wind_speed": 30}` gives values to the parameters of the model (`fem/FORMAT.md` §3.2), and with
 `"kind": "parametric"`, a `study` of them and no `points`, the points are made from the model. A study is

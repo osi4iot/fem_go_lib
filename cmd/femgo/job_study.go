@@ -88,6 +88,9 @@ func runStudy(ctx context.Context, dir string, spec *jobSpec, opt fem.Options, p
 		if err != nil {
 			return "", err
 		}
+		if err := writeReport(out, run.Report()); err != nil {
+			return "", err
+		}
 		return set, writeJSON(filepath.Join(out, "points.json"), x.Points)
 	}
 	x, err := run.Reduced(ctx)

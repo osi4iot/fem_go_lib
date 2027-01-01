@@ -246,6 +246,7 @@ type historySpec struct {
 	nodes, elems []int
 	field        string
 	at           float64
+	group        string // the group or the set that was selected
 }
 
 type dynamics struct {
@@ -657,6 +658,11 @@ func sortedKeys[T any](set map[int]T) []int {
 func (m *Model) readHistory(c *object, s *selector) {
 	var h historySpec
 	var valid []string
+	for _, key := range []string{"nodes", "elements"} {
+		if name, ok := c.m[key].(string); ok && name != "all" {
+			h.group = name
+		}
+	}
 	if c.has("nodes") {
 		h.nodes, valid = s.nodes(c, "nodes"), nodeFields
 		if !m.structural() {

@@ -18,6 +18,7 @@ import (
 type Series struct {
 	Nodes     []int       `json:"nodes,omitempty"`
 	Elements  []int       `json:"elements,omitempty"`
+	Group     string      `json:"group,omitempty"` // the group or the set of the model that they are
 	Field     string      `json:"field"`
 	At        *float64    `json:"at,omitempty"`
 	Values    [][]float64 `json:"values,omitempty"`
@@ -160,7 +161,7 @@ func (r *response) setSeries(ctx context.Context) error {
 		r.result.Warnings = append(r.result.Warnings, fmt.Sprintf("output.history was not given: showing %s of node %d", dofNames[at%6], at/6))
 	}
 	for _, h := range specs {
-		x := &Series{Nodes: h.nodes, Elements: h.elems, Field: h.field, spec: h}
+		x := &Series{Nodes: h.nodes, Elements: h.elems, Group: h.group, Field: h.field, spec: h}
 		if h.elems != nil {
 			at := h.at
 			x.At = &at

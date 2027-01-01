@@ -430,7 +430,7 @@ func (r *thermalRun) result() *Result {
 func temperatureSeries(m *Model, warn *[]string) []*Series {
 	var list []*Series
 	for _, h := range m.dyn.history {
-		list = append(list, &Series{Nodes: h.nodes, Field: "T", spec: h})
+		list = append(list, &Series{Nodes: h.nodes, Group: h.group, Field: "T", spec: h})
 	}
 	if len(list) == 0 && !m.coupled {
 		at := 0 // a node that can change, in the middle of the list
@@ -440,7 +440,7 @@ func temperatureSeries(m *Model, warn *[]string) []*Series {
 			}
 		}
 		h := historySpec{nodes: []int{at}, field: "T"}
-		list = append(list, &Series{Nodes: h.nodes, Field: "T", spec: h})
+		list = append(list, &Series{Nodes: h.nodes, Group: h.group, Field: "T", spec: h})
 		*warn = append(*warn, fmt.Sprintf("output.history was not given: showing T of node %d", at))
 	}
 	return list

@@ -44,6 +44,7 @@ import (
 //     femgo run writes them;
 //   - solve: result.json, the whole result of fem.Solve;
 //   - parametric: as viewer, without result.json, and points.json (what each point gave: fem.ParametricPoint);
+//   - viewer, solve and parametric: report.json too, the greatest values in the model and in each group (fem.Report);
 //   - reduced: as viewer, without result.json, and rom.json (fem.ReducedModel, what turns parameters into coefficients);
 //   - flood: result.json (the times, the balance of the volumes and a summary: job_flood.go) and the two geo sets of
 //     OSI4IOT, geo/<name>/ and geo/<name>_max/ (hydro.WriteGeoSets);
@@ -291,6 +292,9 @@ func runJob(dir string, maxMemoryMB int, timeout, partialEvery time.Duration, e 
 			return err
 		}
 		r = export.Result
+		if err := writeReport(out, m.Report(r)); err != nil {
+			return err
+		}
 	case "parametric", "reduced":
 		if set, err = runStudy(ctx, dir, spec, opt, partialEvery, e); err != nil {
 			return err
@@ -328,6 +332,9 @@ func runJob(dir string, maxMemoryMB int, timeout, partialEvery time.Duration, e 
 		if err := os.WriteFile(filepath.Join(out, resultFile), data, 0o644); err != nil {
 			return err
 		}
+		if err := writeReport(out, m.Report(r)); err != nil {
+			return err
+		}
 	}
 	log.flush()
 	files, err := listFiles(out)
@@ -344,6 +351,13 @@ func runJob(dir string, maxMemoryMB int, timeout, partialEvery time.Duration, e 
 	}
 	e.send(done)
 	return nil
+}
+
+// reportFile is the report of a calculation (fem.Report): its greatest values, in the model and in each group.
+const reportFile = "report.json"
+
+func writeReport(out string, r *fem.Report) error {
+	return writeJSON(filepath.Join(out, reportFile), r)
 }
 
 // stopped is the error of a calculation: that of the model, unless it was stopped.

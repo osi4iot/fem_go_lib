@@ -709,7 +709,7 @@ func solveMembraneDynamics(ctx context.Context, m *Model) (*Result, error) {
 	res := &Result{Time: []float64{}}
 	series := make([]*Series, len(d.history))
 	for i, h := range d.history {
-		series[i] = &Series{Nodes: h.nodes, Elements: h.elems, Field: h.field, spec: h}
+		series[i] = &Series{Nodes: h.nodes, Elements: h.elems, Group: h.group, Field: h.field, spec: h}
 	}
 	beginSeries(series)
 	energy := &EnergyHistory{}

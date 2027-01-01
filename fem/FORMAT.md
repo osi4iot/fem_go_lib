@@ -1021,6 +1021,24 @@ The full field of every step does not fit in the result of a long run, so transi
 - A static analysis with `geometry: "nonlinear"` (§6.1) has `convergence` too, and `path`: `[{load, value, iterations, residual, contact, unstable}, …]`, the fraction of the loads, the `monitor` displacement (or the largest translation of a node), the iterations of Newton the step took and the residual it ended with, `contact`, with surfaces in contact, the force [x, y, z] of the master on the slave of each pair, and the unstable directions (omitted when 0) at each step reached; with `Options.LoadSteps` (Go), `loadSteps`: `[{load, nodes, reactions, elements, shells}, …]`, the results of each step reached (femgo writes them as the steps of the postprocess of GiD); `critical`, the critical points found (`[{load, value, kind, unstable, shape}]`), and `imperfection` if one was given (§6.1, stability).
 - `summary`: `max` and `range` of `ux`…`u`, `N1`, `N2` (with the element) and `N` (cables); `reactions` and `applied`, the sum per direction (`applied` with the pressures, on the final shape: the air of a chamber open to the floor pushes on the ground too, so `reactions` does not balance `applied` there); `membrane`: `{wrinkledArea, slackArea}` (fractions of the area of fabric) and `slackCables`.
 
+### 7.9 The report
+
+`Model.Report(result)` (Go), and `report.json` of `femgo job`: what a program needs to know of a calculation, small whatever the size of the model.
+
+```json
+{ "format": 1, "problem": "structural", "analysis": "static",
+  "fields": { "uz": { "min": { "value": -0.0025, "node": 41 }, "max": { "value": 0, "node": 0 } },
+              "reaction fz": { "min": { "value": 2000 }, "max": { "value": 2000 } } },
+  "groups": { "tip": { "nodes": 9, "elements": 0, "fields": { "uz": { "min": {…}, "max": {…} } } } },
+  "time": [0, 0.1], "series": [{ "group": "tip", "field": "uz", "nodes": [41], "values": [[0], [-0.001]] }] }
+```
+
+- `fields`: the lowest and the highest of each result, with the names of `summary` (`ux`, `vonMises`, `My`, `shell Mx`, `shell vonMises`, of the three faces), and where: `node`, or `element` (and `x` along the bar), `time` in a transient analysis, `combination` of loads, `point` of a study. `reaction fx`… are the sum of the reactions, springs included.
+- `groups`: the same in each group and set of the model (§3.1). Of its elements, and without elements, of the ends of the bars and the corners of the shells on its nodes (of these, the von Mises stress, averaged at the nodes). Its reactions are the resultant on its nodes, with the moments at the centre of them (with load combinations, only for a group of one node).
+- A transient analysis gives those of its full fields (`output.fields`, or the frames of the animation) and of its histories, which are of every step. `time` and `series` are the histories (`output.history`), with the group that each one names; over 400 000 values they are left out, and `notes` says it.
+- `converged` and `load` of a nonlinear analysis, `frequencies` of a modal one, `criticalFactor` of buckling.
+- A study has `points`: `[{parameters, label, problem, fields, groups}]`; `fields` and `groups` are then those of all its points.
+
 ### 7.7 `summary`
 
 What an LLM receives first; the tools of the agent return only this unless the full arrays are asked:
