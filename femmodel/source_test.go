@@ -124,7 +124,7 @@ func TestMeshScene(t *testing.T) {
 	meshFile, data := saved(t, first, change)
 	var before float64
 	for i, size := range []float64{0.4, 0.05} {
-		p := source(t, &Source{File: file, Mesh: meshFile, Data: data, Meshing: &Meshing{Scene: &fem.SceneOptions{MeshSizes: map[string]float64{name: size}}}})
+		p := source(t, &Source{File: file, Mesh: meshFile, Data: data, Meshing: &Meshing{Scene: &SceneMeshing{SceneOptions: fem.SceneOptions{MeshSizes: map[string]float64{name: size}}}}})
 		k := p.Summary.Kept
 		if k == nil || len(k.Missing) != 1 || !k.Missing[0].ByNumber || k.Missing[0].Name != "2 nodes of the earlier mesh" || k.Missing[0].Paths[0] != "loads[1].nodes" {
 			t.Fatalf("kept %+v", k)
@@ -269,7 +269,7 @@ func TestMeshCAD(t *testing.T) {
 	// another file with the face at another place: longer and thicker
 	ref := g.Faces[hole]
 	ref.At[0] += 0.02
-	found, moved, lost := find([]GeometryRef{{Tag: 99, At: &ref.At, Measure: ref.Measure * 1.2}}, g.Faces)
+	found, moved, lost := find([]GeometryRef{{Tag: 99, At: &ref.At, Measure: ref.Measure * 1.2}}, g.Faces, sameInCAD)
 	if len(found) != 1 || found[0].Tag != ref.Tag || moved != 1 || lost != 0 {
 		t.Errorf("%v %d %d", found, moved, lost)
 	}

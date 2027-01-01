@@ -16,9 +16,28 @@ import (
 
 // Meshing is how a geometry is meshed: what people choose in the platform.
 type Meshing struct {
-	// Scene are the options of fem.FromScene, of a glb.
-	Scene *fem.SceneOptions `json:"scene,omitempty"`
-	CAD   *CADMeshing       `json:"cad,omitempty"`
+	// Scene is of a glb
+	Scene *SceneMeshing `json:"scene,omitempty"`
+	CAD   *CADMeshing   `json:"cad,omitempty"`
+}
+
+// SceneMeshing is how a scene is meshed: the options of fem.FromScene, and the parts that were given a name.
+type SceneMeshing struct {
+	fem.SceneOptions
+	Groups map[string]GeometryGroup `json:"groups,omitempty"`
+}
+
+// groups are those that people named, nil if it is of nothing.
+func (m *Meshing) groups() map[string]GeometryGroup {
+	switch {
+	case m == nil:
+		return nil
+	case m.CAD != nil:
+		return m.CAD.Groups
+	case m.Scene != nil:
+		return m.Scene.Groups
+	}
+	return nil
 }
 
 // CADMeshing is how a CAD file is meshed.
@@ -147,6 +166,11 @@ func ReadMeshing(data []byte) (*Meshing, error) {
 			return nil, err
 		}
 	}
+	if m.Scene != nil {
+		if err := checkGroups(m.Scene.Groups); err != nil {
+			return nil, err
+		}
+	}
 	return m, nil
 }
 
@@ -162,15 +186,19 @@ func (c *CADMeshing) check() error {
 	if !finite(c.Size) || c.Curvature < 0 || c.Curvature > 200 {
 		return refuse("the size cannot be negative, and the elements of a circle are from 0 to 200")
 	}
-	if len(c.Groups) > maxGeometryGroups {
-		return refuse("the geometry has more than %d groups with a name", maxGeometryGroups)
-	}
 	for name, s := range c.Sizes {
 		if s.Size <= 0 || !finite(s.Size) || !finite(s.Distance) {
 			return refuse("the size of %s must be greater than 0, and its distance not negative", name)
 		}
 	}
-	for name, g := range c.Groups {
+	return checkGroups(c.Groups)
+}
+
+func checkGroups(groups map[string]GeometryGroup) error {
+	if len(groups) > maxGeometryGroups {
+		return refuse("the geometry has more than %d groups with a name", maxGeometryGroups)
+	}
+	for name, g := range groups {
 		if name == "" || name == "all" || len(name) > maxGroupName {
 			return refuse("%q is not a name for a group", name)
 		}
@@ -185,9 +213,16 @@ func (c *CADMeshing) check() error {
 	return nil
 }
 
+// how far apart a part may be from where it was, in the box of the geometry, to be the same one: in a CAD file, and in a
+// scene, whose parts are measured on their meshes
+const (
+	sameInCAD   = 1e-3
+	sameInScene = 0.02
+)
+
 // find gives the entities that some references are: the same number at the same place or, in a corrected file, the
 // nearest one of a like size. moved are those found at another place, and lost those that are not found.
-func find(refs []GeometryRef, among []GeometryEntity) (found []*GeometryEntity, moved, lost int) {
+func find(refs []GeometryRef, among []GeometryEntity, same float64) (found []*GeometryEntity, moved, lost int) {
 	byTag := map[int]*GeometryEntity{}
 	for i := range among {
 		byTag[among[i].Tag] = &among[i]
@@ -198,6 +233,13 @@ func find(refs []GeometryRef, among []GeometryEntity) (found []*GeometryEntity, 
 			far = max(far, math.Abs(r.At[k]-e.At[k]))
 		}
 		return far, math.Abs(math.Log(max(r.Measure, 1e-300) / max(e.Measure, 1e-300)))
+	}
+	apart := func(r GeometryRef, e *GeometryEntity, far, ratio float64) float64 {
+		if d := far + 0.05*ratio; r.Tag != e.Tag {
+			return d + 1e-9
+		} else {
+			return d
+		}
 	}
 	taken := map[int]bool{}
 	for _, r := range refs {
@@ -212,7 +254,8 @@ func find(refs []GeometryRef, among []GeometryEntity) (found []*GeometryEntity, 
 			continue
 		}
 		if e != nil {
-			if far, ratio := away(r, e); far > 1e-3 || ratio > 1e-2 {
+			if far, ratio := away(r, e); far > same || ratio > 10*same || same > sameInCAD {
+				// (the numbers of those of a scene may change with its mesh: the nearest one)
 				e = nil
 			}
 		}
@@ -220,7 +263,7 @@ func find(refs []GeometryRef, among []GeometryEntity) (found []*GeometryEntity, 
 			best := math.Inf(1)
 			for i := range among {
 				far, ratio := away(r, &among[i])
-				if d := far + 0.05*ratio; far <= 0.05 && ratio <= 1 && d < best && !taken[among[i].Tag] {
+				if d := apart(r, &among[i], far, ratio); far <= 0.05 && ratio <= 1 && d < best && !taken[among[i].Tag] {
 					best, e = d, &among[i]
 				}
 			}
@@ -228,7 +271,7 @@ func find(refs []GeometryRef, among []GeometryEntity) (found []*GeometryEntity, 
 				lost++
 				continue
 			}
-			if best > 1e-3 {
+			if best > same {
 				moved++
 			}
 		}

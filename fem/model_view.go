@@ -398,7 +398,7 @@ type bareFace struct {
 // partsOfGeometry tells the faces of the geometry of a model that have shells of their own, and those that have nothing.
 func partsOfGeometry(o map[string]any) (own map[uint32]bool, bare []bareFace) {
 	geometry, _ := o["geometry"].(map[string]any)
-	if geometry["from"] != "cad" {
+	if geometry["faces"] == nil {
 		return nil, nil
 	}
 	list := func(key string) (out []map[string]any) {

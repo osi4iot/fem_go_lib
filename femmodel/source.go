@@ -32,7 +32,7 @@ type Source struct {
 	Data string
 	// KeepFile takes the data of the file, if it has them (GiD, JSON), and not those of the earlier model.
 	KeepFile bool
-	// Geometry leaves a CAD file without a mesh: it is drawn, and its data can be given.
+	// Geometry leaves a CAD file or a scene without a mesh: it is drawn, and its data can be given.
 	Geometry bool
 	Gmsh     string    // the program; "" none
 	Dir      string    // for the temporary files; "" that of the system
@@ -66,14 +66,14 @@ func PrepareSource(ctx context.Context, s *Source) (*Prepared, error) {
 		model, warnings, err = meshCAD(ctx, s.File, meshing.CAD, s)
 	case ext == ".glb":
 		if meshing.Scene == nil {
-			meshing.Scene = &fem.SceneOptions{}
+			meshing.Scene = &SceneMeshing{}
 		}
 		meshing.CAD = nil
 		if err := s.Limits.file(s.File); err != nil {
 			return nil, err
 		}
 		origin = Scene
-		model, warnings, err = meshScene(s.File, meshing.Scene)
+		model, warnings, err = meshScene(s.File, meshing.Scene, s.Geometry)
 	default:
 		meshing = nil
 		model, origin, warnings, err = Read(s.File, s.Limits)
@@ -100,7 +100,7 @@ func PrepareSource(ctx context.Context, s *Source) (*Prepared, error) {
 }
 
 // PrepareData prepares the data that somebody changed over the mesh of an earlier model (their files, as JoinFiles reads
-// them), and gives that mesh, if it comes from a CAD file, the groups that meshing names now: it is not made again.
+// them), and gives that mesh, if it comes from a geometry, the groups that meshing names now: it is not made again.
 func PrepareData(mesh, data string, meshing *Meshing, origin string, maxBytes int64, limits Limits) (*Prepared, error) {
 	text, err := JoinFiles(mesh, data, maxBytes)
 	if err != nil {
@@ -113,10 +113,14 @@ func PrepareData(mesh, data string, meshing *Meshing, origin string, maxBytes in
 	var warnings []string
 	var other *Problem
 	changed := false
-	if g := geometryIn(model); g != nil && g.From == CAD {
-		told := g.Groups != nil
-		if meshing != nil && meshing.CAD != nil {
-			if warnings, changed, err = regroup(model, g, meshing.CAD); err != nil {
+	if g := geometryIn(model); g != nil && (g.From == CAD || g.Groups != nil) {
+		told := g.From == CAD && g.Groups != nil
+		if meshing != nil && (meshing.CAD != nil || meshing.Scene != nil) {
+			var sizes map[string]LocalSize
+			if meshing.CAD != nil {
+				sizes = meshing.CAD.Sizes
+			}
+			if warnings, changed, err = regroup(model, g, meshing.groups(), sizes); err != nil {
 				return nil, err
 			}
 		}
@@ -136,7 +140,7 @@ func PrepareData(mesh, data string, meshing *Meshing, origin string, maxBytes in
 	if err != nil {
 		return nil, err
 	}
-	if meshing != nil && meshing.CAD != nil {
+	if meshing != nil && (meshing.CAD != nil || meshing.Scene != nil) {
 		p.Meshing = meshing
 	}
 	if p.MeshChanged = changed; other != nil {
@@ -212,31 +216,6 @@ func (s *Source) keep(model map[string]any, geometry bool) (*Kept, error) {
 		made = map[string]any{}
 	}
 	return keepData(model, parts[0], parts[1], made), nil
-}
-
-// meshScene makes the model of a scene.
-func meshScene(file string, opts *fem.SceneOptions) (map[string]any, []string, error) {
-	glb, err := os.ReadFile(file)
-	if err != nil {
-		return nil, nil, err
-	}
-	m, err := fem.FromScene(glb, *opts)
-	if err != nil {
-		return nil, nil, refuse("the scene could not be meshed: %v", err)
-	}
-	if m.Report.Elements == 0 {
-		return nil, nil, refuse("no object of the scene became a bar, a shell or a solid: %s", strings.Join(m.Report.Warnings, "; "))
-	}
-	if m.Model["analysis"] == nil {
-		m.Model["analysis"] = map[string]any{"type": "static"}
-	}
-	_, made := Split(m.Model)
-	delete(made, "scene")
-	// (how it was meshed is kept with the version, and not in its data)
-	delete(m.Model, "scene")
-	m.Model["geometry"] = Geometry{From: Scene, Objects: m.Report.Objects, Missing: m.Report.Missing, Made: made}
-	model, err := plain(m.Model)
-	return model, m.Report.Warnings, err
 }
 
 // Result is what is told of a model that was prepared: the state of a version in OSI4IOT.

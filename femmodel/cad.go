@@ -273,6 +273,16 @@ func probeCAD(ctx context.Context, program, dir, file string, c *CADMeshing, log
 	if !(diagonal > 0) || math.IsInf(diagonal, 0) {
 		return nil, refuse("the geometry has no size")
 	}
+	g.place()
+	for i := range g.Faces {
+		g.Faces[i].Solids = bounds[g.Faces[i].Tag]
+	}
+	return g, g.names(filepath.Join(dir, probeFile))
+}
+
+// place tells where each part is in the box of the geometry.
+func (g *Geometry) place() {
+	diagonal := g.diagonal()
 	for _, l := range g.lists() {
 		list := *l
 		for i := range list {
@@ -285,10 +295,6 @@ func probeCAD(ctx context.Context, program, dir, file string, c *CADMeshing, log
 			}
 		}
 	}
-	for i := range g.Faces {
-		g.Faces[i].Solids = bounds[g.Faces[i].Tag]
-	}
-	return g, g.names(filepath.Join(dir, probeFile))
 }
 
 // names takes those of the file, and its groups.
@@ -429,17 +435,21 @@ func (g *probed) group(c *CADMeshing) []cadGroup {
 		}
 		out = append(out, given)
 	}
-	return append(out, g.given(c)...)
+	return append(out, g.given(c.Groups, c.Sizes)...)
 }
 
-// given are the groups that people named, whose references are brought up to date in c.
-func (g *probed) given(c *CADMeshing) (out []cadGroup) {
-	for _, name := range slices.Sorted(maps.Keys(c.Groups)) {
-		refs, now := c.Groups[name], GeometryGroup{}
+// given are the groups that people named, whose references are brought up to date there.
+func (g *probed) given(named map[string]GeometryGroup, sizes map[string]LocalSize) (out []cadGroup) {
+	same := sameInCAD
+	if g.From == Scene {
+		same = sameInScene
+	}
+	for _, name := range slices.Sorted(maps.Keys(named)) {
+		refs, now := named[name], GeometryGroup{}
 		var tags [4][]int
 		n := 0
 		for kind, list := range refs.lists() {
-			found, moved, lost := find(*list, *g.lists()[kind])
+			found, moved, lost := find(*list, *g.lists()[kind], same)
 			if lost > 0 {
 				g.warnings = append(g.warnings, fmt.Sprintf("%s: %d of its %s are not in the geometry any more: name them again", name, lost, kinds[kind]))
 			}
@@ -454,11 +464,11 @@ func (g *probed) given(c *CADMeshing) (out []cadGroup) {
 			}
 		}
 		if n == 0 {
-			delete(c.Groups, name)
-			delete(c.Sizes, name)
+			delete(named, name)
+			delete(sizes, name)
 			continue
 		}
-		c.Groups[name] = now
+		named[name] = now
 		out = append(out, groupOf(name, tags))
 	}
 	return out

@@ -63,6 +63,8 @@ type SceneOptions struct {
 type SceneModel struct {
 	Model  map[string]any `json:"model"`
 	Report SceneReport    `json:"report"`
+	// Skins are the outsides of the solids, by their object
+	Skins map[string][]SkinFace `json:"-"`
 }
 
 // SceneReport tells how each object was taken and what is missing.
@@ -1527,7 +1529,13 @@ func (b *sceneBuilder) model() *SceneModel {
 	if len(b.elems) == 0 {
 		b.warn("no object became a bar or a plate")
 	}
-	return &SceneModel{Model: model, Report: *r}
+	skins := map[string][]SkinFace{}
+	for _, o := range b.objs {
+		if o.solidMesh != nil {
+			skins[o.name] = b.skin(o)
+		}
+	}
+	return &SceneModel{Model: model, Report: *r, Skins: skins}
 }
 
 // round4 rounds a size to 4 significant digits: the float32 coordinates of a glTF give 0.00999999 for 0.01.

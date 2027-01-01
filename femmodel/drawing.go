@@ -160,8 +160,12 @@ func (m *cadMesh) inside(p point3, triangles [][]int, part []int, own int) bool 
 // asGeometry makes what is told of a model that has no mesh yet be of its geometry, and not of the elements it is drawn with.
 func (g *Geometry) asGeometry(view *fem.ModelView, s *fem.ModelSummary) {
 	view.Edges, view.TriangleQuality = "", ""
-	s.Nodes, s.Elements, s.Equations, s.Types = 0, 0, 0, map[string]int{}
+	s.Nodes, s.Elements, s.Equations = 0, 0, 0
 	s.Quality, s.Estimate, s.NoEstimate = nil, nil, ""
+	if g.From == Scene {
+		return // (its elements are of the types that there will be, and measure what it does)
+	}
+	s.Types = map[string]int{}
 	sum := func(list []GeometryEntity, of func(tag int) bool) (out float64) {
 		for _, e := range list {
 			if of(e.Tag) {
@@ -304,9 +308,9 @@ func runsOf(list []int) (out []int) {
 	return out
 }
 
-// regroup gives a model that comes from a CAD file the groups that people name in c, whose references are brought up to
+// regroup gives a model that comes from a geometry the groups that people name in it, whose references are brought up to
 // date, in place of those they had named: its mesh is the same. changed: they are others.
-func regroup(model map[string]any, g *Geometry, c *CADMeshing) (warnings []string, changed bool, err error) {
+func regroup(model map[string]any, g *Geometry, named map[string]GeometryGroup, sizes map[string]LocalSize) (warnings []string, changed bool, err error) {
 	before := map[string]any{}
 	maps.Copy(before, object(model["groups"]))
 	p := &probed{Geometry: *g}
@@ -320,15 +324,16 @@ func regroup(model map[string]any, g *Geometry, c *CADMeshing) (warnings []strin
 			now[name] = of
 		}
 	}
-	for name := range c.Groups {
+	taken := groupNames(model)
+	for name := range named {
 		if g.Groups == nil {
-			// meshed before the geometry told its groups: one with that name is that of c
+			// meshed before the geometry told its groups: one with that name is this one
 			delete(before, name)
-		} else if _, taken := before[name]; taken {
+		} else if _, given := old[name]; !given && (taken[name] || has(now, name)) {
 			return nil, false, refuse("there is already a group %s in the geometry: give another name", name)
 		}
 	}
-	for _, group := range p.given(c) {
+	for _, group := range p.given(named, sizes) {
 		of := group.parts(true)
 		now[group.name] = of
 		changed = changed || !slices.Equal(old[group.name], of.Tags)
