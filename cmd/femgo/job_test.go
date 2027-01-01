@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 
+	"github.com/osi4iot/fem_go_lib/fem"
 	"github.com/osi4iot/fem_go_lib/femmodel"
 	"github.com/osi4iot/fem_go_lib/results"
 )
@@ -135,6 +137,63 @@ func TestJobModelFiles(t *testing.T) {
 		if code, out, _ := femgo(t, "job", jobFolder(t, input, false)); code != 1 || !strings.Contains(out, `"failed"`) {
 			t.Errorf("%s: %d %q", input, code, out)
 		}
+	}
+}
+
+// A model kept in files, with parameters: with the values of the job, and with those of a study.
+func TestJobParameters(t *testing.T) {
+	var model map[string]any
+	if err := json.Unmarshal([]byte(cantilever), &model); err != nil {
+		t.Fatal(err)
+	}
+	model["parameters"] = map[string]any{"P": map[string]any{"unit": "N", "default": -1000.0, "max": 0.0}}
+	model["loads"] = []any{map[string]any{"nodes": "tip", "fy": "{{param.P}}"}}
+	model["analysis"] = map[string]any{"type": "static"}
+	p, err := femmodel.Prepare(model, femmodel.JSON, nil, femmodel.Limits{MaxElements: 1000})
+	if err != nil || !p.Valid || p.Summary.Parameters["P"] == nil || !bytes.Contains(p.Data, []byte("{{param.P}}")) {
+		t.Fatalf("%v %+v", err, p)
+	}
+	run := func(input string) (string, string) {
+		t.Helper()
+		dir := jobFolder(t, input, false)
+		for name, data := range map[string][]byte{"mesh.json.gz": p.Mesh, "data.json.gz": p.Data} {
+			var b bytes.Buffer
+			w := gzip.NewWriter(&b)
+			_, _ = w.Write(data)
+			_ = w.Close()
+			if err := os.WriteFile(filepath.Join(dir, name), b.Bytes(), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, out, _ := femgo(t, "job", dir)
+		return dir, out
+	}
+	const files = `"modelFiles": {"mesh": "mesh.json.gz", "data": "data.json.gz"}`
+	displacement := func(input string) float64 {
+		t.Helper()
+		dir, out := run(input)
+		var r fem.Result
+		data, err := os.ReadFile(filepath.Join(dir, jobOut, resultFile))
+		if err != nil || json.Unmarshal(data, &r) != nil {
+			t.Fatal(err, out)
+		}
+		return r.Nodes["uy"][2]
+	}
+	one, two := displacement(`{"kind": "solve", `+files+`}`), displacement(`{"kind": "solve", `+files+`, "parameters": {"P": -2000}}`)
+	if one >= 0 || math.Abs(two/one-2) > 1e-9 {
+		t.Errorf("twice the load: %g and %g", one, two)
+	}
+	if _, out := run(`{"kind": "solve", ` + files + `, "parameters": {"P": 5}}`); !strings.Contains(out, "greater than its maximum") {
+		t.Errorf("a value out of its limits: %s", out)
+	}
+	if _, out := run(`{"kind": "reduced", "cases": [], "parameters": {"P": 5}}`); !strings.Contains(out, "parameters are of the model") {
+		t.Errorf("the parameters of a reduced model: %s", out)
+	}
+	dir, out := run(`{"kind": "parametric", ` + files + `, "study": {"name": "load", "parameters": [{"name": "P", "units": "N", "default": -1000}], "families": [{"name": "loads", "grid": {"P": [-3000, -2000, -1000]}}]}}`)
+	var points []fem.ParametricPoint
+	data, err := os.ReadFile(filepath.Join(dir, jobOut, "points.json"))
+	if err != nil || json.Unmarshal(data, &points) != nil || len(points) != 3 || points[0].Problem != "" {
+		t.Errorf("the study: %v %+v %s", err, points, out)
 	}
 }
 

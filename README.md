@@ -90,7 +90,8 @@ Linux, Windows and macOS (`GOOS=windows go build ./cmd/femgo`).
 `input.json` or `input.json.zst`, `{"kind": "viewer" | "solve", "model": {…}, "viewer": {…}, "maxMemoryMB": …}`;
 `viewer` writes in `out/` what `run` writes (without the files of GiD), `solve` only `result.json`. A model kept in two files
 of the folder, as package `femmodel` parts it, is `"modelFiles": {"mesh": "mesh.json.gz", "data": "data.json.gz"}`
-instead of `model`. A study is
+instead of `model`. `"parameters": {"wind_speed": 30}` gives values to the parameters of the model (`fem/FORMAT.md` §3.2), and with
+`"kind": "parametric"`, a `study` of them and no `points`, the points are made from the model. A study is
 `{"kind": "parametric", "study": {…}, "points": […], "viewer": {…}, "partials": true}` (`fem.ParametricModel`; also
 `points.json` in `out/`) or `{"kind": "reduced", "cases": […]}` (`fem.ReducedModel`; also `rom.json`): its models are
 solved one by one, and each leaves a checkpoint in `points/` (`000017.ckpt`), so that `job` started again in the same

@@ -67,6 +67,7 @@ Specification of the input and output of the `fem` package of fem_go_lib. In OSI
 | `lineHinges` | `[{nodes, k?, elements?}]` | no | Line hinges of shells (§4.8). |
 | `loadCases`, `combinations` | object, array | no | Load cases and their combinations (§5.6). |
 | `functions` | `{name: TimeFunction}` | no | Time functions for transient analyses (§6.6). |
+| `parameters` | `{name: Parameter}` | no | Values that change from one calculation to another (§3.2). |
 | `analysis` | object | no (`static`) | §6. |
 | `output` | object | no | What the result keeps (§7.6). |
 | `scene` | object | no | The options of `FromScene` that built the model (§13); it is not read. |
@@ -114,6 +115,19 @@ A group is a part of the mesh with a name, as the groups of GiD: its `nodes`, it
 A set (of the kind asked for) with the name of a group goes first. `all` is not a name.
 
 A model meshed from a geometry (a CAD file or a scene, package `femmodel`) also has `geometry`: its solids, faces, edges and points, with their number, place and size, and the data that the mesher gave. The analyses do not read it; it is what the mesh is made again from without losing the data of the model.
+
+### 3.2 Parameters
+
+```json
+"parameters": {
+  "wind_speed": { "label": "Wind speed", "unit": "m/s", "default": 25, "min": 0, "max": 60 },
+  "wave": { "label": "Force of the waves", "unit": "N", "default": { "t": [0, 1, 2], "v": [0, 1e5, 0] } }
+},
+"functions": { "wave": "{{param.wave}}" },
+"loads": [{ "nodes": "deck", "fx": 1, "function": "wave" }]
+```
+
+`"{{param.name}}"` stands in place of a value of the data: the whole of it, without expressions. Its value is that of the job (`parameters` of `femgo job`, or `fem.FillParameters`) or else its `default`, which is what `femgo run`, the check and the drawing of the model take. Only `default` is required: a number, or a table `{t, v}` or `{dt, v}`, which stands for a whole time function (§6.6). `min` and `max` are limits of the number, or of every `v`. The names have letters, digits and `_`. The nodes, the elements, the sets and the groups take no parameters: another mesh is another model.
 
 ## 4. Elements, materials and sections
 

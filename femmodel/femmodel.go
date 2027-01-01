@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path"
 	"regexp"
@@ -60,6 +61,8 @@ type Summary struct {
 	Origin string `json:"origin"`
 	// of a model meshed again or of a corrected file: what came of its data
 	Kept *Kept `json:"kept,omitempty"`
+	// the values that a calculation may change
+	Parameters map[string]*fem.Parameter `json:"parameters,omitempty"`
 }
 
 // Prepared is a model ready to be kept.
@@ -305,12 +308,29 @@ func Prepare(model map[string]any, origin string, warnings []string, limits Limi
 	if p.Data, err = json.Marshal(data); err != nil {
 		return nil, err
 	}
+	// (what is seen is the model with the values by default; the data keep their parameters)
+	parameters, _ := fem.ReadParameters(model)
+	filled, used, bad := fem.FillParameters(model, nil)
+	model = filled
 	view, summary, problems, said, err := fem.ViewModel(model, fem.Options{MaxMemoryMB: limits.MaxMemoryMB})
 	if err != nil {
 		return nil, meshProblem(err)
 	}
+	if invalid, ok := errors.AsType[*fem.ValidationError](bad); ok {
+		// (what the places without a value give is said already)
+		given := map[string]bool{}
+		for _, e := range invalid.Errors {
+			given[e.Path] = true
+		}
+		problems = append(slices.Clone(invalid.Errors), slices.DeleteFunc(problems, func(e fem.FieldError) bool { return given[e.Path] })...)
+	}
 	p.Problems = append(p.Problems, together(problems)...)
 	p.Valid = len(problems) == 0
+	for _, name := range slices.Sorted(maps.Keys(parameters)) {
+		if !slices.Contains(used, name) {
+			p.Problems = append(p.Problems, Problem{"warning", "parameters." + name, "nothing in the data has it: write {{param." + name + "}} in place of a value"})
+		}
+	}
 	for _, w := range append(slices.Clone(warnings), said...) {
 		p.Problems = append(p.Problems, Problem{"warning", "", w})
 	}
@@ -318,7 +338,7 @@ func Prepare(model map[string]any, origin string, warnings []string, limits Limi
 	if summary.Quality != nil && summary.Quality.Poor > 0 {
 		p.Problems = append(p.Problems, Problem{"warning", "elements", fmt.Sprintf("%d elements have a poor shape (the worst, %.2g of 1): see them by quality", summary.Quality.Poor, summary.Quality.Min)})
 	}
-	p.Summary = Summary{ModelSummary: summary, Origin: origin}
+	p.Summary = Summary{ModelSummary: summary, Origin: origin, Parameters: parameters}
 	p.View, err = json.Marshal(view)
 	return p, err
 }

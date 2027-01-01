@@ -352,6 +352,13 @@ func Parse(v any) (_ *Model, err error) {
 		}
 		return Parse(m)
 	}
+	if o.m["parameters"] != nil { // (with their defaults)
+		filled, _, err := FillParameters(o.m, nil)
+		if err != nil {
+			return nil, err
+		}
+		o.m, v = filled, filled
+	}
 	full, err := expandMesh(o.m)
 	if err != nil {
 		return nil, err

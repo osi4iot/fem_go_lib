@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -118,6 +119,23 @@ func TestPrepareWrong(t *testing.T) {
 }
 
 // What the validation lets pass and is most often a mistake is told; a model as it should be has nothing.
+// What is wrong in the parameters is said where it is, and once; what no datum has is a warning.
+func TestPrepareParameters(t *testing.T) {
+	text := func(p string) string {
+		return `{"problem": "structural", "mesh": {"brick": {"lx": 1, "ly": 1, "lz": 1}}, "materials": {"m": {"E": 1e9, "nu": 0.3}}, "properties": [{"elements": "all", "material": "m"}],
+			"supports": [{"nodes": "bottom", "fix": "fixed"}], "loads": [{"boundary": "top", "p": "{{param.` + p + `}}"}], "parameters": {"push": {"default": 10}, "spare": {"default": 1}}}`
+	}
+	p := prepared(t, text("push"))
+	if !p.Valid || !slices.ContainsFunc(p.Problems, func(x Problem) bool { return x.Level == "warning" && x.Path == "parameters.spare" }) {
+		t.Errorf("%+v", p.Problems)
+	}
+	p = prepared(t, text("pull"))
+	wrong := slices.DeleteFunc(slices.Clone(p.Problems), func(x Problem) bool { return x.Level != "error" })
+	if p.Valid || len(wrong) != 1 || wrong[0].Path != "loads[0].p" || !strings.Contains(wrong[0].Message, "no parameter pull (it has push, spare)") {
+		t.Errorf("%+v", p.Problems)
+	}
+}
+
 func TestDoubts(t *testing.T) {
 	if p := prepared(t, box); len(p.Problems) != 0 {
 		t.Errorf("%+v", p.Problems)

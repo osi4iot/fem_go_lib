@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -28,6 +29,8 @@ import (
 //
 //	{"kind": "viewer" | "solve", "model": {…}, "viewer": {…options of the export…}, "maxMemoryMB": 4096, "maxValues": 0}
 //	{"kind": "viewer", "modelFiles": {"mesh": "mesh.json.gz", "data": "data.json.gz"}, "viewer": {…}}   a model kept in two files
+//	{"kind": "viewer", "modelFiles": {…}, "parameters": {"wind_speed": 25}}   with values of its parameters (fem.Parameter); also with model
+//	{"kind": "parametric", "study": {…}, "modelFiles": {…}, "parameters": {…}}   a model with parameters: its points are those of the study
 //	{"kind": "parametric", "study": {…}, "points": [{parameters, model, label}…], "viewer": {…}, "partials": true}
 //	{"kind": "reduced", "cases": [{parameters, model, label}…], "viewer": {…}}
 //	{"kind": "flood", "flood": {…hydro.Model…}, "geo": {…geoset.Geo: the name, grid and start of its geo sets…}}
@@ -90,6 +93,7 @@ type jobSpec struct {
 	Kind        string          `json:"kind"`
 	Model       json.RawMessage `json:"model"`
 	ModelFiles  *jobModelFiles  `json:"modelFiles,omitempty"`
+	Parameters  map[string]any  `json:"parameters,omitempty"`
 	Study       any             `json:"study,omitempty"`
 	Points      any             `json:"points,omitempty"`
 	Cases       any             `json:"cases,omitempty"`
@@ -109,6 +113,51 @@ type jobSpec struct {
 type jobModelFiles struct {
 	Mesh string `json:"mesh"`
 	Data string `json:"data"`
+}
+
+// parse reads the model of a job, with the values of its parameters.
+func (s *jobSpec) parse() (*fem.Model, error) {
+	if len(s.Parameters) == 0 {
+		return fem.ParseJSON(s.Model)
+	}
+	var model map[string]any
+	if err := json.Unmarshal(s.Model, &model); err != nil {
+		return nil, err
+	}
+	filled, _, err := fem.FillParameters(model, s.Parameters)
+	if err != nil {
+		return nil, err
+	}
+	return fem.Parse(filled)
+}
+
+// pointsOfModel makes the points of a study of a model with parameters: the model with the values of each one.
+func (s *jobSpec) pointsOfModel() error {
+	values, err := fem.Points(s.Study)
+	if err != nil {
+		return err
+	}
+	var model map[string]any
+	if err := json.Unmarshal(s.Model, &model); err != nil {
+		return err
+	}
+	points := make([]any, len(values))
+	for i, given := range values {
+		all, own := maps.Clone(s.Parameters), map[string]any{}
+		if all == nil {
+			all = map[string]any{}
+		}
+		for name, v := range given {
+			all[name], own[name] = v, v
+		}
+		filled, _, err := fem.FillParameters(model, all)
+		if err != nil {
+			return err
+		}
+		points[i] = map[string]any{"parameters": own, "model": filled}
+	}
+	s.Points, s.Model, s.Parameters = points, nil, nil
+	return nil
 }
 
 func (s *jobSpec) study() bool { return s.Kind == "parametric" || s.Kind == "reduced" }
@@ -202,7 +251,7 @@ func runJob(dir string, maxMemoryMB int, timeout, partialEvery time.Duration, e 
 	}
 	var m *fem.Model
 	if !spec.study() && !spec.geo() && spec.Kind != "prepare" {
-		if m, err = fem.ParseJSON(spec.Model); err != nil {
+		if m, err = spec.parse(); err != nil {
 			return errModel{err}
 		}
 	}
@@ -346,8 +395,9 @@ func readJob(dir string) (*jobSpec, error) {
 		if len(spec.Model) > 0 {
 			return nil, errModel{errors.New("the input of the job has a model and the files of another")}
 		}
-		if spec.study() || spec.geo() {
-			return nil, errModel{fmt.Errorf("the input of the job: modelFiles is for viewer, solve and prepare, not %s", spec.Kind)}
+		ofStudy := spec.Kind == "parametric" && spec.Points == nil
+		if spec.study() && !ofStudy || spec.geo() {
+			return nil, errModel{fmt.Errorf("the input of the job: modelFiles is for viewer, solve, prepare and a parametric study without points, not %s", spec.Kind)}
 		}
 		for _, name := range []string{files.Mesh, files.Data} {
 			if name == "" || name != filepath.Base(name) || !filepath.IsLocal(name) {
@@ -359,6 +409,17 @@ func readJob(dir string) (*jobSpec, error) {
 		} else if spec.Model, err = femmodel.JoinFiles(filepath.Join(dir, files.Mesh), filepath.Join(dir, files.Data), maxJobInput); err != nil {
 			return nil, fmt.Errorf("the model of the job: %w", err)
 		}
+		if ofStudy {
+			if spec.Study == nil {
+				return nil, errModel{errors.New("the input of the job: a parametric model needs study")}
+			}
+			if err := spec.pointsOfModel(); err != nil {
+				return nil, errModel{err}
+			}
+		}
+	}
+	if len(spec.Parameters) > 0 && spec.Kind != "viewer" && spec.Kind != "solve" {
+		return nil, errModel{fmt.Errorf("the input of the job: parameters are of the model of a job viewer or solve, or of the files of a study, not %s", spec.Kind)}
 	}
 	flood, wind, cfdWind := spec.Kind == "flood", spec.Kind == "wind", spec.Kind == "cfd_wind"
 	switch {
